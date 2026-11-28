@@ -32,7 +32,8 @@ export class S3FileStorage extends FileStorage {
       // Không phải kho S3 nào cũng hiểu checksum mặc định mới của SDK.
       requestChecksumCalculation: 'WHEN_REQUIRED',
       responseChecksumValidation: 'WHEN_REQUIRED',
-      requestHandler: { connectionTimeout: 5000 },
+      // Kho nhận kết nối mà không trả lời thì báo lỗi, không treo request vô hạn.
+      requestHandler: { connectionTimeout: 5000, requestTimeout: 30_000, throwOnRequestTimeout: true },
       maxAttempts: 2,
     });
   }

@@ -95,6 +95,9 @@ src/
 | `REPORT_RECONCILE_CRON` | Lịch chạy job đối soát (cron, giờ Asia/Ho_Chi_Minh) | `15 0 * * *` |
 | `DATABASE_URL` | Chuỗi kết nối PostgreSQL, dạng `postgresql://user:password@host:5432/dbname?connection_limit=10&pool_timeout=20`. Ký tự đặc biệt trong mật khẩu phải URL-encode (`@` → `%40`). Luôn đặt `connection_limit` — DB chỉ có 60 kết nối dùng chung | (bắt buộc) |
 | `DB_LOGGING` | In câu SQL ra log | `false` |
+| `S3_ENDPOINT` | Kho ảnh S3/MinIO (vd. `http://127.0.0.1:9000`). Để trống: lưu đĩa ở `uploads/` | (trống) |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | Bắt buộc khi có `S3_ENDPOINT` | (trống) |
+| `S3_REGION` | Region của kho | `us-east-1` |
 | `JWT_ACCESS_SECRET` | Secret ký access JWT, tối thiểu 32 ký tự | (bắt buộc) |
 | `JWT_ACCESS_TTL` | Thời hạn access JWT | `15m` |
 | `REFRESH_TTL` | Thời hạn opaque refresh token | `7d` |
@@ -117,6 +120,12 @@ src/
 - `0`: app không đứng sau proxy, `request.ip` là địa chỉ socket và bỏ qua `X-Forwarded-For`.
 - `N` (1–5): app đứng sau đúng N proxy tin cậy (nginx, load balancer...); IP client lấy từ `X-Forwarded-For` đã đi qua N proxy đó.
 - Đặt sai giá trị thì IP ghi vào nhật ký sai hoặc bị giả mạo qua header, và có thể khoá nhầm người dùng khác theo IP.
+
+### Kho ảnh (S3/MinIO)
+
+- Ảnh sản phẩm và ảnh tờ HDSD phục vụ ở `/uploads/...`. Không có `S3_ENDPOINT` thì đọc, ghi trên đĩa; có thì đọc, ghi qua bucket. URL lưu trong DB giống nhau ở cả hai chế độ.
+- Kho lỗi thì tải ảnh lên báo lỗi, không ghi xuống đĩa; việc sao ảnh HDSD được cron thử lại.
+- Vừa bật kho thì chạy `npm run storage:upload` để đưa ảnh cũ trong `uploads/` lên bucket (chạy lại được, không xoá file gốc). Ảnh chưa đưa lên sẽ báo 404.
 
 > **Không commit file `.env`** — đã được liệt kê trong `.gitignore`.
 

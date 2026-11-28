@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { createFileStorage } from 'src/common/storage/create-file-storage';
+import { FileStorage } from 'src/common/storage/file-storage';
 import { AuditLogModule } from 'src/providers/audit-log/audit-log.module';
 import { AuthzModule } from '../feature-auth/authz/authz.module';
 import { PermissionModule } from '../feature-auth/permission/permission.module';
@@ -57,6 +59,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
   ],
   providers: [
     CatalogTransactions,
+    // Đọc env lúc khởi tạo, sau khi ConfigModule đã nạp .env.
+    { provide: FileStorage, useFactory: () => createFileStorage(process.env) },
     ProductImageService,
     LocationService,
     LocationRepository,

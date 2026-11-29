@@ -192,7 +192,7 @@ export class AdjustmentService {
         diffDownValue: showCost ? (sum?.diffDownValue ?? 0) : null,
       };
     });
-    const masked = { ...page, hits };
+    const masked = { ...page, hits: await this.dqgGuard.withFlags(StockRefType.STOCK_ADJUSTMENT, hits) };
     if (query.type !== AdjustmentType.RETURN_TO_SUPPLIER) return masked;
     return { ...masked, summary: showCost ? await this.adjustments.returnSummary(where) : NO_RETURN_SUMMARY };
   }
@@ -222,7 +222,8 @@ export class AdjustmentService {
   async getDetail(id: string, actor: RequestActor) {
     const adjustment = await this.adjustments.findDetail(id, branchWhere(resolveBranchScope(actor.user)));
     if (!adjustment) throw errors.notFound();
-    return (await canSeeCost(this.permissions, actor.user)) ? adjustment : maskAdjustmentDetail(adjustment);
+    const visible = (await canSeeCost(this.permissions, actor.user)) ? adjustment : maskAdjustmentDetail(adjustment);
+    return this.dqgGuard.withFlag(StockRefType.STOCK_ADJUSTMENT, visible);
   }
 
   async create(dto: CreateAdjustmentRequest, actor: RequestActor): Promise<AdjustmentDetail> {

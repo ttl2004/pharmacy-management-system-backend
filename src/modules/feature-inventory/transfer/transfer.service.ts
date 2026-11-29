@@ -162,7 +162,7 @@ export class TransferService {
     private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
-  list(query: TransferQuery, actor: RequestActor) {
+  async list(query: TransferQuery, actor: RequestActor) {
     const scope = resolveBranchScope(actor.user);
     const conditions: Prisma.StockTransferWhereInput[] = [transferWhere(scope, sideOf(query.direction))];
     if (query.fromBranchId) conditions.push({ fromBranchId: query.fromBranchId });
@@ -171,7 +171,8 @@ export class TransferService {
     if (query.fromDate) conditions.push({ createdAt: { gte: vietnamDayStartUtc(query.fromDate) } });
     if (query.toDate) conditions.push({ createdAt: { lt: vietnamDayStartUtc(addDaysToDateOnly(query.toDate, 1)) } });
     if (query.search) conditions.push({ code: { contains: escapeLike(query.search), mode: 'insensitive' } });
-    return this.transfers.findPage({ AND: conditions }, query.page, query.limit);
+    const page = await this.transfers.findPage({ AND: conditions }, query.page, query.limit);
+    return { ...page, hits: await this.dqgGuard.withFlags(StockRefType.STOCK_TRANSFER, page.hits) };
   }
 
   /**
@@ -192,10 +193,10 @@ export class TransferService {
     return this.transfers.findActiveBranches();
   }
 
-  async getDetail(id: string, actor: RequestActor): Promise<TransferDetail> {
+  async getDetail(id: string, actor: RequestActor) {
     const transfer = await this.transfers.findDetail(id, transferWhere(resolveBranchScope(actor.user), 'either'));
     if (!transfer) throw errors.notFound();
-    return transfer;
+    return this.dqgGuard.withFlag(StockRefType.STOCK_TRANSFER, transfer);
   }
 
   async create(dto: CreateTransferRequest, actor: RequestActor): Promise<TransferDetail> {

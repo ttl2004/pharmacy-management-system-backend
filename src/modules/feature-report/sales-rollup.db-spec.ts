@@ -451,6 +451,7 @@ describe('cập nhật tổng hợp trong thu tiền / huỷ hoá đơn (db)', (
       rollup,
       { getGrantedCodes: () => Promise.resolve(new Set(['order:handle-others'])) } as never,
       safety as never,
+      {} as never,
     );
     voids = new OrderVoidAndPreviewService(
       repo,

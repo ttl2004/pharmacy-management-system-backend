@@ -113,6 +113,7 @@ describe('OrderService', () => {
     rollup as never,
     permissions as never,
     safety as never,
+    { withFlags: (_t: unknown, rows: unknown[]) => rows, withFlag: (_t: unknown, row: unknown) => row } as never,
   );
   /** Lần gọi `record` đầu tiên: actor + các entry. */
   const recorded = () => ({ actor: argOf<AuditActor>(audit.record, 1), entries: argOf<AuditEntry[]>(audit.record, 2) });

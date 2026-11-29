@@ -89,14 +89,19 @@ export class GoodsReceiptService {
       query.limit,
       this.toOrder(sort),
     );
-    return showCost ? page : maskReceiptPage(page);
+    const visible = showCost ? page : maskReceiptPage(page);
+    return {
+      ...visible,
+      hits: await this.dqgGuard.withFlags<(typeof visible.hits)[number]>(StockRefType.GOODS_RECEIPT, visible.hits),
+    };
   }
 
   async getDetail(id: string, actor: RequestActor) {
     const scope = resolveBranchScope(actor.user);
     const receipt = await this.receipts.findDetail(id, branchWhere(scope));
     if (!receipt) throw errors.notFound();
-    return (await canSeeCost(this.permissions, actor.user)) ? receipt : maskReceiptDetail(receipt);
+    const visible = (await canSeeCost(this.permissions, actor.user)) ? receipt : maskReceiptDetail(receipt);
+    return this.dqgGuard.withFlag(StockRefType.GOODS_RECEIPT, visible);
   }
 
   async create(dto: CreateGoodsReceiptRequest, actor: RequestActor): Promise<GoodsReceiptView> {

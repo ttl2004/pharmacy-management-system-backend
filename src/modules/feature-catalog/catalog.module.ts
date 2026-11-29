@@ -2,15 +2,20 @@ import { Module } from '@nestjs/common';
 import { createFileStorage } from 'src/common/storage/create-file-storage';
 import { FileStorage } from 'src/common/storage/file-storage';
 import { AuditLogModule } from 'src/providers/audit-log/audit-log.module';
+import { CsdlDuocModule } from 'src/providers/csdl-duoc/csdl-duoc.module';
 import { AuthzModule } from '../feature-auth/authz/authz.module';
 import { PermissionModule } from '../feature-auth/permission/permission.module';
 import { CatalogTransactions } from './catalog-transactions';
 import { CategoryController } from './category/category.controller';
 import { CategoryService } from './category/category.service';
 import { CategoryRepository } from './category/repositories/category.repository';
-import { DrugSourceClient } from './drug/drug-source.client';
+import { NationalCatalogSyncService } from './drug/national-catalog-sync.service';
 import { DrugController } from './drug/drug.controller';
 import { DrugService } from './drug/drug.service';
+import { DrugSyncApplyService } from './drug/drug-sync-apply.service';
+import { DrugSyncController } from './drug/drug-sync.controller';
+import { DrugSyncRunService } from './drug/drug-sync-run.service';
+import { DrugSyncWorker } from './drug/drug-sync.worker';
 import { ManualDrugCatalogService } from './drug/manual-drug-catalog.service';
 import { DrugRepository } from './drug/repositories/drug.repository';
 import { DrugLeafletDraftService } from './drug-leaflet/drug-leaflet-draft.service';
@@ -44,7 +49,7 @@ import { PriceBookRepository } from './price-book/repositories/price-book.reposi
 import { PriceBookRowsRepository } from './price-book/repositories/price-book-rows.repository';
 
 @Module({
-  imports: [PermissionModule, AuthzModule, AuditLogModule],
+  imports: [PermissionModule, AuthzModule, AuditLogModule, CsdlDuocModule],
   controllers: [
     CategoryController,
     ManufacturerController,
@@ -54,6 +59,7 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     LocationController,
     RouteController,
     PriceBookController,
+    DrugSyncController,
     DrugController,
     DrugLeafletController,
   ],
@@ -80,7 +86,10 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     PriceBookRowsRepository,
     DrugService,
     DrugRepository,
-    DrugSourceClient,
+    DrugSyncRunService,
+    DrugSyncApplyService,
+    DrugSyncWorker,
+    NationalCatalogSyncService,
     OcrServiceClient,
     DrugLeafletDraftRepository,
     DrugLeafletDraftService,

@@ -22,14 +22,3 @@ export class DrugQuery extends AbstractBaseQuery {
   @ApiPropertyOptional({ enum: DrugSource, description: 'DQG = từ CSDL Dược quốc gia, MANUAL = tự thêm (form hoặc ảnh tờ HDSD)' })
   source?: DrugSource;
 }
-
-export class DrugSyncQuery {
-  @IsOptional()
-  @Transform(toBoolean)
-  @IsBoolean()
-  @ApiPropertyOptional({
-    type: Boolean,
-    description: 'Vẫn ghi khi lần đồng bộ này sẽ chuyển INACTIVE quá nhiều thuốc (đã kiểm tra nguồn là đúng)',
-  })
-  force?: boolean;
-}

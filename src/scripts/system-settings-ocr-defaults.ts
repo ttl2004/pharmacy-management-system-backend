@@ -117,5 +117,11 @@ export function buildDqgSystemSettingDefaults(): SystemSettingSeed[] {
       type: 'number',
       metadata: { description: 'Số request tối đa mỗi giây tới CSDL Dược (1-50)', unit: 'req/s' },
     },
+    {
+      key: 'dqg.sync_cron_enabled',
+      value: false,
+      type: 'boolean',
+      metadata: { description: 'Lịch tự động đồng bộ thuốc (INCREMENTAL 01:00 hằng ngày, FULL 02:00 Chủ nhật)' },
+    },
   ];
 }

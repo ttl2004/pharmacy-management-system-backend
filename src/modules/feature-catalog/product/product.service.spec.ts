@@ -63,7 +63,7 @@ function makeService(
       ),
     ...transactionOverrides,
   } as never;
-  return new ProductService(repository, transactions, audit as never, {} as never, {} as never);
+  return new ProductService(repository, transactions, audit as never);
 }
 
 function duplicateError(target = 'code'): Prisma.PrismaClientKnownRequestError {
@@ -802,7 +802,9 @@ describe('ProductService — chống trùng thuốc + bộ đơn vị', () => {
 
     await service.create(validCreatePayload(), ACTOR);
 
-    expect(order).toEqual(['lock', 'read']);
+    // Khoá `drug:<id>` lấy ở cả `assertActiveDrug` và `assertNoDuplicatePack`: mọi lần khoá đều trước lần đọc.
+    expect(order.at(-1)).toBe('read');
+    expect(order.slice(0, -1).every((step) => step === 'lock')).toBe(true);
     expect(findPacksByDrug).toHaveBeenCalledWith(tx, 'drug-id', undefined);
   });
 

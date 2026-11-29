@@ -16,11 +16,8 @@ export type DrugBrief = {
 export type ManualDrugBrief = DrugBrief & { productCount: number };
 export type RegistrationDuplicates = { dqg: DrugBrief[]; manual: ManualDrugBrief[] };
 
-/** Kết quả đối chiếu trùng với `resolution`: thuốc gắn vào sản phẩm lấy từ đâu. */
-export type DuplicateDecision =
-  | { type: 'LINK_DQG'; drugId: string }
-  | { type: 'OVERWRITE_MANUAL'; drugId: string }
-  | { type: 'NEW' };
+/** Kết quả đối chiếu trùng với `resolution`: ghi đè thuốc MANUAL trùng, hoặc tạo thuốc mới. */
+export type DuplicateDecision = { type: 'OVERWRITE_MANUAL'; drugId: string } | { type: 'NEW' };
 
 type Row = DrugBrief & { source: 'DQG' | 'MANUAL'; productCount: number };
 
@@ -73,15 +70,11 @@ export class RegistrationDuplicateChecker {
   }
 
   /**
-   * Đối chiếu trùng với `resolution` (design §5.6 bước 2-3). `resolution` chỉ được nhận khi đúng loại và `drugId` nằm
-   * trong danh sách trùng vừa tìm; không thì coi như không gửi. Còn trùng mà chưa xử lý thì ném lỗi 1616/1617 kèm
-   * `details` (DQG ưu tiên báo trước).
+   * Đối chiếu trùng với `resolution`. `resolution` chỉ được nhận khi `drugId` nằm trong danh sách trùng vừa tìm; không
+   * thì coi như không gửi. Còn trùng mà chưa xử lý thì ném lỗi 1616/1617 kèm `details` (DQG ưu tiên báo trước).
    */
   decide(found: RegistrationDuplicates, resolution?: DuplicateResolutionRequest): DuplicateDecision {
-    if (resolution?.type === 'LINK_DQG' && found.dqg.some((drug) => drug.id === resolution.drugId)) {
-      return { type: 'LINK_DQG', drugId: resolution.drugId };
-    }
-    // Ghi đè thuốc nhập tay chỉ khi không có thuốc DQG ACTIVE cùng số đăng ký: có DQG thì phải liên kết (§5.6 bước 2).
+    // Ghi đè thuốc tự thêm chỉ khi không có thuốc DQG ACTIVE cùng số đăng ký: có DQG thì luôn từ chối (1616).
     if (
       resolution?.type === 'OVERWRITE_MANUAL' &&
       found.dqg.length === 0 &&
@@ -92,14 +85,14 @@ export class RegistrationDuplicateChecker {
     if (found.dqg.length) {
       throw new ErrorException({
         code: ErrorCode.DRUG_REGISTRATION_DUPLICATE_DQG,
-        message: 'Số đăng ký đã có trong danh mục CSDL Dược, hãy liên kết với thuốc có sẵn',
+        message: 'Số đăng ký đã có trong danh mục CSDL Dược, dùng thuốc có sẵn thay vì thêm mới',
         details: { drugs: found.dqg },
       });
     }
     if (found.manual.length) {
       throw new ErrorException({
         code: ErrorCode.DRUG_REGISTRATION_DUPLICATE_MANUAL,
-        message: 'Số đăng ký đã có ở thuốc nhập tay khác',
+        message: 'Số đăng ký đã có ở thuốc tự thêm khác',
         details: { drug: found.manual[0] },
       });
     }

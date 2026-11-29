@@ -71,6 +71,9 @@ export enum ErrorCode {
   DRUG_IN_USE = 1619,
   DQG_LOGIN_FAILED = 1620,
   DQG_CHAIN_ACCOUNT_EXISTS = 1621,
+  DQG_ACCOUNT_NOT_CONFIGURED = 1640,
+  DQG_BASE_UNIT_CODE_REQUIRED = 1641,
+  DQG_BASE_UNIT_CODE_NOT_IN_PACKAGING = 1642,
 
   //- Kho — khai đủ cả dải từ giai đoạn 1 để các giai đoạn sau không tranh số
   INSUFFICIENT_STOCK = 1700,

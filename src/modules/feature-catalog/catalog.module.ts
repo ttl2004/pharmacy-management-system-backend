@@ -47,6 +47,10 @@ import { ProductRepository } from './product/repositories/product.repository';
 import { PriceBookController } from './price-book/price-book.controller';
 import { PriceBookItemsService } from './price-book/price-book-items.service';
 import { PriceBookRowsService } from './price-book/price-book-rows.service';
+import { DqgMappingController } from './dqg-mapping/dqg-mapping.controller';
+import { DqgMappingService } from './dqg-mapping/dqg-mapping.service';
+import { NationalUnitController } from './national-unit/national-unit.controller';
+import { NationalUnitService } from './national-unit/national-unit.service';
 import { PriceBookService } from './price-book/price-book.service';
 import { PriceBookRepository } from './price-book/repositories/price-book.repository';
 import { PriceBookRowsRepository } from './price-book/repositories/price-book-rows.repository';
@@ -57,6 +61,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     CategoryController,
     ManufacturerController,
     UnitController,
+    NationalUnitController,
+    DqgMappingController,
     ProductController,
     ProductImageController,
     LocationController,
@@ -97,6 +103,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     DrugConflictService,
     DrugConflictRepository,
     NationalCatalogSyncService,
+    NationalUnitService,
+    DqgMappingService,
     OcrServiceClient,
     DrugLeafletDraftRepository,
     DrugLeafletDraftService,

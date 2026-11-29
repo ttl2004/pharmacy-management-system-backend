@@ -139,6 +139,7 @@ export type ProductUnitRow = {
   conversionRate: number;
   salePrice: number;
   barcode: string | null;
+  nationalUnitCode: string | null;
   unit: { name: string };
 };
 
@@ -159,6 +160,7 @@ function toProductDetail(row: ProductDetailRow | null): ProductDetail | null {
 /** Phần thuốc trong danh mục mà hàng hoá cần khi liên kết: cờ kê đơn (chép) và văn bản điền sẵn. */
 const LINKED_DRUG_SELECT = {
   id: true,
+  source: true,
   isPrescription: true,
   specialControlType: true,
   indications: true,
@@ -380,8 +382,14 @@ export class ProductRepository extends PrismaBaseRepository<Product> {
   }
 
   /** Đơn vị chỉ cần tồn tại và chưa xoá mềm — bảng `units` không có cột trạng thái. */
-  findUnits(client: Prisma.TransactionClient, ids: string[]): Promise<{ id: string }[]> {
-    return client.unit.findMany({ where: { id: { in: ids }, isDeleted: false }, select: { id: true } });
+  findUnits(
+    client: Prisma.TransactionClient,
+    ids: string[],
+  ): Promise<{ id: string; name: string; nationalUnitCode: string | null }[]> {
+    return client.unit.findMany({
+      where: { id: { in: ids }, isDeleted: false },
+      select: { id: true, name: true, nationalUnitCode: true },
+    });
   }
 
   /** Vị trí dùng được làm tham chiếu: chưa xoá mềm. */
@@ -490,6 +498,7 @@ export class ProductRepository extends PrismaBaseRepository<Product> {
         conversionRate: true,
         salePrice: true,
         barcode: true,
+        nationalUnitCode: true,
         unit: { select: { name: true } },
       },
     });

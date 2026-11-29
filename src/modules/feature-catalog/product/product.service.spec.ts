@@ -1561,7 +1561,7 @@ describe('ProductService — khôi phục', () => {
         findDeletedWith: jest.fn().mockResolvedValue({ ...deletedRow, drugId: 'drug-id', isControlled: false }),
         findActiveDrug: jest
           .fn()
-          .mockResolvedValue({ id: 'drug-id', isPrescription: false, controlType: 'Gây nghiện' }),
+          .mockResolvedValue({ id: 'drug-id', isPrescription: false, specialControlType: 1 }),
         findPacksByDrug: jest.fn().mockResolvedValue([]),
         findDetail: jest.fn().mockResolvedValue({ id: 'product-id' }),
         findLiveUnits: jest.fn().mockResolvedValue([{ unitId: 'unit-vien', conversionRate: 1, isBaseUnit: true }]),
@@ -1734,11 +1734,11 @@ describe('ProductService — đổi quy cách đơn vị đang dùng (D4)', () =
 });
 
 describe('ProductService — cờ kiểm soát theo danh mục thuốc (D3)', () => {
-  const controlledDrug = { id: 'drug-id', isPrescription: true, controlType: 'Gây nghiện' };
-  const plainDrug = { id: 'drug-id', isPrescription: false, controlType: null };
-  const blankDrug = { id: 'drug-id', isPrescription: false, controlType: '  ' };
+  const controlledDrug = { id: 'drug-id', isPrescription: true, specialControlType: 1 };
+  const plainDrug = { id: 'drug-id', isPrescription: false, specialControlType: 0 };
+  const blankDrug = { id: 'drug-id', isPrescription: false, specialControlType: 0 };
 
-  it('tạo: thuốc có controlType, không gửi cờ → isControlled = true', async () => {
+  it('tạo: thuốc có specialControlType > 0, không gửi cờ → isControlled = true', async () => {
     const createProduct = jest.fn().mockResolvedValue({ id: 'product-id' });
     const service = makeService({
       createProduct,
@@ -1751,7 +1751,7 @@ describe('ProductService — cờ kiểm soát theo danh mục thuốc (D3)', ()
     expect(createProduct).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ isControlled: true }));
   });
 
-  it('tạo: thuốc có controlType mà gửi isControlled=false → 400, không ghi gì', async () => {
+  it('tạo: thuốc có specialControlType > 0 mà gửi isControlled=false → 400, không ghi gì', async () => {
     const createProduct = jest.fn();
     const service = makeService({ createProduct, findActiveDrug: jest.fn().mockResolvedValue(controlledDrug) });
 
@@ -1762,8 +1762,8 @@ describe('ProductService — cờ kiểm soát theo danh mục thuốc (D3)', ()
   });
 
   it.each([
-    ['không có controlType', plainDrug],
-    ['controlType chỉ có khoảng trắng', blankDrug],
+    ['không có specialControlType > 0', plainDrug],
+    ['specialControlType = 0 (khoảng trắng cũ)', blankDrug],
   ])('tạo: thuốc %s → giữ giá trị thủ công', async (_name, drug) => {
     const createProduct = jest.fn().mockResolvedValue({ id: 'product-id' });
     const service = makeService({

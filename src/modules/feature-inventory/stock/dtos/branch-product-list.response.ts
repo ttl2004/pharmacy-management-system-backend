@@ -41,7 +41,7 @@ const PRODUCT_FIELDS = {
     strength: '500mg',
     registrationNumber: 'VD-12345-20',
     countryOfOrigin: 'Việt Nam',
-    controlType: null,
+    specialControlType: 0,
   },
   units: [
     {

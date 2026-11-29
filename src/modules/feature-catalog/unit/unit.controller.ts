@@ -5,7 +5,7 @@ import { CurrentActor, type RequestActor } from 'src/common/decorators/current-a
 import { AuthzGuard } from '../../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
-import { CreateUnitRequest, UpdateUnitRequest } from './dtos/unit.request';
+import { CreateUnitRequest, SetUnitNationalCodeRequest, UpdateUnitRequest } from './dtos/unit.request';
 import { UnitQuery } from './dtos/unit.query';
 import { UnitService } from './unit.service';
 
@@ -50,6 +50,17 @@ export class UnitController {
     @CurrentActor() actor: RequestActor,
   ) {
     return this.unitService.update(id, dto, actor);
+  }
+
+  @RequirePermissions('unit:update')
+  @Patch(':id/national-code')
+  @ApiOperation({ description: 'Ghép / gỡ mã đơn vị CSDL Dược cho đơn vị tính. Chỉ nhận mã đang dùng; null để gỡ.' })
+  setNationalCode(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SetUnitNationalCodeRequest,
+    @CurrentActor() actor: RequestActor,
+  ) {
+    return this.unitService.setNationalCode(id, dto.nationalUnitCode, actor);
   }
 
   @RequirePermissions('unit:delete')

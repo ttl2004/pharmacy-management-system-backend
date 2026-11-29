@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
 /** Cắt khoảng trắng hai đầu trước khi kiểm, để chuỗi toàn khoảng trắng không lọt qua `@IsNotEmpty`. */
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -76,9 +76,11 @@ export class ManualDrugInput {
   @ApiProperty({ description: 'Thuốc kê đơn; sản phẩm gắn thuốc này theo cờ này' })
   isPrescription: boolean;
 
-  @IsOptional() @IsString() @MaxLength(100)
-  @ApiPropertyOptional({ nullable: true, description: 'Loại kiểm soát đặc biệt; có giá trị thì sản phẩm luôn bật cờ kiểm soát' })
-  controlType?: string | null;
+  @IsOptional() @Transform(({ value }: { value: unknown }) => value ?? undefined) @IsInt() @Min(0) @Max(6)
+  @ApiPropertyOptional({
+    description: 'Kiểm soát đặc biệt: 0 không, 1 gây nghiện, 2 hướng thần, 3 tiền chất, 4 độc, 5 cấm, 6 phóng xạ; > 0 thì sản phẩm luôn bật cờ kiểm soát',
+  })
+  specialControlType?: number;
 
   @IsOptional() @IsString() @MaxLength(100) @ApiPropertyOptional({ nullable: true })
   drugGroup?: string | null;

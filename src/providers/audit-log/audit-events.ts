@@ -111,10 +111,18 @@ export const AUDIT_EVENTS = {
   'REPORT.RECONCILE_MISMATCH': { action: 'UPDATE', severity: 2, reasonRequired: false },
   'REPORT.RECONCILE_TRIGGERED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   'DRUG.SYNCED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  /** Thuốc MANUAL được nâng cấp thành thuốc DQG khi đồng bộ gặp cùng số đăng ký. */
+  'DRUG.PROMOTED_FROM_MANUAL': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  /** Duyệt xung đột giữa giá trị nhập tay và nguồn CSDL Dược (giữ / lấy nguồn). */
+  'DRUG.CONFLICT_RESOLVED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   /** Thuốc MANUAL (tự thêm ở Danh sách thuốc, có thể điền từ ảnh tờ HDSD): tạo, sửa / ghi đè, xoá mềm. */
   'DRUG.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'DRUG.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'DRUG.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  /** Kết nối chi nhánh với CSDL Dược (không ghi mật khẩu). */
+  'DQG_CONNECTION.CONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  'DQG_CONNECTION.DISCONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  'DQG_ACCOUNT.PASSWORD_CHANGED': { action: 'UPDATE', severity: 2, reasonRequired: false },
 } as const satisfies Record<string, AuditEventDef>;
 
 export type AuditEvent = keyof typeof AUDIT_EVENTS;

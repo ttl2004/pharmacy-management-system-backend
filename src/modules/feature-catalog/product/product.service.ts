@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, Product, ProductType, RecordStatus } from '@prisma/client';
+import { DrugSource, Prisma, Product, ProductType, RecordStatus } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { ErrorException } from 'src/common/exceptions/error.exception';
@@ -13,6 +13,7 @@ import { CatalogTransactions, productWriteLocks } from '../catalog-transactions'
 import { CreateProductRequest, ProductUnitRequest, UpdateProductRequest } from './dtos/product.request';
 import { ProductQuery } from './dtos/product.query';
 import { PRODUCT_LIST_FILTER_KEYS, toProductListFilter } from 'src/common/dtos/product-list-filter.query';
+import { assertBaseUnitCode } from './dqg-base-unit.rule';
 import { productCreatedEntry, productDeletedEntry, productRestoredEntry, productUpdatedEntries } from './product-audit';
 import { toExtraCreateData, toExtraUpdateData } from './product-extra-fields.mapper';
 import {
@@ -120,7 +121,7 @@ export class ProductService extends AbstractBaseService<Product> {
     const callerId = actor.user.userId;
     // Kiểm lại ở đây vì nơi gọi khác `create` có thể chưa kiểm (hàm thuần, không đọc DB).
     this.assertUnitConfig(dto.units, dto.baseUnitId, dto.barcode ?? null);
-    await this.assertReferences(tx, {
+    const unitRows = await this.assertReferences(tx, {
       categoryId: dto.categoryId,
       manufacturerId: dto.manufacturerId ?? null,
       unitIds: [dto.baseUnitId, ...dto.units.map((unit) => unit.unitId)],
@@ -130,6 +131,12 @@ export class ProductService extends AbstractBaseService<Product> {
     await this.assertRoute(tx, dto.routeId);
     const drug = await this.assertDrugOnCreate(tx, dto.type ?? ProductType.DRUG, dto.drugId);
     if (drug) await this.assertNoDuplicatePack(tx, drug.id, dto.units);
+    // Mã đơn vị hàng hoá mặc định theo đơn vị tính; R08 cho thuốc DQG kiểm trên đơn vị cơ bản.
+    const unitInfo = new Map(unitRows.map((row) => [row.id, row]));
+    if (drug?.source === DrugSource.DQG) {
+      const base = unitInfo.get(dto.baseUnitId);
+      await assertBaseUnitCode(tx, drug.id, base?.name ?? '', base?.nationalUnitCode);
+    }
 
     const product = await this.productRepository.createProduct(tx, {
       code: dto.code ?? (await this.productRepository.nextAutoCode(tx)),
@@ -168,6 +175,7 @@ export class ProductService extends AbstractBaseService<Product> {
         isBaseUnit: unit.isBaseUnit ?? false,
         allowLooseSale: unit.allowLooseSale ?? true,
         status: unit.status ?? RecordStatus.ACTIVE,
+        nationalUnitCode: unitInfo.get(unit.unitId)?.nationalUnitCode ?? null,
         createdBy: callerId,
       })),
     );
@@ -233,6 +241,14 @@ export class ProductService extends AbstractBaseService<Product> {
           const units =
             dto.units ?? existing.units.map((row) => ({ unitId: row.unit.id, conversionRate: row.conversionRate }));
           await this.assertNoDuplicatePack(tx, linkedDrug.id, units, id);
+        }
+
+        // R08: thuốc DQG và đổi thuốc / đơn vị / đơn vị cơ bản → đơn vị cơ bản phải có mã hợp lệ.
+        if (linkedDrug?.source === DrugSource.DQG && (newDrug || dto.units !== undefined || baseUnitChanged)) {
+          const rows = await this.productRepository.findUnitsForReconcile(tx, id);
+          const [base] = await this.productRepository.findUnits(tx, [baseUnitId]);
+          const rowCode = rows.find((row) => row.unitId === baseUnitId)?.nationalUnitCode;
+          await assertBaseUnitCode(tx, linkedDrug.id, base?.name ?? '', rowCode ?? base?.nationalUnitCode);
         }
 
         const data = this.toUpdateData(dto, callerId);
@@ -356,7 +372,7 @@ export class ProductService extends AbstractBaseService<Product> {
   private async assertReferences(
     client: Prisma.TransactionClient,
     refs: { categoryId: string; manufacturerId: string | null; unitIds: string[] },
-  ): Promise<void> {
+  ) {
     const category = await this.productRepository.findActiveCategory(client, refs.categoryId);
     if (!category) throw this.invalidReference('Nhóm sản phẩm không tồn tại hoặc đã ngừng hoạt động');
 
@@ -370,6 +386,7 @@ export class ProductService extends AbstractBaseService<Product> {
     if (found.length !== wanted.length) {
       throw this.invalidReference('Đơn vị cơ bản hoặc đơn vị bán không tồn tại hoặc đã bị xoá');
     }
+    return found;
   }
 
   private async assertBarcodesAvailable(
@@ -532,19 +549,19 @@ export class ProductService extends AbstractBaseService<Product> {
     return drug.isPrescription;
   }
 
-  /** Thuốc có `controlType` (không rỗng sau trim) trong danh mục quốc gia → hàng hoá luôn là thuốc kiểm soát. */
-  private isControlledByCatalog(drug: { controlType: string | null }): boolean {
-    return (drug.controlType ?? '').trim() !== '';
+  /** Thuốc có `specialControlType > 0` trong danh mục quốc gia → hàng hoá luôn là thuốc kiểm soát. */
+  private isControlledByCatalog(drug: { specialControlType: number }): boolean {
+    return drug.specialControlType > 0;
   }
 
   /**
    * D3: cờ kiểm soát của hàng gắn thuốc thuộc danh mục kiểm soát đặc biệt bị KHOÁ ở bật — client gửi `false` thì từ
-   * chối (rõ ràng hơn là lặng lẽ bỏ qua). Thuốc không có `controlType` thì cờ do dược sĩ tự quyết, không qua hàm này.
+   * chối (rõ ràng hơn là lặng lẽ bỏ qua). Thuốc có `specialControlType = 0` thì cờ do dược sĩ tự quyết, không qua hàm này.
    */
-  private controlledOf(drug: { controlType: string | null }, requested: boolean | undefined): true {
+  private controlledOf(drug: { specialControlType: number }, requested: boolean | undefined): true {
     if (requested === false) {
       throw this.badRequest(
-        `Thuốc thuộc danh mục kiểm soát đặc biệt (${(drug.controlType ?? '').trim()}) — không bỏ được cờ kiểm soát`,
+        `Thuốc thuộc danh mục kiểm soát đặc biệt (mã ${drug.specialControlType}) — không bỏ được cờ kiểm soát`,
       );
     }
     return true;
@@ -592,6 +609,12 @@ export class ProductService extends AbstractBaseService<Product> {
   ): Promise<void> {
     const existingRows = await this.productRepository.findUnitsForReconcile(client, productId);
     const existingByUnitId = new Map(existingRows.map((row) => [row.unitId, row]));
+    const unitInfo = new Map(
+      (await this.productRepository.findUnits(client, [...new Set(units.map((unit) => unit.unitId))])).map((row) => [
+        row.id,
+        row,
+      ]),
+    );
     const wantedUnitIds = new Set(units.map((unit) => unit.unitId));
     await this.assertRatesUnchangedWhileInUse(client, productId, units, existingByUnitId);
 
@@ -608,6 +631,8 @@ export class ProductService extends AbstractBaseService<Product> {
         updatedBy: callerId,
       };
       if (unit.allowLooseSale !== undefined) data.allowLooseSale = unit.allowLooseSale;
+      // Dòng chưa có mã thì lấy mã của đơn vị tính; mã đã ghép (kể cả ở màn ghép mã) giữ nguyên.
+      if (!existingRow.nationalUnitCode) data.nationalUnitCode = unitInfo.get(unit.unitId)?.nationalUnitCode ?? null;
       // Mặc định ACTIVE chỉ dành cho dòng mới hoặc dòng vừa được kích hoạt lại; dòng đang hoạt động
       // mà client không gửi status thì giữ nguyên trạng thái cũ, tránh bật lại dòng INACTIVE ngoài ý muốn.
       if (unit.status !== undefined) data.status = unit.status;
@@ -629,6 +654,7 @@ export class ProductService extends AbstractBaseService<Product> {
           isBaseUnit: unit.isBaseUnit ?? false,
           allowLooseSale: unit.allowLooseSale ?? true,
           status: unit.status ?? RecordStatus.ACTIVE,
+          nationalUnitCode: unitInfo.get(unit.unitId)?.nationalUnitCode ?? null,
           createdBy: callerId,
         })),
       );
@@ -692,7 +718,7 @@ export class ProductService extends AbstractBaseService<Product> {
 }
 
 /** Bộ đơn vị dạng chuỗi so sánh được, không phụ thuộc thứ tự gửi. */
-function packKey(units: readonly { unitId: string; conversionRate: number }[]): string {
+export function packKey(units: readonly { unitId: string; conversionRate: number }[]): string {
   return units
     .map((unit) => `${unit.unitId}:${unit.conversionRate}`)
     .sort()

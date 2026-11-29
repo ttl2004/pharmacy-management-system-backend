@@ -1,0 +1,426 @@
+import { Injectable } from '@nestjs/common';
+import { DqgAccountKind, DqgAccountStatus, Prisma } from '@prisma/client';
+import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
+import { PrismaService } from 'src/common/databases/prisma.service';
+import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { ErrorException } from 'src/common/exceptions/error.exception';
+import { ErrorCode } from 'src/common/types/error-code';
+import { auditActorOf } from 'src/providers/audit-log/audit-actor';
+import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
+import { DqgAccountService, maskUsername, type DqgAccountView } from 'src/providers/csdl-duoc/dqg-account.service';
+import { assertBranchInScope, resolveBranchScope } from 'src/modules/feature-auth/permission/branch-scope';
+import { permissionError } from 'src/modules/feature-auth/permission/permission.error';
+import { DqgPayloadBuilder, hashPayload, OPENING_SLOT } from './dqg-payload.builder';
+import { DqgProducerService } from './dqg-producer.service';
+import { ConnectDqgBranchRequest } from './dtos/dqg-connection.request';
+
+export type DqgConnectionStatus = 'not_connected' | 'needs_mapping' | 'sync_error' | 'connected';
+
+export interface DqgBranchConnectionDto {
+  branchId: string;
+  branchName: string;
+  status: DqgConnectionStatus;
+  connectionType: 'retail' | 'chain' | null;
+  usernameMasked: string | null;
+  storeId: string | null;
+  practiceLicenseCode: string | null;
+  connectedAt: string | null;
+  lastError: string | null;
+  errorCount: number;
+  /** Số dòng tồn đầu sẽ khai nếu kết nối ngay (0 nếu đã từng gửi tồn đầu hoặc kho trống). */
+  openingLotCount: number;
+}
+
+/** Phiếu ở các trạng thái này tính là "lỗi cần xử lý" (khớp `rejected`/`error` của FE). */
+export const DQG_FAILED_STATUSES = ['REJECTED', 'ERROR', 'FAILED'] as const;
+
+const ACCOUNT_SELECT = { id: true, kind: true, username: true, status: true, lastLoginError: true } as const;
+
+/** Kết nối chi nhánh với CSDL Dược: danh sách/trạng thái, kết nối (kèm tồn đầu), ngắt, đổi mật khẩu tài khoản chuỗi. */
+@Injectable()
+export class DqgConnectionService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly accounts: DqgAccountService,
+    private readonly builder: DqgPayloadBuilder,
+    private readonly producer: DqgProducerService,
+    private readonly audit: AuditLogService,
+  ) {}
+
+  async list(actor: RequestActor) {
+    const scope = resolveBranchScope(actor.user);
+    const [items, unmappedDrugCount, chain] = await Promise.all([
+      this.items(scope.kind === 'BRANCH' ? scope.branchId : undefined),
+      this.countUnmappedDrugs(),
+      scope.kind === 'ALL' ? this.accounts.getChainAccount() : null,
+    ]);
+    // Trạng thái needs_mapping phụ thuộc số thuốc chưa ghép (chung toàn chuỗi).
+    const chainAccount = chain && {
+      usernameMasked: chain.usernameMasked,
+      connectedAt: chain.createdAt.toISOString(),
+      branchCount: await this.prisma.branchDqgConnection.count({
+        where: { accountId: chain.id, disconnectedAt: null },
+      }),
+      status: chain.status,
+      lastLoginError: chain.lastLoginError,
+    };
+    return {
+      items: items.map((item) => ({ ...item, status: this.withMapping(item.status, unmappedDrugCount) })),
+      chainAccount,
+      unmappedDrugCount,
+    };
+  }
+
+  async status(actor: RequestActor) {
+    const scope = resolveBranchScope(actor.user);
+    const branchId = scope.kind === 'BRANCH' ? scope.branchId : undefined;
+    const submissionWhere = (statuses: string[]) =>
+      ({ branchId, status: { in: statuses } }) as Prisma.DqgSubmissionWhereInput;
+    const [connections, chain, unmappedDrugCount, pendingCount, rejectedCount, lastSync] = await Promise.all([
+      this.prisma.branchDqgConnection.count({ where: { branchId, disconnectedAt: null } }),
+      scope.kind === 'ALL' ? this.accounts.getChainAccount() : null,
+      this.countUnmappedDrugs(),
+      this.prisma.dqgSubmission.count({ where: submissionWhere(['PENDING', 'SENDING']) }),
+      this.prisma.dqgSubmission.count({ where: submissionWhere([...DQG_FAILED_STATUSES]) }),
+      this.prisma.drugSyncRun.findFirst({
+        where: { status: 'SUCCEEDED' },
+        orderBy: { finishedAt: 'desc' },
+        select: { finishedAt: true },
+      }),
+    ]);
+    return {
+      mode: connections > 0 || chain ? 'live' : 'disabled',
+      unmappedDrugCount,
+      pendingCount,
+      rejectedCount,
+      masterDataSyncedAt: lastSync?.finishedAt?.toISOString() ?? null,
+    };
+  }
+
+  /**
+   * Kết nối (hoặc sửa thiết lập / kết nối lại) một chi nhánh. Tài khoản đăng nhập thử trước khi lưu (ngoài transaction);
+   * lần đầu có `pushOpeningBalance` thì chụp tồn đầu: khoá các lô của chi nhánh (transaction kho đang chạy phải xong
+   * trước) rồi tạo phiếu `TONDAU-<mã CN>`. Đã từng gửi tồn đầu thì không tạo lại.
+   */
+  async connect(branchId: string, dto: ConnectDqgBranchRequest, actor: RequestActor) {
+    assertBranchInScope(resolveBranchScope(actor.user), branchId);
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, isDeleted: false },
+      select: { id: true, code: true, name: true },
+    });
+    if (!branch) throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Chi nhánh không tồn tại' });
+
+    const kind = dto.connectionType === 'chain' ? DqgAccountKind.CHAIN : DqgAccountKind.RETAIL;
+    const account = await this.resolveAccount(kind, dto, branchId, actor.user.userId);
+
+    const outcome = await this.prisma.$transaction(
+      async (tx) => {
+        // Khoá theo chi nhánh: hai lệnh kết nối đồng thời không cùng tạo phiếu tồn đầu.
+        await lockAdvisoryKeys(tx, [`dqg-link:${branchId}`]);
+        const current = await tx.branchDqgConnection.findUnique({ where: { branchId } });
+        const hasOpening = !!(await tx.dqgSubmission.findFirst({
+          where: { branchId, slot: OPENING_SLOT },
+          select: { id: true },
+        }));
+        const openingBalanceAlreadySent = !!current?.openingSentAt;
+        const createOpening = dto.pushOpeningBalance && !openingBalanceAlreadySent && !hasOpening;
+        // Khoá dòng các lô: tồn chụp không lệch với movement vừa commit.
+        if (createOpening) {
+          await tx.$queryRaw`SELECT "id" FROM "stock_batches" WHERE "branchId" = ${branchId}::uuid ORDER BY "id" FOR UPDATE`;
+        }
+        const connectedAt = current?.connectedAt ?? new Date();
+        const data = {
+          accountId: account.id,
+          connectionType: kind,
+          practiceLicenseCode: dto.practiceLicenseCode,
+          storeId: dto.storeId ?? null,
+          disconnectedAt: null,
+          lastError: null,
+          updatedAt: new Date(),
+          updatedBy: actor.user.userId,
+        };
+        await tx.branchDqgConnection.upsert({
+          where: { branchId },
+          create: { branchId, ...data, connectedAt, createdBy: actor.user.userId },
+          update: data,
+        });
+
+        let openingBalance: { txId: string; lineCount: number } | null = null;
+        let openingBalanceSkippedEmpty = false;
+        if (createOpening) {
+          const opening = await this.builder.buildOpening({ id: branch.id, code: branch.code, connectedAt }, tx);
+          // Kho trống / không dòng hợp lệ: không tạo phiếu (sandbox từ chối phiếu rỗng).
+          if (!opening.payload?.items.length) openingBalanceSkippedEmpty = true;
+          else {
+            const row = await tx.dqgSubmission.create({
+              data: {
+                branchId,
+                kind: opening.kind,
+                reason: opening.reason,
+                slot: OPENING_SLOT,
+                referenceNumber: opening.referenceNumber,
+                payload: opening.payload ? (opening.payload as unknown as Prisma.InputJsonObject) : undefined,
+                payloadHash: opening.payload ? hashPayload(opening.payload) : null,
+                warnings: opening.warnings,
+              },
+              select: { id: true },
+            });
+            openingBalance = { txId: row.id, lineCount: opening.payload.items.length };
+          }
+        }
+
+        await this.audit.record(tx, auditActorOf(actor), [
+          {
+            event: 'DQG_CONNECTION.CONNECTED',
+            entityType: 'branch_dqg_connections',
+            entityId: branchId,
+            entityLabel: branch.code,
+            branchIds: [branchId],
+            searchTerms: [branch.code, branch.name],
+            before: current && this.auditView(current),
+            after: { ...this.auditView(data), openingCreated: !!openingBalance },
+          },
+        ]);
+        return {
+          openingBalance,
+          openingBalanceSkippedEmpty,
+          openingBalanceAlreadySent,
+          disconnectedAt: current?.disconnectedAt ?? null,
+        };
+      },
+      { timeout: 60_000 },
+    );
+
+    // Kết nối lại sau thời gian ngắt: movement phát sinh lúc ngắt có thể nằm sau con trỏ quét, kéo con trỏ về lúc ngắt
+    // (quét lại an toàn vì producer idempotent).
+    if (outcome.disconnectedAt) await this.producer.rewindCursor(outcome.disconnectedAt);
+
+    const [[connection], skippedCount, unmappedDrugCount] = await Promise.all([
+      this.items(branchId),
+      this.prisma.dqgSubmission.count({ where: { branchId, status: 'SKIPPED' } }),
+      this.countUnmappedDrugs(),
+    ]);
+    return {
+      connection: { ...connection, status: this.withMapping(connection.status, unmappedDrugCount) },
+      skippedCount,
+      openingBalance: outcome.openingBalance ?? undefined,
+      openingBalanceSkippedEmpty: outcome.openingBalanceSkippedEmpty,
+      openingBalanceAlreadySent: outcome.openingBalanceAlreadySent,
+      unmappedDrugCount,
+    };
+  }
+
+  /** Ngắt kết nối: chỉ đặt `disconnectedAt` (giữ `openingSentAt`); phiếu đang chờ không được gửi nữa. */
+  async disconnect(branchId: string, actor: RequestActor): Promise<void> {
+    assertBranchInScope(resolveBranchScope(actor.user), branchId);
+    await this.prisma.$transaction(async (tx) => {
+      await lockAdvisoryKeys(tx, [`dqg-link:${branchId}`]);
+      const current = await tx.branchDqgConnection.findFirst({
+        where: { branchId, disconnectedAt: null },
+        include: { branch: { select: { code: true, name: true } } },
+      });
+      if (!current) {
+        throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Chi nhánh chưa kết nối CSDL Dược' });
+      }
+      const now = new Date();
+      await tx.branchDqgConnection.update({
+        where: { branchId },
+        data: { disconnectedAt: now, updatedAt: now, updatedBy: actor.user.userId },
+      });
+      await this.audit.record(tx, auditActorOf(actor), [
+        {
+          event: 'DQG_CONNECTION.DISCONNECTED',
+          entityType: 'branch_dqg_connections',
+          entityId: branchId,
+          entityLabel: current.branch.code,
+          branchIds: [branchId],
+          searchTerms: [current.branch.code, current.branch.name],
+          before: this.auditView(current),
+          after: { ...this.auditView(current), disconnectedAt: now.toISOString() },
+        },
+      ]);
+    });
+  }
+
+  /** Đổi mật khẩu tài khoản chuỗi (đăng nhập thử rồi mới lưu, đưa tài khoản về ACTIVE). Chỉ vai trò toàn chuỗi. */
+  async updateChainPassword(password: string, actor: RequestActor): Promise<void> {
+    if (resolveBranchScope(actor.user).kind !== 'ALL') throw permissionError(ErrorCode.BRANCH_ACCESS_DENIED);
+    const chain = await this.accounts.getChainAccount();
+    if (!chain) {
+      throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Chưa có tài khoản chuỗi CSDL Dược' });
+    }
+    await this.accounts.changePassword(chain.id, password, actor.user.userId);
+    // Không ghi mật khẩu vào nhật ký.
+    await this.prisma.$transaction((tx) =>
+      this.audit.record(tx, auditActorOf(actor), [
+        {
+          event: 'DQG_ACCOUNT.PASSWORD_CHANGED',
+          entityType: 'dqg_accounts',
+          entityId: chain.id,
+          entityLabel: chain.usernameMasked,
+          branchIds: [],
+        },
+      ]),
+    );
+  }
+
+  /**
+   * Tài khoản dùng cho chi nhánh. Chuỗi: dùng tài khoản chuỗi có sẵn, chưa có thì cần username + password. Retail:
+   * username + password riêng, trừ khi chi nhánh đang có tài khoản retail (sửa thiết lập). Có đủ username + password thì
+   * luôn đăng nhập thử và lưu.
+   */
+  private async resolveAccount(
+    kind: DqgAccountKind,
+    dto: ConnectDqgBranchRequest,
+    branchId: string,
+    actorId: string,
+  ): Promise<DqgAccountView> {
+    if (!!dto.username !== !!dto.password) {
+      throw this.badRequest('Cần nhập cả tên đăng nhập và mật khẩu CSDL Dược');
+    }
+    if (dto.username && dto.password) return this.accounts.upsert(kind, dto.username, dto.password, actorId);
+
+    if (kind === DqgAccountKind.CHAIN) {
+      const chain = await this.accounts.getChainAccount();
+      if (chain) return chain;
+      throw this.badRequest('Chưa có tài khoản chuỗi, cần nhập tên đăng nhập và mật khẩu CSDL Dược');
+    }
+    const current = await this.prisma.branchDqgConnection.findUnique({
+      where: { branchId },
+      select: { accountId: true, connectionType: true },
+    });
+    const own =
+      current?.connectionType === DqgAccountKind.RETAIL ? await this.accounts.getById(current.accountId) : null;
+    if (own) return own;
+    throw this.badRequest('Cần nhập tên đăng nhập và mật khẩu CSDL Dược của cơ sở bán lẻ');
+  }
+
+  /** Mọi chi nhánh chưa xoá (hoặc đúng một chi nhánh) kèm trạng thái kết nối, chưa tính `needs_mapping`. */
+  private async items(branchId?: string): Promise<DqgBranchConnectionDto[]> {
+    const branches = await this.prisma.branch.findMany({
+      where: { isDeleted: false, ...(branchId ? { id: branchId } : {}) },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        dqgConnection: { include: { account: { select: ACCOUNT_SELECT } } },
+      },
+    });
+    const connectedIds = branches.filter((b) => b.dqgConnection && !b.dqgConnection.disconnectedAt).map((b) => b.id);
+    const [counts, latest] = connectedIds.length
+      ? await Promise.all([
+          this.prisma.dqgSubmission.groupBy({
+            by: ['branchId'],
+            where: { branchId: { in: connectedIds }, status: { in: [...DQG_FAILED_STATUSES] } },
+            _count: { _all: true },
+          }),
+          this.prisma.dqgSubmission.findMany({
+            where: {
+              branchId: { in: connectedIds },
+              status: { in: [...DQG_FAILED_STATUSES] },
+              lastError: { not: null },
+            },
+            orderBy: { updatedAt: 'desc' },
+            distinct: ['branchId'],
+            select: { branchId: true, lastError: true },
+          }),
+        ])
+      : [[], []];
+    // Tồn đầu chỉ khai 1 lần: chi nhánh đã có phiếu/đã gửi thì 0; còn lại đếm bằng một truy vấn chung.
+    const openingCandidates = branches.filter((b) => !b.dqgConnection?.openingSentAt);
+    const hasOpeningRows = openingCandidates.length
+      ? await this.prisma.dqgSubmission.findMany({
+          where: { branchId: { in: openingCandidates.map((b) => b.id) }, slot: OPENING_SLOT },
+          select: { branchId: true },
+        })
+      : [];
+    const hasOpening = new Set(hasOpeningRows.map((row) => row.branchId));
+    const now = new Date();
+    const openingLotCount = await this.builder.countOpeningLines(
+      openingCandidates
+        .filter((b) => !hasOpening.has(b.id))
+        .map((b) => ({ id: b.id, code: b.id, connectedAt: b.dqgConnection?.connectedAt ?? now })),
+    );
+    const errorCount = new Map(counts.map((row) => [row.branchId, row._count._all]));
+    const submissionError = new Map(latest.map((row) => [row.branchId, row.lastError]));
+
+    return branches.map((branch): DqgBranchConnectionDto => {
+      const conn = branch.dqgConnection;
+      if (!conn || conn.disconnectedAt) {
+        return {
+          branchId: branch.id,
+          branchName: branch.name,
+          status: 'not_connected',
+          connectionType: null,
+          usernameMasked: null,
+          storeId: null,
+          practiceLicenseCode: null,
+          connectedAt: null,
+          lastError: null,
+          errorCount: 0,
+          openingLotCount: openingLotCount.get(branch.id) ?? 0,
+        };
+      }
+      const failed = errorCount.get(branch.id) ?? 0;
+      const loginFailed = conn.account.status === DqgAccountStatus.LOGIN_FAILED;
+      const syncError = loginFailed || !!conn.lastError || failed > 0;
+      const lastError = syncError
+        ? ((loginFailed ? conn.account.lastLoginError : null) ??
+          conn.lastError ??
+          submissionError.get(branch.id) ??
+          (loginFailed ? 'Đăng nhập CSDL Dược thất bại' : null))
+        : null;
+      return {
+        branchId: branch.id,
+        branchName: branch.name,
+        status: syncError ? 'sync_error' : 'connected',
+        connectionType: conn.connectionType === DqgAccountKind.CHAIN ? 'chain' : 'retail',
+        usernameMasked: maskUsername(conn.account.username),
+        storeId: conn.storeId,
+        practiceLicenseCode: conn.practiceLicenseCode,
+        connectedAt: conn.connectedAt.toISOString(),
+        lastError,
+        errorCount: failed,
+        openingLotCount: openingLotCount.get(branch.id) ?? 0,
+      };
+    });
+  }
+
+  private withMapping(status: DqgConnectionStatus, unmappedDrugCount: number): DqgConnectionStatus {
+    return status === 'connected' && unmappedDrugCount > 0 ? 'needs_mapping' : status;
+  }
+
+  /** Hàng thuốc chưa dùng được cho liên thông: thiếu thuốc DQG, hoặc đơn vị cơ bản chưa có mã thuộc quy cách đóng gói. */
+  async countUnmappedDrugs(): Promise<number> {
+    const [row] = await this.prisma.$queryRaw<{ count: number }[]>(Prisma.sql`
+      SELECT COUNT(*)::int AS "count"
+      FROM "products" p
+      LEFT JOIN "drugs" d ON d."id" = p."drugId"
+      WHERE p."isDeleted" = false AND p."type" = 'DRUG'
+        AND (d."id" IS NULL OR d."source" <> 'DQG' OR NOT EXISTS (
+          SELECT 1 FROM "product_units" pu
+          JOIN "units" u ON u."id" = pu."unitId"
+          JOIN "drug_packagings" dp ON dp."drugId" = d."id"
+            AND dp."nationalUnitCode" = COALESCE(pu."nationalUnitCode", u."nationalUnitCode")
+          WHERE pu."productId" = p."id" AND pu."isBaseUnit" = true AND pu."isDeleted" = false))`);
+    return row?.count ?? 0;
+  }
+
+  private auditView(conn: {
+    connectionType: DqgAccountKind;
+    practiceLicenseCode: string;
+    storeId: string | null;
+    disconnectedAt?: Date | null;
+  }) {
+    return {
+      connectionType: conn.connectionType,
+      practiceLicenseCode: conn.practiceLicenseCode,
+      storeId: conn.storeId,
+      disconnectedAt: conn.disconnectedAt?.toISOString() ?? null,
+    };
+  }
+
+  private badRequest(message: string) {
+    return new ErrorException({ code: ErrorCode.HTTP_BAD_REQUEST, message });
+  }
+}

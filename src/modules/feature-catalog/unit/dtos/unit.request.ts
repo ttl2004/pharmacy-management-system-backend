@@ -52,3 +52,12 @@ export class UpdateUnitRequest {
   @ApiPropertyOptional({ nullable: true, description: 'Gửi null để xoá' })
   note?: string | null;
 }
+
+export class SetUnitNationalCodeRequest {
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20)
+  @ApiProperty({ nullable: true, example: 'U10', description: 'Mã đơn vị CSDL Dược đang dùng; null để gỡ ghép' })
+  nationalUnitCode: string | null;
+}

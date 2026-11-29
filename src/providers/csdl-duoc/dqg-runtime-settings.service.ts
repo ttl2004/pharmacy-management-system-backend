@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import {
   DQG_DEFAULT_SOURCE_URL,
@@ -22,18 +21,15 @@ export interface DqgRuntimeSettings {
 const CACHE_TTL_MS = 30_000;
 
 /**
- * Giá trị chạy thực tế của cấu hình liên thông CSDL Dược: DB (`system_settings` nhóm "dqg") → env. Giá trị DB thiếu
- * hoặc sai luật thì dùng env, DB lỗi thì giữ giá trị cache gần nhất (nếu có) hoặc env.
+ * Giá trị chạy thực tế của cấu hình liên thông CSDL Dược: DB (`system_settings` nhóm "dqg") → mặc định cố định (sandbox, 3, 5). Giá trị DB thiếu
+ * hoặc sai luật thì dùng mặc định, DB lỗi thì giữ giá trị cache gần nhất (nếu có) hoặc mặc định.
  */
 @Injectable()
 export class DqgRuntimeSettingsService {
   private cached: { value: DqgRuntimeSettings; expiresAt: number } | null = null;
   private loading: Promise<DqgRuntimeSettings> | null = null;
 
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async get(): Promise<DqgRuntimeSettings> {
     if (this.cached && Date.now() < this.cached.expiresAt) return this.cached.value;
@@ -48,16 +44,16 @@ export class DqgRuntimeSettingsService {
     this.cached = null;
   }
 
-  private envDefaults(): DqgRuntimeSettings {
+  private builtInDefaults(): DqgRuntimeSettings {
     return {
-      sourceUrl: (this.config.get<string>('DRUG_SOURCE_URL') ?? DQG_DEFAULT_SOURCE_URL).replace(/\/+$/, ''),
-      syncConcurrency: this.config.get<number>('DRUG_SYNC_CONCURRENCY') ?? 3,
-      syncRps: this.config.get<number>('DRUG_SYNC_RPS') ?? 5,
+      sourceUrl: DQG_DEFAULT_SOURCE_URL.replace(/\/+$/, ''),
+      syncConcurrency: 3,
+      syncRps: 5,
     };
   }
 
   private async load(): Promise<DqgRuntimeSettings> {
-    const fallback = this.envDefaults();
+    const fallback = this.builtInDefaults();
     let value = fallback;
     try {
       const rows = await this.prisma.systemSetting.findMany({

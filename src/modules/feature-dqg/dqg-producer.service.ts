@@ -1,15 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DqgSubmission, DqgSubmissionStatus, Prisma, StockRefType } from '@prisma/client';
+import { DqgSubmissionStatus, Prisma, StockRefType } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
-import {
-  DqgBranch,
-  DqgPayload,
-  DqgPayloadBuilder,
-  DqgSlotBuild,
-  hashPayload,
-  toVietnamDateTime,
-} from './dqg-payload.builder';
+import { DqgBranch, DqgPayloadBuilder, DqgSlotBuild, hashPayload } from './dqg-payload.builder';
 
 const SCAN_PAGE = 2000;
 /**
@@ -179,7 +172,7 @@ export class DqgProducerService {
   /**
    * Chưa có → PENDING (hoặc SKIPPED nếu không còn dòng hợp lệ). Chưa gửi → ghi đè payload. Đang gửi/chờ kết quả →
    * `dirty`. Đã có kết quả → payload đổi thì gửi lại (PENDING, tính từ đầu), giống thì thôi. Mã tham chiếu trùng với
-   * chứng từ khác thì thêm hậu tố theo loại chứng từ. Phiếu đã COMPLETED mà nay ròng 0 → phiếu bù ngược chiều.
+   * chứng từ khác thì thêm hậu tố theo loại chứng từ.
    */
   private async upsert(branchId: string, refType: StockRefType, refId: string, original: DqgSlotBuild): Promise<void> {
     const build = await this.withFreeReference(branchId, refType, refId, original);
@@ -219,8 +212,13 @@ export class DqgProducerService {
         }
       }
 
-      // Phần đã gửi (COMPLETED) mà nay không còn dòng nào: bù ngược chiều thay vì để sandbox giữ số cũ.
-      const compensate = !build.payload && existing.completedPayload !== null && !IN_FLIGHT.includes(existing.status);
+      // Chứng từ đã gửi bị cấm sửa/huỷ (DqgDocumentGuard); gặp dữ liệu cũ ròng 0 thì chỉ cảnh báo, không tạo phiếu bù.
+      if (!build.payload && !UNSENT.includes(existing.status) && !IN_FLIGHT.includes(existing.status)) {
+        this.logger.warn(
+          `Phiếu ${existing.referenceNumber} đã gửi (${existing.status}) nhưng chứng từ nay không còn dòng hợp lệ, giữ nguyên`,
+        );
+        return;
+      }
       let count: number;
       if (UNSENT.includes(existing.status)) {
         ({ count } = await this.prisma.dqgSubmission.updateMany({
@@ -232,8 +230,6 @@ export class DqgProducerService {
           where: { id: existing.id, status: { in: IN_FLIGHT } },
           data: { dirty: true },
         }));
-      } else if (compensate && existing.status === 'COMPLETED') {
-        count = 1; // giữ nguyên bản đã gửi, chỉ tạo phiếu bù
       } else if (existing.payloadHash === payloadHash) {
         ({ count } = existing.dirty
           ? await this.prisma.dqgSubmission.updateMany({
@@ -256,7 +252,6 @@ export class DqgProducerService {
         }));
       }
       if (!count) continue;
-      if (compensate) await this.ensureCompensation(existing);
       return;
     }
     this.logger.warn(`Không cập nhật được phiếu ${build.referenceNumber}: trạng thái liên tục đổi`);
@@ -293,42 +288,5 @@ export class DqgProducerService {
       payload: build.payload ? { ...build.payload, reference_number: referenceNumber } : null,
       warnings: [...build.warnings, `Mã ${build.referenceNumber} trùng chứng từ khác, đổi thành ${referenceNumber}`],
     };
-  }
-
-  /** Tạo (nếu chưa có) phiếu bù ngược chiều cho phần đã COMPLETED, số lượng lấy từ payload COMPLETED gần nhất. */
-  private async ensureCompensation(sent: DqgSubmission): Promise<void> {
-    if (sent.kind === 'STOCK_TAKING' || !sent.completedPayload) return; // kiểm kho không bù được
-    const completed = sent.completedPayload as unknown as DqgPayload;
-    const reference = `${sent.referenceNumber}-HUY`.slice(0, 50);
-    const kind = sent.kind === 'STOCK_IN' ? 'STOCK_OUT' : 'STOCK_IN';
-    const items = completed.items
-      .filter((item) => item.quantity > 0)
-      .map((item) => ({ ...item, system_quantity: undefined, actual_quantity: undefined }));
-    if (!items.length) return;
-    const payload: DqgPayload = {
-      transaction_date: toVietnamDateTime(new Date()),
-      reason: 'other',
-      reference_number: reference,
-      note: `Huỷ chứng từ ${sent.referenceNumber}`.slice(0, 500),
-      items,
-    };
-    try {
-      await this.prisma.dqgSubmission.create({
-        data: {
-          branchId: sent.branchId,
-          kind,
-          reason: 'other',
-          slot: `${sent.slot}_HUY`.slice(0, 20),
-          refType: sent.refType,
-          refId: sent.refId,
-          referenceNumber: reference,
-          payload: payload as unknown as Prisma.InputJsonObject,
-          payloadHash: hashPayload(payload),
-          warnings: [],
-        },
-      });
-    } catch (error) {
-      if ((error as { code?: string }).code !== 'P2002') throw error; // đã có phiếu bù: giữ nguyên
-    }
   }
 }

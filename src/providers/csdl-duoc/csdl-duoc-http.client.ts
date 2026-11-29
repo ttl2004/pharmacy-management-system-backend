@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { DqgCryptoService } from './dqg-crypto.service';
+import { DqgRuntimeSettingsService } from './dqg-runtime-settings.service';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RETRIES = 5;
@@ -76,22 +76,16 @@ interface CachedToken {
  */
 @Injectable()
 export class CsdlDuocHttpClient {
-  private readonly baseUrl: string;
-  private readonly minIntervalMs: number;
-
   private readonly tokens = new Map<string, CachedToken>();
   private readonly logins = new Map<string, Promise<string>>();
   /** Thời điểm sớm nhất request kế tiếp được gửi (rate limiter dùng chung). */
   private nextSlot = 0;
 
   constructor(
-    config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly crypto: DqgCryptoService,
-  ) {
-    this.baseUrl = config.getOrThrow<string>('DRUG_SOURCE_URL').replace(/\/+$/, '');
-    this.minIntervalMs = 1000 / (config.get<number>('DRUG_SYNC_RPS') ?? 5);
-  }
+    private readonly settings: DqgRuntimeSettingsService,
+  ) {}
 
   /** Bỏ token đã cache (sau khi đổi mật khẩu hoặc đánh dấu lỗi đăng nhập). */
   invalidateToken(accountId: string): void {
@@ -109,7 +103,7 @@ export class CsdlDuocHttpClient {
    */
   async request(path: string, options: CsdlDuocRequestOptions): Promise<unknown> {
     const { method = 'GET', query, json, accountId, retries = MAX_RETRIES } = options;
-    const url = this.buildUrl(path, query);
+    const url = await this.buildUrl(path, query);
 
     for (let reauthed = false; ;) {
       const token = await this.getToken(accountId);
@@ -159,7 +153,7 @@ export class CsdlDuocHttpClient {
     let body: unknown;
     try {
       body = await this.fetchJson(
-        this.buildUrl('auth/login'),
+        await this.buildUrl('auth/login'),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -189,7 +183,7 @@ export class CsdlDuocHttpClient {
         await this.throttle();
         response = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch {
-        if (attempt >= retries) throw new CsdlDuocHttpError(`Không gọi được CSDL Dược (${this.baseUrl})`);
+        if (attempt >= retries) throw new CsdlDuocHttpError(`Không gọi được CSDL Dược (${url.origin})`);
         await sleep(this.backoff(attempt));
         continue;
       }
@@ -215,19 +209,21 @@ export class CsdlDuocHttpClient {
   }
 
   /** Ghép sau `/v2` (không dùng `new URL('/path', base)` vì làm mất `/v2`). */
-  private buildUrl(path: string, query?: Record<string, string | number | undefined>): URL {
-    const url = new URL(`${this.baseUrl}/${path.replace(/^\/+/, '')}`);
+  private async buildUrl(path: string, query?: Record<string, string | number | undefined>): Promise<URL> {
+    const { sourceUrl } = await this.settings.get();
+    const url = new URL(`${sourceUrl}/${path.replace(/^\/+/, '')}`);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     return url;
   }
 
-  /** Chia slot gửi request đều theo `DRUG_SYNC_RPS`, dùng chung cho mọi lời gọi của client. */
+  /** Chia slot gửi request đều theo `dqg.sync_rps` (đọc lại mỗi lần, đổi cấu hình có hiệu lực ngay), dùng chung cho mọi lời gọi của client. */
   private async throttle(): Promise<void> {
+    const { syncRps } = await this.settings.get();
     const now = Date.now();
     const at = Math.max(now, this.nextSlot);
-    this.nextSlot = at + this.minIntervalMs;
+    this.nextSlot = at + 1000 / syncRps;
     if (at > now) await sleep(at - now);
   }
 

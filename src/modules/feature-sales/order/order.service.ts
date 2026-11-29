@@ -5,6 +5,7 @@ import {
   PaymentStatus,
   Prisma,
   RecordStatus,
+  StockRefType,
   TransactionStatus,
   UserStatus,
 } from '@prisma/client';
@@ -48,6 +49,7 @@ import {
 } from './dtos/order.request';
 import { SalesRollupRepository } from '../../feature-report/sales-rollup.repository';
 import { OrderDetail, OrderHead, OrderRepository, WalkInCustomer } from './repositories/order.repository';
+import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { SaleSafetyGate } from '../../feature-safety/sale-safety.gate';
 import type { StoredInteractionApproval } from '../../feature-safety/safety.types';
 
@@ -139,6 +141,7 @@ export class OrderService {
     private readonly rollup: SalesRollupRepository,
     private readonly permissions: PermissionService,
     private readonly safety: SaleSafetyGate,
+    private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
   async list(query: OrderQuery, actor: RequestActor) {
@@ -170,13 +173,14 @@ export class OrderService {
         ],
       });
     }
-    return this.orders.findPage({ AND: conditions }, query.page, query.limit);
+    const page = await this.orders.findPage({ AND: conditions }, query.page, query.limit);
+    return { ...page, hits: await this.dqgGuard.withFlags(StockRefType.ORDER, page.hits) };
   }
 
-  async getDetail(id: string, actor: RequestActor): Promise<OrderDetail> {
+  async getDetail(id: string, actor: RequestActor) {
     const order = await this.orders.findDetail(id, branchWhere(resolveBranchScope(actor.user)));
     if (!order) throw orderErrors.notFound();
-    return order;
+    return this.dqgGuard.withFlag(StockRefType.ORDER, order);
   }
 
   /** Lập đơn tại quầy (S1, S2, S9, S10): PENDING, giữ hàng FEFO ngay. Thiếu hàng → 1700 và không có đơn nào được tạo. */

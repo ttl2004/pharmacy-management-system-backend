@@ -451,6 +451,7 @@ describe('cập nhật tổng hợp trong thu tiền / huỷ hoá đơn (db)', (
       rollup,
       { getGrantedCodes: () => Promise.resolve(new Set(['order:handle-others'])) } as never,
       safety as never,
+      {} as never,
     );
     voids = new OrderVoidAndPreviewService(
       repo,
@@ -460,6 +461,7 @@ describe('cập nhật tổng hợp trong thu tiền / huỷ hoá đơn (db)', (
       audit as never,
       {} as never,
       rollup,
+      { assertNotSent: () => Promise.resolve() } as never,
     );
   });
   afterAll(async () => {

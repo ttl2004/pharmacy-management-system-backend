@@ -92,3 +92,30 @@ export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
     metadata: { description: 'Độ tương đồng tối thiểu để coi là sửa nhẹ' },
   },
 ];
+
+/**
+ * Nhóm "dqg": liên thông CSDL Dược. Giá trị mặc định cố định (sandbox, 3 luồng, 5 req/s); sửa ở Cài đặt → Liên thông CSDL Dược.
+ * Khoá bí mật `DQG_SECRET_KEY` và cờ cron KHÔNG nằm trong DB (giữ ở env).
+ */
+export function buildDqgSystemSettingDefaults(): SystemSettingSeed[] {
+  return [
+    {
+      key: 'dqg.source_url',
+      value: 'https://api-sandbox.csdlduoc.com.vn/v2',
+      type: 'string',
+      metadata: { description: 'URL API CSDL Dược (gồm /v2)' },
+    },
+    {
+      key: 'dqg.sync_concurrency',
+      value: 3,
+      type: 'integer',
+      metadata: { description: 'Số trang tải song song khi đồng bộ thuốc (1-10)' },
+    },
+    {
+      key: 'dqg.sync_rps',
+      value: 5,
+      type: 'number',
+      metadata: { description: 'Số request tối đa mỗi giây tới CSDL Dược (1-50)', unit: 'req/s' },
+    },
+  ];
+}

@@ -164,8 +164,7 @@ export class DqgPayloadBuilder {
         await emit(def, slot, referenceNumber, this.takeLines(rows), rows[0].createdAt, note);
         continue;
       }
-      // Ròng theo lô: dương → phiếu của slot (dòng 0 bị bỏ vì sandbox từ chối quantity 0); âm → phiếu bù ngược chiều
-      // (vd chuyển kho xuất trước ngày liên kết rồi bị huỷ sau đó).
+      // Ròng theo lô: dương → phiếu của slot (dòng 0 / âm bị bỏ: sandbox từ chối quantity 0, không tạo phiếu bù).
       const lines = this.netLines(rows, def.direction);
       await emit(
         def,
@@ -175,18 +174,6 @@ export class DqgPayloadBuilder {
         rows[0].createdAt,
         note,
       );
-      const negative = lines.filter((line) => line.quantity < 0).map((line) => ({ ...line, quantity: -line.quantity }));
-      if (negative.length) {
-        const reverse: SlotDef = { kind: def.kind === IN ? OUT : IN, reason: 'other', direction: 1, suffix: '-HUY' };
-        await emit(
-          reverse,
-          `${slot}_HUY`.slice(0, 20),
-          `${referenceNumber}-HUY`.slice(0, 50),
-          negative,
-          rows[rows.length - 1].createdAt,
-          `Huỷ chứng từ ${referenceNumber}`,
-        );
-      }
     }
     return builds;
   }

@@ -45,7 +45,17 @@ function build(granted: string[]) {
   };
   const permissions = { getGrantedCodes: jest.fn().mockResolvedValue(new Set(granted)) };
   const none = {} as never;
-  const service = new AdjustmentService(adjustments as never, none, none, none, none, none, none, permissions as never);
+  const service = new AdjustmentService(
+    adjustments as never,
+    none,
+    none,
+    none,
+    none,
+    none,
+    none,
+    permissions as never,
+    { assertNotSent: () => Promise.resolve() } as never,
+  );
   return { service, adjustments };
 }
 

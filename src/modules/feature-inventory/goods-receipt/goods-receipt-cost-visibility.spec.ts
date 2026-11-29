@@ -57,6 +57,7 @@ function build(granted: string[]) {
     {} as never,
     {} as never,
     permissions as never,
+    { assertNotSent: () => Promise.resolve() } as never,
   );
   return { service, receipts };
 }

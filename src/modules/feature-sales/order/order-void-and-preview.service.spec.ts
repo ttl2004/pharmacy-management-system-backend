@@ -59,6 +59,7 @@ describe('OrderVoidAndPreviewService', () => {
     audit as never,
     {} as never,
     rollup as never,
+    { assertNotSent: () => Promise.resolve() } as never,
   );
   const recorded = () => {
     const [, actor, entries] = audit.record.mock.calls[0] as [unknown, AuditActor, AuditEntry[]];

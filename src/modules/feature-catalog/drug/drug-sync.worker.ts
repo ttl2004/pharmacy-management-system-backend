@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DqgRuntimeSettingsService } from 'src/providers/csdl-duoc/dqg-runtime-settings.service';
 import { Cron, SchedulerRegistry } from '@nestjs/schedule';
 import { DrugSyncKind, DrugSyncRun, Prisma } from '@prisma/client';
 import { CronJob } from 'cron';
@@ -49,6 +50,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly runs: DrugSyncRunService,
     private readonly registry: SchedulerRegistry,
     private readonly config: ConfigService,
+    private readonly dqgSettings: DqgRuntimeSettingsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -193,7 +195,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** Giai đoạn FETCHING: tải các trang chưa có trong bảng tạm (resume), song song tối đa `DRUG_SYNC_CONCURRENCY`. */
+  /** Giai đoạn FETCHING: tải các trang chưa có trong bảng tạm (resume), song song tối đa `dqg.sync_concurrency`. */
   private async fetchPhase(
     run: DrugSyncRun,
     accountId: string,
@@ -225,7 +227,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     const pages: number[] = [];
     for (let page = 1; page <= pagesTotal; page++) if (!donePages.has(page)) pages.push(page);
 
-    const concurrency = this.config.get<number>('DRUG_SYNC_CONCURRENCY') ?? 3;
+    const { syncConcurrency: concurrency } = await this.dqgSettings.get();
     let next = 0;
     let failure: unknown = null;
     const loop = async (): Promise<void> => {

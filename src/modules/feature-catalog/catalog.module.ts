@@ -18,6 +18,9 @@ import { DrugSyncRunService } from './drug/drug-sync-run.service';
 import { DrugSyncWorker } from './drug/drug-sync.worker';
 import { ManualDrugCatalogService } from './drug/manual-drug-catalog.service';
 import { DrugRepository } from './drug/repositories/drug.repository';
+import { DrugConflictController } from './drug-conflict/drug-conflict.controller';
+import { DrugConflictService } from './drug-conflict/drug-conflict.service';
+import { DrugConflictRepository } from './drug-conflict/repositories/drug-conflict.repository';
 import { DrugLeafletDraftService } from './drug-leaflet/drug-leaflet-draft.service';
 import { DrugLeafletFollowUpService } from './drug-leaflet/drug-leaflet-follow-up.service';
 import { DrugLeafletController } from './drug-leaflet/drug-leaflet.controller';
@@ -60,6 +63,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     RouteController,
     PriceBookController,
     DrugSyncController,
+    // Trước `DrugController` để `drug/conflicts` không bị `drug/:id` bắt.
+    DrugConflictController,
     DrugController,
     DrugLeafletController,
   ],
@@ -89,6 +94,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     DrugSyncRunService,
     DrugSyncApplyService,
     DrugSyncWorker,
+    DrugConflictService,
+    DrugConflictRepository,
     NationalCatalogSyncService,
     OcrServiceClient,
     DrugLeafletDraftRepository,

@@ -11,6 +11,7 @@ import { DqgAccountService, maskUsername, type DqgAccountView } from 'src/provid
 import { assertBranchInScope, resolveBranchScope } from 'src/modules/feature-auth/permission/branch-scope';
 import { permissionError } from 'src/modules/feature-auth/permission/permission.error';
 import { DqgPayloadBuilder, hashPayload, OPENING_SLOT } from './dqg-payload.builder';
+import { DqgProducerService } from './dqg-producer.service';
 import { ConnectDqgBranchRequest } from './dtos/dqg-connection.request';
 
 export type DqgConnectionStatus = 'not_connected' | 'needs_mapping' | 'sync_error' | 'connected';
@@ -40,6 +41,7 @@ export class DqgConnectionService {
     private readonly prisma: PrismaService,
     private readonly accounts: DqgAccountService,
     private readonly builder: DqgPayloadBuilder,
+    private readonly producer: DqgProducerService,
     private readonly audit: AuditLogService,
   ) {}
 
@@ -172,10 +174,14 @@ export class DqgConnectionService {
             after: { ...this.auditView(data), openingCreated: !!openingBalance },
           },
         ]);
-        return { openingBalance, openingBalanceAlreadySent, reconnected: !!current?.disconnectedAt };
+        return { openingBalance, openingBalanceAlreadySent, disconnectedAt: current?.disconnectedAt ?? null };
       },
       { timeout: 60_000 },
     );
+
+    // Kết nối lại sau thời gian ngắt: movement phát sinh lúc ngắt có thể nằm sau con trỏ quét, kéo con trỏ về lúc ngắt
+    // (quét lại an toàn vì producer idempotent).
+    if (outcome.disconnectedAt) await this.producer.rewindCursor(outcome.disconnectedAt);
 
     const [[connection], skippedCount, unmappedDrugCount] = await Promise.all([
       this.items(branchId),

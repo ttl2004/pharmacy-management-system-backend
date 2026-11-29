@@ -69,6 +69,7 @@ export enum ErrorCode {
   DRUG_REGISTRATION_DUPLICATE_MANUAL = 1617,
   DRUG_NOT_MANUAL = 1618,
   DRUG_IN_USE = 1619,
+  SYSTEM_SETTINGS_NOT_SEEDED = 1622,
 
   //- Kho — khai đủ cả dải từ giai đoạn 1 để các giai đoạn sau không tranh số
   INSUFFICIENT_STOCK = 1700,

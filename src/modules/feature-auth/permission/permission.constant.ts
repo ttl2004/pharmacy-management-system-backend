@@ -108,6 +108,10 @@ export const PERMISSION_CATALOG = [
   { code: 'dqg:read', name: 'Xem ghép mã và nhật ký liên thông Dược Quốc gia', module: 'dqg', sortOrder: 1 },
   { code: 'dqg:write', name: 'Ghép mã, gửi liên thông Dược Quốc gia', module: 'dqg', sortOrder: 2 },
   { code: 'dqg:connect', name: 'Kết nối / huỷ kết nối tài khoản CSDL Dược', module: 'dqg', sortOrder: 3 },
+  // Cấu hình chung toàn hệ thống (gồm API key tốn phí): cố ý KHÔNG cấp mặc định cho vai trò nào, chỉ SUPER_ADMIN.
+  // Muốn mở cho vai trò khác thì tự tick trên ma trận quyền.
+  { code: 'system-setting:read', name: 'Xem cấu hình hệ thống', module: 'system-setting', sortOrder: 1 },
+  { code: 'system-setting:update', name: 'Sửa cấu hình hệ thống', module: 'system-setting', sortOrder: 2 },
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]['code'];

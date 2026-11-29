@@ -35,6 +35,8 @@ export function pinoHttpOptions(nodeEnv: string | undefined): NonNullable<Params
       'res.headers["set-cookie"]',
       'req.body.password',
       'req.body.refreshToken',
+      'req.body.vision.apiKey',
+      'req.body.extraction.apiKey',
     ],
     level: 'info',
     serializers: {

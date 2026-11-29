@@ -115,6 +115,8 @@ export const AUDIT_EVENTS = {
   'DRUG.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'DRUG.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'DRUG.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  /** Sửa cấu hình toàn hệ thống (cấu hình OCR): ảnh hưởng mọi người và chi phí gọi API. */
+  'SYSTEM_SETTING.UPDATED': { action: 'UPDATE', severity: 1, reasonRequired: false },
 } as const satisfies Record<string, AuditEventDef>;
 
 export type AuditEvent = keyof typeof AUDIT_EVENTS;

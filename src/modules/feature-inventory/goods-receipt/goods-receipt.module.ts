@@ -1,3 +1,4 @@
+import { DqgDocumentGuardModule } from 'src/providers/dqg-document-guard/dqg-document-guard.module';
 import { Module } from '@nestjs/common';
 import { AuthzModule } from '../../feature-auth/authz/authz.module';
 import { PermissionModule } from '../../feature-auth/permission/permission.module';
@@ -12,7 +13,7 @@ import { GoodsReceiptService } from './goods-receipt.service';
 import { GoodsReceiptRepository } from './repositories/goods-receipt.repository';
 
 @Module({
-  imports: [InventoryCoreModule, SupplierDebtModule, PermissionModule, AuthzModule],
+  imports: [DqgDocumentGuardModule, InventoryCoreModule, SupplierDebtModule, PermissionModule, AuthzModule],
   controllers: [GoodsReceiptController],
   providers: [
     GoodsReceiptService,

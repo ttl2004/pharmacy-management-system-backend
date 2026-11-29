@@ -118,7 +118,8 @@ describe('Danh mục quyền và mã lỗi', () => {
 
   it('danh mục thuốc CSDL Dược (2026-10-29): ADMIN đọc + đồng bộ; PM, SS chỉ đọc; CUSTOMER không có', () => {
     const grants = (role: AuthRole) => [...(DEFAULT_ROLE_GRANTS[role] ?? [])] as string[];
-    expect(grants(AuthRole.ADMIN)).toEqual(expect.arrayContaining(['drug:read', 'drug:sync']));
+    expect(grants(AuthRole.ADMIN)).toEqual(expect.arrayContaining(['drug:read', 'drug:conflict:read', 'drug:conflict:resolve']));
+    expect(grants(AuthRole.ADMIN)).not.toContain('drug:sync');
     for (const role of [AuthRole.PHARMACY_MANAGER, AuthRole.SALES_STAFF]) {
       expect(grants(role)).toContain('drug:read');
       expect(grants(role)).not.toContain('drug:sync');

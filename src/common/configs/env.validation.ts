@@ -125,14 +125,16 @@ export const envSchema = z
     MAIL_RABBITMQ_EXCHANGE: z.string().default('mailer.exchange'),
     MAIL_RABBITMQ_QUEUE: z.string().default('mailer.queue'),
 
-    //- Nguồn danh mục thuốc CSDL Dược quốc gia (hiện là API giả lập ở repo CSDL-Drug)
-    DRUG_SOURCE_URL: z
-      .string()
+    //- CSDL Dược quốc gia: URL, số luồng, RPS cấu hình trong system_settings (Cài đặt → Liên thông CSDL Dược);
+    //  tài khoản đăng nhập lưu trong DB, mật khẩu mã hoá bằng DQG_SECRET_KEY.
+    // Khoá AES-256-GCM mã hoá mật khẩu tài khoản CSDL Dược: đúng 32 byte, dạng base64 hoặc hex (64 ký tự).
+    DQG_SECRET_KEY: z
+      .string({ error: 'DQG_SECRET_KEY là bắt buộc' })
       .refine(
-        (url) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol),
-        'DRUG_SOURCE_URL phải là URL http(s)',
-      )
-      .default('http://localhost:8001'),
+        (v) =>
+          /^[0-9a-fA-F]{64}$/.test(v) || (/^[A-Za-z0-9+/]+={0,2}$/.test(v) && Buffer.from(v, 'base64').length === 32),
+        'DQG_SECRET_KEY phải là 32 byte dạng base64 hoặc hex (64 ký tự)',
+      ),
 
     //- Trợ lý hỏi đáp thuốc (RAG service: projects/base-rag/api.py hoặc bản RAG hoàn chỉnh cùng hợp đồng)
     RAG_SERVICE_URL: z

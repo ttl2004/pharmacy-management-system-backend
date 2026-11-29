@@ -10,6 +10,7 @@ import {
   SupplierPaymentSource,
 } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { ErrorCode } from 'src/common/types/error-code';
 import { toDateOnlyString, todayInVietnam } from 'src/common/utils/date-only.util';
 import { resolveBranchScope, scopedBranchFilter } from 'src/modules/feature-auth/permission/branch-scope';
@@ -74,6 +75,7 @@ export class GoodsReceiptService {
     private readonly supplierPayments: SupplierPaymentWriter,
     private readonly audit: AuditLogService,
     private readonly permissions: PermissionService,
+    private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
   /** Người không thấy được giá vốn (K8): tiền = null và không sắp theo tổng tiền (bỏ qua, dùng mặc định). */
@@ -87,14 +89,19 @@ export class GoodsReceiptService {
       query.limit,
       this.toOrder(sort),
     );
-    return showCost ? page : maskReceiptPage(page);
+    const visible = showCost ? page : maskReceiptPage(page);
+    return {
+      ...visible,
+      hits: await this.dqgGuard.withFlags<(typeof visible.hits)[number]>(StockRefType.GOODS_RECEIPT, visible.hits),
+    };
   }
 
   async getDetail(id: string, actor: RequestActor) {
     const scope = resolveBranchScope(actor.user);
     const receipt = await this.receipts.findDetail(id, branchWhere(scope));
     if (!receipt) throw errors.notFound();
-    return (await canSeeCost(this.permissions, actor.user)) ? receipt : maskReceiptDetail(receipt);
+    const visible = (await canSeeCost(this.permissions, actor.user)) ? receipt : maskReceiptDetail(receipt);
+    return this.dqgGuard.withFlag(StockRefType.GOODS_RECEIPT, visible);
   }
 
   async create(dto: CreateGoodsReceiptRequest, actor: RequestActor): Promise<GoodsReceiptView> {
@@ -329,6 +336,8 @@ export class GoodsReceiptService {
       // Phiếu đã xác nhận: khoá NCC rồi khoá phiếu (lock order chung) — huỷ làm đổi công nợ nên xếp hàng cùng phiếu chi/điều chỉnh.
       const head = await this.locker.lock(tx, id, branchWhere(scope), { supplierWhenConfirmed: true });
       if (head.status === ReceiptStatus.CANCELLED) throw errors.wrongState(head.status);
+      if (head.status === ReceiptStatus.CONFIRMED)
+        await this.dqgGuard.assertNotSent(tx, StockRefType.GOODS_RECEIPT, id);
 
       const claimed = await this.receipts.transition(tx, id, head.status, {
         status: ReceiptStatus.CANCELLED,

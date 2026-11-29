@@ -2,17 +2,25 @@ import { Module } from '@nestjs/common';
 import { createFileStorage } from 'src/common/storage/create-file-storage';
 import { FileStorage } from 'src/common/storage/file-storage';
 import { AuditLogModule } from 'src/providers/audit-log/audit-log.module';
+import { CsdlDuocModule } from 'src/providers/csdl-duoc/csdl-duoc.module';
 import { AuthzModule } from '../feature-auth/authz/authz.module';
 import { PermissionModule } from '../feature-auth/permission/permission.module';
 import { CatalogTransactions } from './catalog-transactions';
 import { CategoryController } from './category/category.controller';
 import { CategoryService } from './category/category.service';
 import { CategoryRepository } from './category/repositories/category.repository';
-import { DrugSourceClient } from './drug/drug-source.client';
+import { NationalCatalogSyncService } from './drug/national-catalog-sync.service';
 import { DrugController } from './drug/drug.controller';
 import { DrugService } from './drug/drug.service';
+import { DrugSyncApplyService } from './drug/drug-sync-apply.service';
+import { DrugSyncController } from './drug/drug-sync.controller';
+import { DrugSyncRunService } from './drug/drug-sync-run.service';
+import { DrugSyncWorker } from './drug/drug-sync.worker';
 import { ManualDrugCatalogService } from './drug/manual-drug-catalog.service';
 import { DrugRepository } from './drug/repositories/drug.repository';
+import { DrugConflictController } from './drug-conflict/drug-conflict.controller';
+import { DrugConflictService } from './drug-conflict/drug-conflict.service';
+import { DrugConflictRepository } from './drug-conflict/repositories/drug-conflict.repository';
 import { DrugLeafletDraftService } from './drug-leaflet/drug-leaflet-draft.service';
 import { DrugLeafletFollowUpService } from './drug-leaflet/drug-leaflet-follow-up.service';
 import { DrugLeafletController } from './drug-leaflet/drug-leaflet.controller';
@@ -39,21 +47,30 @@ import { ProductRepository } from './product/repositories/product.repository';
 import { PriceBookController } from './price-book/price-book.controller';
 import { PriceBookItemsService } from './price-book/price-book-items.service';
 import { PriceBookRowsService } from './price-book/price-book-rows.service';
+import { DqgMappingController } from './dqg-mapping/dqg-mapping.controller';
+import { DqgMappingService } from './dqg-mapping/dqg-mapping.service';
+import { NationalUnitController } from './national-unit/national-unit.controller';
+import { NationalUnitService } from './national-unit/national-unit.service';
 import { PriceBookService } from './price-book/price-book.service';
 import { PriceBookRepository } from './price-book/repositories/price-book.repository';
 import { PriceBookRowsRepository } from './price-book/repositories/price-book-rows.repository';
 
 @Module({
-  imports: [PermissionModule, AuthzModule, AuditLogModule],
+  imports: [PermissionModule, AuthzModule, AuditLogModule, CsdlDuocModule],
   controllers: [
     CategoryController,
     ManufacturerController,
     UnitController,
+    NationalUnitController,
+    DqgMappingController,
     ProductController,
     ProductImageController,
     LocationController,
     RouteController,
     PriceBookController,
+    DrugSyncController,
+    // Trước `DrugController` để `drug/conflicts` không bị `drug/:id` bắt.
+    DrugConflictController,
     DrugController,
     DrugLeafletController,
   ],
@@ -80,7 +97,14 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     PriceBookRowsRepository,
     DrugService,
     DrugRepository,
-    DrugSourceClient,
+    DrugSyncRunService,
+    DrugSyncApplyService,
+    DrugSyncWorker,
+    DrugConflictService,
+    DrugConflictRepository,
+    NationalCatalogSyncService,
+    NationalUnitService,
+    DqgMappingService,
     OcrServiceClient,
     DrugLeafletDraftRepository,
     DrugLeafletDraftService,

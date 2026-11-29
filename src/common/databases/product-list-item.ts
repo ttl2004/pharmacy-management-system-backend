@@ -44,7 +44,7 @@ export const PRODUCT_LIST_ITEM_SELECT = {
       strength: true,
       registrationNumber: true,
       countryOfOrigin: true,
-      controlType: true,
+      specialControlType: true,
     },
   },
   units: {

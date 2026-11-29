@@ -15,7 +15,7 @@ import type { LeafletDrugFields } from './ocr-field-mapping';
 const WRITABLE_FIELDS = [
   'registrationNumber', 'name', 'ingredients', 'strength', 'dosageFormText', 'packagingSpec', 'indications',
   'contraindications', 'dosage', 'sideEffects', 'warnings', 'storage', 'manufacturerName', 'interactions',
-  'pregnancyLactation', 'overdose', 'shelfLife', 'isPrescription', 'controlType', 'drugGroup', 'countryOfOrigin',
+  'pregnancyLactation', 'overdose', 'shelfLife', 'isPrescription', 'specialControlType', 'drugGroup', 'countryOfOrigin',
   'route',
 ] as const satisfies readonly (keyof ManualDrugInput & keyof Drug)[];
 
@@ -103,7 +103,7 @@ export class ManualDrugWriter {
   /**
    * Ghi khối `drug` vào thuốc MANUAL có sẵn (sửa ở danh mục, hoặc ghi đè khi thêm trùng số đăng ký), rồi đồng bộ
    * `requiresPrescription`/`isControlled` của mọi sản phẩm chưa xoá gắn thuốc này theo luật `prescriptionOf`/`controlledOf`:
-   * kê đơn theo đúng `isPrescription`; có `controlType` thì bật kiểm soát (không bao giờ tự tắt).
+   * kê đơn theo đúng `isPrescription`; có `specialControlType > 0` thì bật kiểm soát (không bao giờ tự tắt).
    */
   async update(tx: Prisma.TransactionClient, drugId: string, input: ManualDrugInput, actor: RequestActor): Promise<Drug> {
     const callerId = actor.user.userId;
@@ -125,7 +125,7 @@ export class ManualDrugWriter {
       data: { ...data, updatedAt: new Date(), updatedBy: callerId },
     });
 
-    const controlled = (drug.controlType ?? '').trim() !== '';
+    const controlled = drug.specialControlType > 0;
     const stale = await tx.product.findMany({
       where: {
         drugId,

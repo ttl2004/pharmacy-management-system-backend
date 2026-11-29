@@ -10,7 +10,7 @@ export type SystemSettingSeed = {
 
 /**
  * Nhóm "ocr": tên key là hợp đồng với repo pharmacy-ocr (runtime_config/parse_runtime_config_rows.py).
- * Backend chỉ tạo và seed, không đọc nhóm này.
+ * Backend seed ở đây và cho sửa qua `/system-settings/ocr` (modules/feature-system-setting): thêm key thì sửa cả hai.
  */
 export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
   {
@@ -92,3 +92,36 @@ export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
     metadata: { description: 'Độ tương đồng tối thiểu để coi là sửa nhẹ' },
   },
 ];
+
+/**
+ * Nhóm "dqg": liên thông CSDL Dược. Giá trị mặc định cố định (sandbox, 3 luồng, 5 req/s); sửa ở Cài đặt → Liên thông CSDL Dược.
+ * Khoá bí mật `DQG_SECRET_KEY` và cờ cron KHÔNG nằm trong DB (giữ ở env).
+ */
+export function buildDqgSystemSettingDefaults(): SystemSettingSeed[] {
+  return [
+    {
+      key: 'dqg.source_url',
+      value: 'https://api-sandbox.csdlduoc.com.vn/v2',
+      type: 'string',
+      metadata: { description: 'URL API CSDL Dược (gồm /v2)' },
+    },
+    {
+      key: 'dqg.sync_concurrency',
+      value: 3,
+      type: 'integer',
+      metadata: { description: 'Số trang tải song song khi đồng bộ thuốc (1-10)' },
+    },
+    {
+      key: 'dqg.sync_rps',
+      value: 5,
+      type: 'number',
+      metadata: { description: 'Số request tối đa mỗi giây tới CSDL Dược (1-50)', unit: 'req/s' },
+    },
+    {
+      key: 'dqg.sync_cron_enabled',
+      value: false,
+      type: 'boolean',
+      metadata: { description: 'Lịch tự động đồng bộ thuốc (INCREMENTAL 01:00 hằng ngày, FULL 02:00 Chủ nhật)' },
+    },
+  ];
+}

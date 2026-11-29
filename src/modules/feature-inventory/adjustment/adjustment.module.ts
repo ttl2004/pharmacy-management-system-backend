@@ -1,3 +1,4 @@
+import { DqgDocumentGuardModule } from 'src/providers/dqg-document-guard/dqg-document-guard.module';
 import { Module } from '@nestjs/common';
 import { AuditLogModule } from 'src/providers/audit-log/audit-log.module';
 import { AuthzModule } from '../../feature-auth/authz/authz.module';
@@ -13,7 +14,14 @@ import { AdjustmentRepository } from './repositories/adjustment.repository';
 import { PurchaseReturnRepository } from './repositories/purchase-return.repository';
 
 @Module({
-  imports: [InventoryCoreModule, SupplierDebtModule, PermissionModule, AuthzModule, AuditLogModule],
+  imports: [
+    DqgDocumentGuardModule,
+    InventoryCoreModule,
+    SupplierDebtModule,
+    PermissionModule,
+    AuthzModule,
+    AuditLogModule,
+  ],
   controllers: [AdjustmentController, InternalUseTypeController],
   providers: [
     AdjustmentService,

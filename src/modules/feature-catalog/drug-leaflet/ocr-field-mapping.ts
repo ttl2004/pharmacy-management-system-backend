@@ -73,6 +73,21 @@ const SIMPLE_FIELD_MAP: ReadonlyArray<readonly [OcrFieldKey, keyof LeafletDrugFi
 
 const SEPARATOR = '; ';
 
+/** Chữ kiểm soát đặc biệt (kết quả OCR) -> mã docs API: gây nghiện 1, hướng thần 2, tiền chất 3, độc 4, cấm 5, phóng xạ 6; không khớp 0. */
+export function toSpecialControlType(text: string | null | undefined): number {
+  const value = (text ?? '').trim().toLowerCase();
+  if (/^[1-6]$/.test(value)) return Number(value);
+  const rules: ReadonlyArray<readonly [RegExp, number]> = [
+    [/nghiện/, 1],
+    [/hướng thần/, 2],
+    [/tiền chất/, 3],
+    [/độc/, 4],
+    [/cấm/, 5],
+    [/phóng xạ/, 6],
+  ];
+  return rules.find(([pattern]) => pattern.test(value))?.[1] ?? 0;
+}
+
 function blankToNull(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;

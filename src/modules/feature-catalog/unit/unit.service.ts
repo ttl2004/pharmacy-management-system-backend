@@ -101,6 +101,40 @@ export class UnitService extends AbstractBaseService<Unit> {
     }
   }
 
+  /** Ghép / gỡ mã CSDL Dược; mã phải thuộc đơn vị quốc gia đang dùng. Không động tới `product_units` đã ghép. */
+  async setNationalCode(id: string, nationalUnitCode: string | null, actor: RequestActor): Promise<Unit> {
+    const existing = await this.unitRepository.findOne({ id });
+    if (!existing) throw this.notFound();
+    if (existing.nationalUnitCode === nationalUnitCode) return existing;
+
+    if (nationalUnitCode !== null) {
+      const national = await this.prisma.nationalUnit.findUnique({
+        where: { code: nationalUnitCode },
+        select: { isActive: true },
+      });
+      if (!national?.isActive) {
+        throw new ErrorException({
+          code: ErrorCode.INVALID_REFERENCE,
+          message: 'Mã đơn vị CSDL Dược không tồn tại hoặc đã ngừng sử dụng',
+        });
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await this.unitRepository.update({ id }, { nationalUnitCode, updatedBy: actor.user.userId }, undefined, tx);
+      if (!updated) throw this.notFound();
+      await this.audit.record(tx, auditActorOf(actor), [
+        {
+          event: 'UNIT.UPDATED',
+          ...auditBase(existing),
+          before: { nationalUnitCode: existing.nationalUnitCode },
+          after: { nationalUnitCode },
+        },
+      ]);
+      return updated;
+    });
+  }
+
   async remove(id: string, actor: RequestActor): Promise<{ success: true }> {
     const existing = await this.unitRepository.findOne({ id });
     if (!existing) throw this.notFound();

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AdjustmentType, Prisma, ReceiptStatus, RecordStatus, StockMovementType, StockRefType } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { ErrorCode } from 'src/common/types/error-code';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { resolveBranchScope, scopedBranchFilter } from 'src/modules/feature-auth/permission/branch-scope';
@@ -149,6 +150,7 @@ export class AdjustmentService {
     private readonly intake: StockIntakeService,
     private readonly returnMoney: PurchaseReturnMoneyService,
     private readonly permissions: PermissionService,
+    private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
   /** Dòng phiếu trả cho bước tính tiền: lô đã đọc (đã chắc có — bước trước đã từ chối lô lạ) + SL đưa ra (dương). */
@@ -190,7 +192,7 @@ export class AdjustmentService {
         diffDownValue: showCost ? (sum?.diffDownValue ?? 0) : null,
       };
     });
-    const masked = { ...page, hits };
+    const masked = { ...page, hits: await this.dqgGuard.withFlags(StockRefType.STOCK_ADJUSTMENT, hits) };
     if (query.type !== AdjustmentType.RETURN_TO_SUPPLIER) return masked;
     return { ...masked, summary: showCost ? await this.adjustments.returnSummary(where) : NO_RETURN_SUMMARY };
   }
@@ -220,7 +222,8 @@ export class AdjustmentService {
   async getDetail(id: string, actor: RequestActor) {
     const adjustment = await this.adjustments.findDetail(id, branchWhere(resolveBranchScope(actor.user)));
     if (!adjustment) throw errors.notFound();
-    return (await canSeeCost(this.permissions, actor.user)) ? adjustment : maskAdjustmentDetail(adjustment);
+    const visible = (await canSeeCost(this.permissions, actor.user)) ? adjustment : maskAdjustmentDetail(adjustment);
+    return this.dqgGuard.withFlag(StockRefType.STOCK_ADJUSTMENT, visible);
   }
 
   async create(dto: CreateAdjustmentRequest, actor: RequestActor): Promise<AdjustmentDetail> {
@@ -608,6 +611,7 @@ export class AdjustmentService {
     const { tx } = ctx;
     const actorId = actor.user.userId;
     const now = new Date();
+    await this.dqgGuard.assertNotSent(tx, StockRefType.STOCK_ADJUSTMENT, head.id);
     const claimed = await this.adjustments.transition(tx, head.id, ReceiptStatus.CONFIRMED, {
       status: ReceiptStatus.CANCELLED,
       cancelledAt: now,

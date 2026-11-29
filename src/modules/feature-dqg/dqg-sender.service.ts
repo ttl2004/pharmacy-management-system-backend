@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DqgSubmission, DqgSubmissionKind, Prisma } from '@prisma/client';
+import { DqgSubmission, DqgSubmissionKind, DqgSubmissionStatus, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { CsdlDuocHttpError } from 'src/providers/csdl-duoc/csdl-duoc-http.client';
 import {
@@ -12,16 +12,11 @@ import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
 import { DqgPayload, hashPayload, OPENING_SLOT, toVietnamDateTime } from './dqg-payload.builder';
 import { DqgProducerService } from './dqg-producer.service';
 
-const SEND_BATCH = 20;
-const POLL_BATCH = 50;
-/** Lỗi tạm thời: thử tối đa 8 lần (backoff 30 s × 2^n, trần 30 phút) rồi ERROR. */
-const MAX_ATTEMPTS = 8;
-const BACKOFF_BASE_MS = 30_000;
-const BACKOFF_MAX_MS = 30 * 60_000;
-/** Phiếu SENDING quá lâu (process chết giữa chừng) được nhặt lại. */
+const DIRTY_BATCH = 50;
+/** Phiếu SENDING quá lâu (process chết giữa chừng) được gửi lại. */
 const STALE_SENDING_MINUTES = 15;
-/** Phiếu chưa đủ điều kiện gửi (chờ tồn đầu, mất kết nối…): hẹn lại để không nghẽn LIMIT của lượt claim. */
-const RELEASE_DELAY_MS = 60_000;
+/** Trạng thái được phép gửi: chưa gửi, bị từ chối / lỗi (gửi lại). ACCEPTED quá hạn xét riêng. */
+const SENDABLE: DqgSubmissionStatus[] = ['PENDING', 'FAILED', 'REJECTED', 'ERROR'];
 /** ACCEPTED quá hạn này kể từ `sentAt` mà chưa có kết quả cuối → ERROR. */
 export const POLL_DEADLINE_MS = 24 * 3_600_000;
 
@@ -31,12 +26,31 @@ export const TRANSACTION_TYPE: Record<DqgSubmissionKind, CsdlDuocTransactionType
   STOCK_TAKING: 'stock-taking',
 };
 
-/** Worker gửi (POST) và hỏi trạng thái (GET status) các phiếu trong `dqg_submissions`. */
+export interface DqgSkipped {
+  id: string;
+  docCode: string;
+  reason: string;
+}
+
+export interface DqgSendOutcome {
+  /** Id các phiếu đã gửi thành công (CSDL Dược trả Accepted). */
+  sentIds: string[];
+  skipped: DqgSkipped[];
+}
+
+export interface DqgCheckOutcome {
+  /** Id các phiếu đã hỏi trạng thái thành công (kể cả khi vẫn đang xử lý). */
+  checkedIds: string[];
+  errors: DqgSkipped[];
+}
+
+type SendStep = { ok: true } | { ok: false; reason: string };
+
+/** Gửi (POST) và kiểm tra (GET status) các phiếu trong `dqg_submissions` theo yêu cầu của người dùng. */
 @Injectable()
 export class DqgSenderService {
   private readonly logger = new Logger(DqgSenderService.name);
-  private sending = false;
-  private polling = false;
+  private refreshing = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -46,104 +60,80 @@ export class DqgSenderService {
   ) {}
 
   /**
-   * Nhặt tối đa 20 phiếu PENDING đến hạn theo thứ tự `createdAt` rồi gửi lần lượt. Chỉ phiếu của chi nhánh đang kết nối
-   * (chưa ngắt) có tài khoản ACTIVE. Chờ khi: chi nhánh còn phiếu tồn đầu chưa COMPLETED (trừ chính phiếu tồn đầu); phiếu
-   * kiểm kho còn phiếu cũ hơn chưa xong; phiếu khác còn phiếu cũ hơn đang PENDING/SENDING/ACCEPTED chung số lô. Phiếu
-   * cũ FAILED/ERROR/REJECTED không chặn. Trả số phiếu đã xử lý.
+   * Gửi các phiếu theo thứ tự `createdAt`. Phiếu không đủ điều kiện thì bỏ qua kèm lý do (không đổi trạng thái):
+   * trạng thái không gửi được; chi nhánh chưa kết nối / tài khoản đăng nhập lỗi; chi nhánh còn phiếu tồn đầu chưa
+   * COMPLETED (trừ chính phiếu tồn đầu); phiếu kiểm kho còn phiếu cũ hơn chưa xong; phiếu khác còn phiếu cũ hơn
+   * PENDING/SENDING/ACCEPTED chung số lô. Phiếu cũ FAILED/ERROR/REJECTED không chặn. Phiếu cũ đang ACCEPTED được hỏi
+   * trạng thái trước khi xét. Lỗi tạm thời không tự thử lại: ghi `lastError`, phiếu về PENDING để người dùng gửi lại.
    */
-  async sendDue(): Promise<number> {
-    if (this.sending) return 0;
-    this.sending = true;
-    try {
-      const claimed = await this.prisma.$queryRaw<{ id: string }[]>`
-        UPDATE "dqg_submissions" SET "status" = 'SENDING'::"DqgSubmissionStatus", "updatedAt" = now()
-        WHERE "id" IN (
-          SELECT s."id" FROM "dqg_submissions" s
-          JOIN "branch_dqg_connections" c ON c."branchId" = s."branchId" AND c."disconnectedAt" IS NULL
-          JOIN "dqg_accounts" a ON a."id" = c."accountId" AND a."status" = 'ACTIVE'
-          WHERE ((s."status" = 'PENDING' AND (s."nextAttemptAt" IS NULL OR s."nextAttemptAt" <= now()))
-              OR (s."status" = 'SENDING'
-                  AND s."updatedAt" < now() - make_interval(mins => ${STALE_SENDING_MINUTES}::int)))
-            AND (s."slot" = ${OPENING_SLOT} OR NOT EXISTS (
-                  SELECT 1 FROM "dqg_submissions" o
-                  WHERE o."branchId" = s."branchId" AND o."slot" = ${OPENING_SLOT}
-                    AND o."status" NOT IN ('COMPLETED', 'SKIPPED')))
-            AND NOT EXISTS (
-                  SELECT 1 FROM "dqg_submissions" p
-                  WHERE p."branchId" = s."branchId" AND p."createdAt" < s."createdAt" AND p."id" <> s."id"
-                    AND p."status" IN ('PENDING', 'SENDING', 'ACCEPTED')
-                    AND (s."kind" = 'STOCK_TAKING' OR EXISTS (
-                          SELECT 1 FROM jsonb_array_elements(COALESCE(p."payload"->'items', '[]'::jsonb)) pi
-                          JOIN jsonb_array_elements(COALESCE(s."payload"->'items', '[]'::jsonb)) si
-                            ON pi->>'batch_no' = si->>'batch_no')))
-          ORDER BY s."createdAt"
-          LIMIT ${SEND_BATCH}
-          FOR UPDATE OF s SKIP LOCKED)
-        RETURNING "id"`;
-      if (!claimed.length) return 0;
-      const rows = await this.prisma.dqgSubmission.findMany({
-        where: { id: { in: claimed.map((row) => row.id) } },
-        orderBy: { createdAt: 'asc' },
-      });
-      // Tài khoản vừa đăng nhập lỗi trong lượt này: các phiếu còn lại của nó trả về hàng đợi, không gọi tiếp.
-      const loginFailed = new Set<string>();
-      for (const row of rows) {
-        try {
-          await this.sendOne(row, loginFailed);
-        } catch (error) {
-          // Lỗi ngoài dự kiến (DB…): tính như lỗi tạm thời (tăng attempts + backoff), không kẹt ở SENDING.
-          this.logger.error(`Gửi phiếu ${row.referenceNumber} lỗi`, error as Error);
-          await this.failTemporarily(row, error);
-        }
+  async sendByIds(ids: string[]): Promise<DqgSendOutcome> {
+    const outcome: DqgSendOutcome = { sentIds: [], skipped: [] };
+    if (!ids.length) return outcome;
+    const rows = await this.prisma.dqgSubmission.findMany({
+      where: { id: { in: ids } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const loginFailed = new Set<string>();
+    for (const row of rows) {
+      let step: SendStep;
+      try {
+        step = await this.sendRow(row, loginFailed);
+      } catch (error) {
+        // Lỗi ngoài dự kiến (DB…): ghi như lỗi tạm thời, không kẹt ở SENDING.
+        this.logger.error(`Gửi phiếu ${row.referenceNumber} lỗi`, error as Error);
+        step = await this.failTemporarily(row, error);
       }
-      return rows.length;
-    } finally {
-      this.sending = false;
+      if (step.ok) outcome.sentIds.push(row.id);
+      else outcome.skipped.push({ id: row.id, docCode: row.referenceNumber, reason: step.reason });
     }
+    return outcome;
   }
 
-  /** Hỏi trạng thái các phiếu ACCEPTED (tối đa 50), cùng phiếu đã có kết quả nhưng còn `dirty` cần dựng lại. */
-  async pollDue(): Promise<number> {
-    if (this.polling) return 0;
-    this.polling = true;
+  /** Hỏi trạng thái các phiếu ACCEPTED theo danh sách id (phiếu khác bị bỏ qua); lỗi từng phiếu được gom lại. */
+  async checkByIds(ids: string[]): Promise<DqgCheckOutcome> {
+    const outcome: DqgCheckOutcome = { checkedIds: [], errors: [] };
+    if (!ids.length) return outcome;
+    const rows = await this.prisma.dqgSubmission.findMany({
+      where: { id: { in: ids }, status: 'ACCEPTED', transactionId: { not: null } },
+      orderBy: [{ lastPolledAt: { sort: 'asc', nulls: 'first' } }, { sentAt: 'asc' }],
+    });
+    for (const row of rows) {
+      try {
+        await this.pollOne(row);
+        outcome.checkedIds.push(row.id);
+      } catch (error) {
+        const reason = (error as Error).message.slice(0, 2000);
+        this.logger.warn(`Hỏi trạng thái phiếu ${row.referenceNumber} lỗi: ${reason}`);
+        await this.prisma.dqgSubmission.updateMany({
+          where: { id: row.id, status: 'ACCEPTED' },
+          data: { lastError: reason, lastPolledAt: new Date() },
+        });
+        outcome.errors.push({ id: row.id, docCode: row.referenceNumber, reason });
+      }
+    }
+    return outcome;
+  }
+
+  /** Dựng lại các phiếu đã có kết quả nhưng còn `dirty` (chứng từ đổi trong lúc đang gửi). Chỉ đọc sổ kho, không gọi CSDL Dược. */
+  async refreshDirtyDue(): Promise<number> {
+    if (this.refreshing) return 0;
+    this.refreshing = true;
     try {
-      // Hỏi phiếu lâu chưa hỏi nhất trước (không bỏ đói phiếu cuối hàng đợi), rồi tới phiếu `dirty` cần dựng lại.
-      // Tài khoản đăng nhập lỗi thì tạm dừng cho tới khi đổi mật khẩu.
-      const accepted = await this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT s."id" FROM "dqg_submissions" s
-        JOIN "branch_dqg_connections" c ON c."branchId" = s."branchId"
-        JOIN "dqg_accounts" a ON a."id" = c."accountId" AND a."status" = 'ACTIVE'
-        WHERE s."status" = 'ACCEPTED'::"DqgSubmissionStatus" AND s."transactionId" IS NOT NULL
-        ORDER BY COALESCE(s."lastPolledAt", s."sentAt") ASC NULLS FIRST
-        LIMIT ${POLL_BATCH}`;
       const dirty = await this.prisma.dqgSubmission.findMany({
         where: { dirty: true, status: { in: ['COMPLETED', 'REJECTED', 'ERROR', 'FAILED'] } },
         orderBy: { updatedAt: 'asc' },
-        take: POLL_BATCH,
+        take: DIRTY_BATCH,
       });
-      const acceptedRows = await this.prisma.dqgSubmission.findMany({
-        where: { id: { in: accepted.map((row) => row.id) } },
-      });
-      const order = new Map(accepted.map((row, index) => [row.id, index]));
-      const rows = [...acceptedRows.sort((a, b) => order.get(a.id)! - order.get(b.id)!), ...dirty];
-      for (const row of rows) {
+      for (const row of dirty) {
         try {
-          if (row.status === 'ACCEPTED') await this.pollOne(row);
-          else await this.refreshDirty(row);
+          await this.refreshDirty(row);
         } catch (error) {
-          this.logger.warn(`Hỏi trạng thái phiếu ${row.referenceNumber} lỗi: ${(error as Error).message}`);
-          await this.prisma.dqgSubmission.updateMany({
-            where: { id: row.id, status: row.status },
-            data: {
-              lastError: (error as Error).message.slice(0, 2000),
-              ...(row.status === 'ACCEPTED' ? { lastPolledAt: new Date() } : {}),
-            },
-          });
+          this.logger.warn(`Dựng lại phiếu ${row.referenceNumber} lỗi: ${(error as Error).message}`);
         }
       }
-      return rows.length;
+      return dirty.length;
     } finally {
-      this.polling = false;
+      this.refreshing = false;
     }
   }
 
@@ -152,40 +142,155 @@ export class DqgSenderService {
     await this.pollOne(row);
   }
 
-  private async sendOne(row: DqgSubmission, loginFailed: Set<string>): Promise<void> {
-    if (row.status !== 'SENDING') return;
-    // Số GCN và tài khoản lấy theo kết nối LÚC GỬI: đổi số GCN sau khi kết nối vẫn áp cho phiếu đang chờ / gửi lại.
+  /** Phiếu có gửi được không (trạng thái hiện tại); trả lý do nếu không. */
+  sendBlockReason(row: Pick<DqgSubmission, 'status' | 'sentAt' | 'updatedAt'>): string | null {
+    if (SENDABLE.includes(row.status)) return null;
+    if (row.status === 'ACCEPTED') {
+      if (row.sentAt && Date.now() - row.sentAt.getTime() > POLL_DEADLINE_MS) return null;
+      return 'Phiếu đang chờ CSDL Dược trả kết quả, bấm Kiểm tra';
+    }
+    if (row.status === 'SENDING') {
+      return Date.now() - row.updatedAt.getTime() > STALE_SENDING_MINUTES * 60_000
+        ? null
+        : 'Phiếu đang được gửi, vui lòng chờ';
+    }
+    if (row.status === 'COMPLETED') return 'Phiếu đã được CSDL Dược chấp nhận';
+    return 'Phiếu đã bị bỏ qua (không có dòng hợp lệ nào để gửi)';
+  }
+
+  /** Điều kiện → claim (SENDING) → gửi một phiếu. */
+  private async sendRow(initial: DqgSubmission, loginFailed: Set<string>): Promise<SendStep> {
+    let row = initial;
+    const blocked = this.sendBlockReason(row);
+    if (blocked) return { ok: false, reason: blocked };
+
     const connection = await this.prisma.branchDqgConnection.findUnique({
       where: { branchId: row.branchId },
-      select: { accountId: true, practiceLicenseCode: true, disconnectedAt: true },
+      select: { accountId: true, disconnectedAt: true, account: { select: { status: true } } },
     });
-    if (!connection || connection.disconnectedAt || loginFailed.has(connection.accountId)) {
-      return this.release(row.id);
+    if (!connection || connection.disconnectedAt) {
+      return { ok: false, reason: 'Chi nhánh chưa kết nối CSDL Dược' };
+    }
+    if (connection.account.status !== 'ACTIVE' || loginFailed.has(connection.accountId)) {
+      return { ok: false, reason: 'Tài khoản chuỗi đăng nhập lỗi, hãy cập nhật mật khẩu ở màn Kết nối' };
     }
 
+    // Gửi lại phiếu đã có kết quả: dựng lại từ sổ kho trước (producer có thể đổi payload / trạng thái).
+    if (row.status !== 'PENDING' && row.refType && row.refId) {
+      const branch = await this.producer.findLinkedBranch(row.branchId);
+      if (branch) await this.producer.refreshGroup(branch, row.refType, row.refId);
+      const fresh = await this.prisma.dqgSubmission.findUnique({ where: { id: row.id } });
+      if (!fresh) return { ok: false, reason: 'Phiếu không còn tồn tại' };
+      row = fresh;
+      const again = this.sendBlockReason(row);
+      if (again) return { ok: false, reason: again };
+    }
+    if (!row.payload && row.slot !== OPENING_SLOT) {
+      return { ok: false, reason: 'Phiếu không còn dòng hợp lệ nào để gửi (xem cảnh báo của phiếu)' };
+    }
+
+    const waiting = await this.waitingReason(row);
+    if (waiting) return { ok: false, reason: waiting };
+
+    // Chốt quyền gửi: chỉ một lượt gửi phiếu này (bấm đúp / hai request cùng lúc không gửi trùng).
+    const { count } = await this.prisma.dqgSubmission.updateMany({
+      where: {
+        id: row.id,
+        OR: [
+          { status: { in: [...SENDABLE, 'ACCEPTED'] } },
+          { status: 'SENDING', updatedAt: { lt: new Date(Date.now() - STALE_SENDING_MINUTES * 60_000) } },
+        ],
+        updatedAt: row.updatedAt,
+      },
+      data: {
+        status: 'SENDING',
+        attempts: 0,
+        nextAttemptAt: null,
+        lastError: null,
+        transactionId: null,
+        messages: Prisma.DbNull,
+        completedAt: null,
+        lastPolledAt: null,
+        dirty: false,
+      },
+    });
+    if (!count) return { ok: false, reason: 'Phiếu vừa đổi trạng thái, thử lại sau' };
+    return this.sendOne({ ...row, status: 'SENDING' }, connection.accountId, loginFailed);
+  }
+
+  /**
+   * Lý do phiếu phải chờ phiếu khác (null = được gửi). Phiếu cũ đang ACCEPTED được hỏi trạng thái trước rồi xét lại.
+   */
+  private async waitingReason(row: DqgSubmission): Promise<string | null> {
+    for (let round = 0; round < 2; round++) {
+      const blockers = await this.blockersOf(row);
+      if (!blockers.length) return null;
+      const accepted = blockers.filter((b) => b.status === 'ACCEPTED');
+      if (round === 0 && accepted.length === blockers.length) {
+        await this.checkByIds(accepted.map((b) => b.id));
+        continue;
+      }
+      const first = blockers[0];
+      if (first.status === 'ACCEPTED') {
+        return `Phiếu ${first.referenceNumber} đang chờ CSDL Dược trả kết quả, bấm Kiểm tra`;
+      }
+      if (first.status === 'SENDING') return `Phiếu ${first.referenceNumber} đang được gửi, vui lòng chờ`;
+      return `Cần gửi ${first.referenceNumber} trước`;
+    }
+    return null;
+  }
+
+  /** Phiếu chặn `row`: tồn đầu chưa xong (nếu `row` không phải tồn đầu) và phiếu cũ hơn chung lô / mọi phiếu cũ nếu là kiểm kho. */
+  private async blockersOf(row: DqgSubmission) {
+    return this.prisma.$queryRaw<{ id: string; referenceNumber: string; status: DqgSubmissionStatus }[]>`
+      SELECT b."id", b."referenceNumber", b."status" FROM (
+        SELECT o."id", o."referenceNumber", o."status", 0 AS "rank", o."createdAt" FROM "dqg_submissions" o
+        WHERE ${row.slot === OPENING_SLOT ? Prisma.sql`FALSE` : Prisma.sql`TRUE`}
+          AND o."branchId" = ${row.branchId} AND o."slot" = ${OPENING_SLOT} AND o."id" <> ${row.id}
+          AND o."status" NOT IN ('COMPLETED', 'SKIPPED')
+        UNION ALL
+        SELECT p."id", p."referenceNumber", p."status", 1 AS "rank", p."createdAt" FROM "dqg_submissions" p
+        WHERE p."branchId" = ${row.branchId} AND p."createdAt" < ${row.createdAt} AND p."id" <> ${row.id}
+          AND p."status" IN ('PENDING', 'SENDING', 'ACCEPTED')
+          AND (${row.kind === 'STOCK_TAKING'} OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements(COALESCE(p."payload"->'items', '[]'::jsonb)) pi
+                JOIN jsonb_array_elements(COALESCE(${JSON.stringify((row.payload as unknown as DqgPayload | null)?.items ?? [])}::jsonb, '[]'::jsonb)) si
+                  ON pi->>'batch_no' = si->>'batch_no'))
+      ) b ORDER BY b."rank", b."createdAt"`;
+  }
+
+  private async sendOne(row: DqgSubmission, accountId: string, loginFailed: Set<string>): Promise<SendStep> {
+    // Số GCN lấy theo kết nối LÚC GỬI: đổi số GCN sau khi kết nối vẫn áp cho phiếu đang chờ / gửi lại.
+    const connection = await this.prisma.branchDqgConnection.findUnique({
+      where: { branchId: row.branchId },
+      select: { practiceLicenseCode: true },
+    });
+    if (!connection) return this.release(row.id, 'Chi nhánh chưa kết nối CSDL Dược');
+
     const payload = row.slot === OPENING_SLOT && !row.payload ? await this.borrowOpening(row) : this.payloadOf(row);
-    if (payload === 'WAIT') return this.release(row.id);
+    if (payload === 'WAIT') {
+      return this.release(row.id, 'Chưa có phiếu nào để lập tồn đầu, chờ phiếu nhập/xuất đầu tiên của chi nhánh');
+    }
     await this.warnIfPredecessorsFailed(row);
     if (!payload) {
       await this.finish(row.id, { status: 'SKIPPED' });
-      return;
+      return { ok: false, reason: 'Phiếu không có dòng hợp lệ nào để gửi, đã bỏ qua' };
     }
 
     let result: CsdlDuocSubmitResult;
     try {
-      result = await this.client.submit(connection.accountId, TRANSACTION_TYPE[row.kind], {
+      result = await this.client.submit(accountId, TRANSACTION_TYPE[row.kind], {
         ...payload,
         practice_license_code: connection.practiceLicenseCode,
       });
     } catch (error) {
       if (error instanceof CsdlDuocHttpError && error.isAuthFailure) {
-        // Không đăng nhập được: đánh dấu tài khoản, trả phiếu về hàng đợi (không tính lần thử) — tạm dừng tới khi đổi mật khẩu.
-        loginFailed.add(connection.accountId);
-        await this.accounts.markLoginFailed(connection.accountId, error.message);
-        return this.release(row.id);
+        // Không đăng nhập được: đánh dấu tài khoản, trả phiếu về PENDING (không tính lần thử).
+        loginFailed.add(accountId);
+        await this.accounts.markLoginFailed(accountId, error.message);
+        return this.release(row.id, `Tài khoản chuỗi đăng nhập lỗi: ${error.message}`.slice(0, 2000));
       }
-      await this.failTemporarily(row, error);
-      return;
+      return this.failTemporarily(row, error);
     }
     if (result.outcome === 'invalid') {
       // 400: dữ liệu sai, gửi lại y nguyên không khá hơn — lưu body lỗi để sửa dữ liệu rồi bấm gửi lại.
@@ -197,7 +302,7 @@ export class DqgSenderService {
         completedAt: new Date(),
       });
       await this.noteOpening(row, lastError);
-      return;
+      return { ok: false, reason: `${lastError}, xem chi tiết phiếu` };
     }
     await this.finish(row.id, {
       status: 'ACCEPTED',
@@ -213,6 +318,7 @@ export class DqgSenderService {
         data: { openingSentAt: new Date(), lastError: null },
       });
     }
+    return { ok: true };
   }
 
   private payloadOf(row: DqgSubmission): DqgPayload | null {
@@ -352,35 +458,19 @@ export class DqgSenderService {
     });
   }
 
-  /** Lỗi tạm thời: backoff rồi thử lại; quá 8 lần thì ERROR. */
-  private async failTemporarily(row: DqgSubmission, error: unknown): Promise<void> {
-    const attempts = row.attempts + 1;
+  /** Lỗi tạm thời: ghi lỗi, trả về PENDING; không tự thử lại — người dùng bấm gửi lại (HTTP client đã backoff sẵn). */
+  private async failTemporarily(row: DqgSubmission, error: unknown): Promise<SendStep> {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 2000);
-    const status = error instanceof CsdlDuocHttpError ? error.status : null;
-    this.logger.warn(`Gửi phiếu ${row.referenceNumber} lần ${attempts} lỗi tạm thời: ${message}`);
-    if (attempts >= MAX_ATTEMPTS) {
-      await this.finish(row.id, {
-        status: 'ERROR',
-        attempts,
-        lastError: message,
-        completedAt: new Date(),
-        messages: { httpStatus: status } as Prisma.InputJsonObject,
-      });
-      await this.noteOpening(row, message);
-      return;
-    }
-    const delay = Math.min(BACKOFF_BASE_MS * 2 ** (attempts - 1), BACKOFF_MAX_MS);
-    await this.finish(row.id, {
-      status: 'PENDING',
-      attempts,
-      lastError: message,
-      nextAttemptAt: new Date(Date.now() + delay),
-    });
+    this.logger.warn(`Gửi phiếu ${row.referenceNumber} lỗi tạm thời: ${message}`);
+    await this.finish(row.id, { status: 'PENDING', attempts: row.attempts + 1, lastError: message });
+    await this.noteOpening(row, message);
+    return { ok: false, reason: `Gửi lỗi tạm thời: ${message}` };
   }
 
-  /** Trả phiếu về PENDING nhưng hẹn lại sau 60 s để không chiếm chỗ trong LIMIT mỗi lượt claim. */
-  private release(id: string) {
-    return this.finish(id, { status: 'PENDING', nextAttemptAt: new Date(Date.now() + RELEASE_DELAY_MS) });
+  /** Trả phiếu về PENDING (không tính lần thử) và báo lý do chưa gửi được. */
+  private async release(id: string, reason: string): Promise<SendStep> {
+    await this.finish(id, { status: 'PENDING' });
+    return { ok: false, reason };
   }
 
   /** Ghi kết quả của lượt gửi; chỉ khi phiếu vẫn đang SENDING (gửi lại / producer không bị đè). */

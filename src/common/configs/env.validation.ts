@@ -144,8 +144,6 @@ export const envSchema = z
     // Số request tối đa mỗi giây tới CSDL Dược (dùng chung đồng bộ thuốc và gửi phiếu).
     DRUG_SYNC_RPS: z.coerce.number().min(1).max(50).default(5),
     DRUG_SYNC_CRON_ENABLED: boolStr('false'),
-    // Bật cron quét sổ kho / gửi / hỏi trạng thái phiếu. Nút "quét ngay" chạy được kể cả khi tắt.
-    DQG_SUBMIT_ENABLED: boolStr('false'),
 
     //- Trợ lý hỏi đáp thuốc (RAG service: projects/base-rag/api.py hoặc bản RAG hoàn chỉnh cùng hợp đồng)
     RAG_SERVICE_URL: z

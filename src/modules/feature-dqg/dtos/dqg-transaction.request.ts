@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsUUID, Matches } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsUUID, Matches } from 'class-validator';
 import { AbstractBaseQuery } from 'src/providers/abstract-base/abstract-base.query';
 
 export const DQG_TX_STATUSES = [
@@ -50,3 +50,21 @@ export class DqgTransactionsQuery extends AbstractBaseQuery {
   @ApiPropertyOptional({ example: '2026-11-30', description: 'Đến ngày tạo (giờ Việt Nam), gồm cả cuối.' })
   to?: string;
 }
+
+/** Gửi nhiều phiếu: không `ids` = mọi phiếu chưa gửi trong phạm vi (và chi nhánh `branchId` nếu có). */
+export class DqgSendRequest {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  @ApiPropertyOptional({ type: [String], description: 'Id các phiếu cần gửi; bỏ trống = tất cả phiếu chưa gửi.' })
+  ids?: string[];
+
+  @IsOptional()
+  @IsUUID()
+  @ApiPropertyOptional({ description: 'Giới hạn theo chi nhánh khi không truyền `ids`.' })
+  branchId?: string;
+}
+
+/** Kiểm tra nhiều phiếu: không `ids` = mọi phiếu đang chờ kết quả (ACCEPTED) trong phạm vi. */
+export class DqgCheckRequest extends DqgSendRequest {}

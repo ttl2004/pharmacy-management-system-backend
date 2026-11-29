@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -6,7 +6,7 @@ import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../feature-auth/permission/guards/permission.guard';
 import { DqgTransactionService } from './dqg-transaction.service';
-import { DqgTransactionsQuery } from './dtos/dqg-transaction.request';
+import { DqgCheckRequest, DqgSendRequest, DqgTransactionsQuery } from './dtos/dqg-transaction.request';
 
 @Controller('integrations/dqg/transactions')
 @ApiTags('DQG')
@@ -31,17 +31,40 @@ export class DqgTransactionController {
     return this.transactions.list(query, actor);
   }
 
-  // Khai báo trước `:id` cho rõ thứ tự (POST nên không đụng `GET :id`).
-  @RequirePermissions('dqg:connect')
+  // Các route cố định khai báo trước `:id` cho rõ thứ tự.
+  @RequirePermissions('dqg:read')
   @Post('scan')
   @HttpCode(200)
   @ApiOperation({
     description:
-      'Chạy ngay một lượt quét sổ kho + một lượt gửi + một lượt hỏi trạng thái, kể cả khi `DQG_SUBMIT_ENABLED=false`. ' +
-      'Chỉ vai trò toàn chuỗi.',
+      'Làm mới danh sách: chỉ lập/cập nhật phiếu từ sổ kho, không gửi, không hỏi trạng thái. Trả `{movements, groups}`.',
   })
-  scan(@CurrentActor() actor: RequestActor) {
-    return this.transactions.scan(actor);
+  scan() {
+    return this.transactions.scan();
+  }
+
+  @RequirePermissions('dqg:write')
+  @Post('send')
+  @HttpCode(200)
+  @ApiOperation({
+    description:
+      'Gửi nhiều phiếu theo thứ tự tạo: `ids` (gửi đã chọn) hoặc bỏ trống = mọi phiếu chưa gửi trong phạm vi/`branchId`. ' +
+      'Trả `{sent, skipped: [{id, docCode, reason}], results}`; `results` là các phiếu vừa gửi (đã tự kiểm tra một lượt).',
+  })
+  sendMany(@Body() dto: DqgSendRequest, @CurrentActor() actor: RequestActor) {
+    return this.transactions.sendMany(dto, actor);
+  }
+
+  @RequirePermissions('dqg:read')
+  @Post('check')
+  @HttpCode(200)
+  @ApiOperation({
+    description:
+      'Kiểm tra kết quả nhiều phiếu: `ids` hoặc bỏ trống = mọi phiếu đang chờ kết quả (ACCEPTED) trong phạm vi/`branchId`. ' +
+      'Trả `{checked, errors: [{id, docCode, reason}], results}`.',
+  })
+  checkMany(@Body() dto: DqgCheckRequest, @CurrentActor() actor: RequestActor) {
+    return this.transactions.checkMany(dto, actor);
   }
 
   @RequirePermissions('dqg:read')
@@ -56,7 +79,8 @@ export class DqgTransactionController {
   @HttpCode(200)
   @ApiOperation({
     description:
-      'Gửi lại phiếu đã có kết quả cuối hoặc bị bỏ qua (đặt PENDING). Phiếu đang chờ gửi / chờ kết quả → 1701.',
+      'Gửi một phiếu chưa gửi / FAILED / REJECTED / ERROR / ACCEPTED quá 24 h. Trả chi tiết phiếu. Phiếu đang chờ kết quả, ' +
+      'chưa đủ điều kiện (cần gửi phiếu khác trước, chưa kết nối…) → 1701 kèm lý do.',
   })
   send(@Param('id', new ParseUUIDPipe()) id: string, @CurrentActor() actor: RequestActor) {
     return this.transactions.send(id, actor);

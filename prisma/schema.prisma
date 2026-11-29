@@ -8,7 +8,7 @@ datasource db {
 }
 
 // Ba điểm lệch thiết kế có chủ đích so với docs/thiet-ke-csdl-dbml.md:
-// 1. Khoá chính dùng `@default(uuid())` — Prisma sinh ở client, không phải DEFAULT gen_random_uuid()
+// 1. Khoá chính dùng `@default(uuid())` - Prisma sinh ở client, không phải DEFAULT gen_random_uuid()
 //    phía DB. Hệ quả: INSERT thô bằng SQL phải tự cấp `id`.
 // 2. `createdBy`/`updatedBy` là uuid nên KHÔNG được ghi chuỗi tự do; tác nhân hệ thống dùng
 //    hằng SYSTEM_ACTOR_ID trong src/common/constants/app.constant.ts.
@@ -110,7 +110,7 @@ model User {
   auth          Auth?
   refreshTokens RefreshToken[]
 
-  // Quan hệ ngược của các cột người thao tác nhóm kho — chỉ để Prisma tạo FK, không dùng để truy vấn.
+  // Quan hệ ngược của các cột người thao tác nhóm kho - chỉ để Prisma tạo FK, không dùng để truy vấn.
   suppliersCreated            Supplier[]            @relation("SupplierCreatedBy")
   suppliersUpdated            Supplier[]            @relation("SupplierUpdatedBy")
   goodsReceiptsCreated        GoodsReceipt[]        @relation("GoodsReceiptCreatedBy")
@@ -142,7 +142,7 @@ model User {
   branchProductsUpdated       BranchProduct[]       @relation("BranchProductUpdatedBy")
   auditLogs                   AuditLog[]            @relation("AuditLogActor")
 
-  // Quan hệ ngược của NCC bổ sung đợt 4 — chỉ để Prisma tạo FK.
+  // Quan hệ ngược của NCC bổ sung đợt 4 - chỉ để Prisma tạo FK.
   goodsReceiptsReceived            GoodsReceipt[]           @relation("GoodsReceiptReceiver")
   supplierGroupsCreated            SupplierGroup[]          @relation("SupplierGroupCreatedBy")
   supplierGroupsUpdated            SupplierGroup[]          @relation("SupplierGroupUpdatedBy")
@@ -153,7 +153,7 @@ model User {
   supplierDebtAdjustmentsUpdated   SupplierDebtAdjustment[] @relation("SupplierDebtAdjustmentUpdatedBy")
   supplierDebtAdjustmentsCancelled SupplierDebtAdjustment[] @relation("SupplierDebtAdjustmentCancelledBy")
 
-  // Quan hệ ngược của nhóm bán hàng — chỉ để Prisma tạo FK.
+  // Quan hệ ngược của nhóm bán hàng - chỉ để Prisma tạo FK.
   ordersAsCustomer  Order[]     @relation("OrderCustomer")
   ordersAsStaff     Order[]     @relation("OrderStaff")
   ordersCreated     Order[]     @relation("OrderCreatedBy")
@@ -362,7 +362,7 @@ model Product {
   /// Đánh dấu sao ở danh sách hàng hóa (dùng chung toàn chuỗi).
   isFavourite          Boolean      @default(false)
   routeId              String?      @db.Uuid
-  /// Thuốc trong danh mục DQG mà hàng hoá này ứng với — hoạt chất, hàm lượng, số đăng ký… đọc từ đây, không lưu trùng.
+  /// Thuốc trong danh mục DQG mà hàng hoá này ứng với - hoạt chất, hàm lượng, số đăng ký… đọc từ đây, không lưu trùng.
   /// CHECK `products_drug_link_chk`: hàng DRUG chưa xoá bắt buộc có, hàng GOODS phải null.
   drugId               String?      @db.Uuid
 
@@ -436,7 +436,7 @@ model Drug {
   countryOfOrigin       String?      @db.VarChar(100)
   packagingSpec         String?      @db.VarChar(250)
   route                 String?      @db.VarChar(100)
-  /// 7 cột tra cứu dạng văn bản của nguồn — đủ 21 cột gốc.
+  /// 7 cột tra cứu dạng văn bản của nguồn - đủ 21 cột gốc.
   indications           String?      @db.Text
   contraindications     String?      @db.Text
   storage               String?      @db.Text
@@ -464,7 +464,7 @@ model Drug {
   @@index([name])
   @@index([status])
   @@index([source])
-  /// Tìm kiếm `ILIKE '%…%'` (search của base repo) — btree không dùng được, cần trigram (extension pg_trgm).
+  /// Tìm kiếm `ILIKE '%…%'` (search của base repo) - btree không dùng được, cần trigram (extension pg_trgm).
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "drugs_name_trgm_idx")
   @@index([code(ops: raw("gin_trgm_ops"))], type: Gin, map: "drugs_code_trgm_idx")
   @@index([ingredients(ops: raw("gin_trgm_ops"))], type: Gin, map: "drugs_ingredients_trgm_idx")
@@ -520,7 +520,7 @@ model ShelfLocation {
   @@map("shelf_locations")
 }
 
-/// Đường dùng của thuốc (uống, tiêm bắp…) — danh mục chung, tạo thêm ngay trong form sản phẩm.
+/// Đường dùng của thuốc (uống, tiêm bắp…) - danh mục chung, tạo thêm ngay trong form sản phẩm.
 model AdministrationRoute {
   id        String    @id @default(uuid()) @db.Uuid
   isDeleted Boolean   @default(false)
@@ -565,7 +565,7 @@ model ProductUnit {
   status         RecordStatus @default(ACTIVE)
   /// Cho bán lẻ đơn vị này ở POS (tắt = chỉ dùng để nhập/quy đổi).
   allowLooseSale   Boolean      @default(true)
-  /// Mã đơn vị tính CSDL Dược quốc gia — chỉ ghi qua màn ghép mã, không qua form sản phẩm.
+  /// Mã đơn vị tính CSDL Dược quốc gia - chỉ ghi qua màn ghép mã, không qua form sản phẩm.
   nationalUnitCode String?      @db.VarChar(50)
 
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -583,10 +583,10 @@ model ProductUnit {
 }
 
 // ============================================================
-//  NHÓM KHO + NHẬT KÝ THAO TÁC — thiết kế: docs/thiet-ke-csdl-dbml.md (31 bảng)
+//  NHÓM KHO + NHẬT KÝ THAO TÁC - thiết kế: docs/thiet-ke-csdl-dbml.md (31 bảng)
 //  - Mọi số lượng theo ĐƠN VỊ CƠ BẢN; đơn giá Int (đồng); mọi cột TỔNG TIỀN phiếu nhập là BigInt (K2).
 //  - Mọi cột người thao tác (createdBy, updatedBy, …By) là FK → users (quy ước nhóm kho).
-//  - CHECK và SEQUENCE nằm trong SQL thô của migration — Prisma không khai được nhưng cũng không xoá chúng.
+//  - CHECK và SEQUENCE nằm trong SQL thô của migration - Prisma không khai được nhưng cũng không xoá chúng.
 //  - KHÔNG dùng partial index: Prisma không biểu diễn được và migration sau sẽ tự sinh lệnh DROP INDEX.
 // ============================================================
 
@@ -666,7 +666,7 @@ model Supplier {
   contactName String?      @db.VarChar(150)
   note        String?      @db.Text
   status      RecordStatus @default(ACTIVE)
-  /// Nhóm NCC (nullable — NCC cũ chưa phân nhóm).
+  /// Nhóm NCC (nullable - NCC cũ chưa phân nhóm).
   groupId     String?      @db.Uuid
   companyName String?      @db.VarChar(200)
   /// CMND/CCCD của NCC cá nhân.
@@ -922,7 +922,7 @@ model StockBatch {
   @@map("stock_batches")
 }
 
-/// Sổ kho — BẤT BIẾN: không isDeleted, không updatedAt. Chỉ StockLedgerService được ghi.
+/// Sổ kho - BẤT BIẾN: không isDeleted, không updatedAt. Chỉ StockLedgerService được ghi.
 model StockMovement {
   id           String            @id @default(uuid()) @db.Uuid
   createdAt    DateTime          @default(now()) @db.Timestamptz(3)
@@ -951,7 +951,7 @@ model StockMovement {
   @@map("stock_movements")
 }
 
-/// Phát sinh sổ kho cộng dồn theo THÁNG (giờ VN) của các tháng đã đóng — để báo cáo nhập–xuất–tồn tính tồn đầu kỳ
+/// Phát sinh sổ kho cộng dồn theo THÁNG (giờ VN) của các tháng đã đóng - để báo cáo nhập-xuất-tồn tính tồn đầu kỳ
 /// không phải quét lại toàn bộ sổ kho. Dựng lười khi báo cáo cần; sổ kho chỉ thêm dòng nên tháng đã đóng không đổi.
 /// Không khoá ngoại: chỉ là bảng tổng hợp, dựng lại được từ `stock_movements`.
 model StockMovementMonthly {
@@ -1077,7 +1077,7 @@ model StockAdjustment {
   /// Giảm giá % (null = theo VND ở discountAmount).
   discountPercent     Decimal?       @db.Decimal(5, 2)
   refundExpenseAmount BigInt         @default(0)
-  /// Bản chụp chi phí nhập hoàn lại: [{code,name,receivedAmount,amount}] — chỉ khi trả theo phiếu nhập.
+  /// Bản chụp chi phí nhập hoàn lại: [{code,name,receivedAmount,amount}] - chỉ khi trả theo phiếu nhập.
   refundExpenses      Json?          @db.JsonB
   /// NCC cần trả = goodsAmount − discountAmount + refundExpenseAmount.
   totalAmount         BigInt         @default(0)
@@ -1102,7 +1102,7 @@ model StockAdjustment {
   @@map("stock_adjustments")
 }
 
-/// Loại xuất dùng nội bộ (văn phòng phẩm, vệ sinh…) — danh mục chung toàn chuỗi.
+/// Loại xuất dùng nội bộ (văn phòng phẩm, vệ sinh…) - danh mục chung toàn chuỗi.
 model InternalUseType {
   id        String    @id @default(uuid()) @db.Uuid
   isDeleted Boolean   @default(false)
@@ -1134,7 +1134,7 @@ model StockAdjustmentItem {
   reason         String?   @db.Text
   /// Giá trả lại / đơn vị cơ bản (chỉ trả NCC).
   returnPrice        Int?
-  /// Dòng phiếu nhập gốc khi trả theo phiếu nhập — trần SL = nhập − đã trả.
+  /// Dòng phiếu nhập gốc khi trả theo phiếu nhập - trần SL = nhập − đã trả.
   goodsReceiptItemId String? @db.Uuid
 
   adjustment    StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Restrict)
@@ -1171,7 +1171,7 @@ model BranchProduct {
 }
 
 // ============================================================
-//  BẢNG GIÁ (Thiết lập giá) — "Bảng giá chung" KHÔNG có bảng riêng: nó là `product_units.salePrice`.
+//  BẢNG GIÁ (Thiết lập giá) - "Bảng giá chung" KHÔNG có bảng riêng: nó là `product_units.salePrice`.
 //  - Xoá cứng bảng + dòng giá + phạm vi (cascade). Đơn cũ giữ `priceBookName`, `priceBookId` về null.
 //  - Viết tay trong migration: unique `lower(name)` và CHECK `price_book_items.price >= 0`.
 // ============================================================
@@ -1250,7 +1250,7 @@ model PriceBookItem {
   @@map("price_book_items")
 }
 
-/// Nhật ký thao tác — BẤT BIẾN, chỉ thêm. Ghi trong CÙNG transaction với thao tác nghiệp vụ.
+/// Nhật ký thao tác - BẤT BIẾN, chỉ thêm. Ghi trong CÙNG transaction với thao tác nghiệp vụ.
 model AuditLog {
   id              String      @id @default(uuid(7)) @db.Uuid
   createdAt       DateTime    @default(now()) @db.Timestamptz(3)
@@ -1315,11 +1315,11 @@ model SecurityEvent {
 }
 
 // ============================================================
-//  NHÓM BÁN HÀNG — thiết kế: docs/thiet-ke-csdl-dbml.md nhóm 4, luật: từ điển dữ liệu mục 4.4
+//  NHÓM BÁN HÀNG - thiết kế: docs/thiet-ke-csdl-dbml.md nhóm 4, luật: từ điển dữ liệu mục 4.4
 //  - Không nhận trả hàng · thanh toán một lần đủ tiền · chưa có giảm giá · chưa có thanh toán online/hoàn tiền.
 //  - Tổng tiền BigInt như phiếu nhập (K2); đơn giá Int.
 //  - order_item_batches và payments không có isDeleted (lịch sử giữ/trừ kho và chứng từ tài chính).
-//  - Giỏ hàng, giao hàng (carts, cart_items, shipments) thuộc phần bán online — chưa làm, thêm bằng migration riêng.
+//  - Giỏ hàng, giao hàng (carts, cart_items, shipments) thuộc phần bán online - chưa làm, thêm bằng migration riêng.
 // ============================================================
 
 enum OrderChannel {
@@ -1357,7 +1357,7 @@ enum TransactionStatus {
   CANCELLED
 }
 
-/// Một bảng cho cả bán tại quầy và online — phân biệt bằng `channel`.
+/// Một bảng cho cả bán tại quầy và online - phân biệt bằng `channel`.
 model Order {
   id                   String        @id @default(uuid()) @db.Uuid
   isDeleted            Boolean       @default(false)
@@ -1414,7 +1414,7 @@ model Order {
   @@map("orders")
 }
 
-/// Dòng đơn — tên, đơn vị, hệ số là BẢN SAO lúc bán.
+/// Dòng đơn - tên, đơn vị, hệ số là BẢN SAO lúc bán.
 model OrderItem {
   id             String    @id @default(uuid()) @db.Uuid
   isDeleted      Boolean   @default(false)
@@ -1505,7 +1505,7 @@ model SalesDaily {
   @@map("sales_daily")
 }
 
-/// Tổng hợp theo sản phẩm. `cogsAmount` = giá vốn (Σ quantity × unitCost của lô xuất) — lưu sẵn cho lãi gộp (báo cáo bán hàng).
+/// Tổng hợp theo sản phẩm. `cogsAmount` = giá vốn (Σ quantity × unitCost của lô xuất) - lưu sẵn cho lãi gộp (báo cáo bán hàng).
 model SalesDailyProduct {
   branchId   String       @db.Uuid
   date       DateTime     @db.Date
@@ -1522,7 +1522,7 @@ model SalesDailyProduct {
   @@map("sales_daily_product")
 }
 
-/// Tổng hợp theo sản phẩm gộp MỌI chi nhánh — nguồn của `topDrugs` khi báo cáo toàn chuỗi (nhỏ hơn ~10 lần so với bảng theo chi nhánh).
+/// Tổng hợp theo sản phẩm gộp MỌI chi nhánh - nguồn của `topDrugs` khi báo cáo toàn chuỗi (nhỏ hơn ~10 lần so với bảng theo chi nhánh).
 model SalesDailyProductChain {
   date       DateTime     @db.Date
   channel    OrderChannel
@@ -1560,7 +1560,7 @@ model SalesReconcileRun {
 }
 
 // ============================================================
-//  DỮ LIỆU THAM CHIẾU TƯƠNG TÁC THUỐC (DDInter) — CHỈ ĐỌC
+//  DỮ LIỆU THAM CHIẾU TƯƠNG TÁC THUỐC (DDInter) - CHỈ ĐỌC
 //  - Nạp từ 4 file CSV bằng `npm run import:interaction-data` (mỗi bảng thay toàn bộ trong 1 transaction); app không ghi.
 //  - Khoá theo mã DDInter (DDInterXXX) / số đăng ký thuốc; tên cột giữ ĐÚNG như header CSV (kể cả hoa/thường).
 //  - KHÔNG có khoá ngoại, cố ý: dữ liệu ngoài, nạp lại toàn bộ được, không ràng buộc với products/drugs.
@@ -1581,7 +1581,7 @@ model DdinterInteraction {
   @@map("ddinter_interactions_final")
 }
 
-/// Thuốc – bệnh. level 1|2|3 ứng severity Minor|Moderate|Major.
+/// Thuốc - bệnh. level 1|2|3 ứng severity Minor|Moderate|Major.
 model DrugDiseaseInteraction {
   id          Int     @id
   drugId      String  @map("drug_id") @db.VarChar(20)
@@ -1596,7 +1596,7 @@ model DrugDiseaseInteraction {
   @@map("drug_disease_interactions")
 }
 
-/// Thuốc – thức ăn. level 1|2|3 ứng severity Minor|Moderate|Major.
+/// Thuốc - thức ăn. level 1|2|3 ứng severity Minor|Moderate|Major.
 model DrugFoodInteraction {
   id          Int     @id
   drugId      String  @map("drug_id") @db.VarChar(20)
@@ -1634,4 +1634,16 @@ model NationalDrugDdinterMapping {
 
   @@id([registrationNumber, ingredientOrder])
   @@map("national_drug_ddinter_mapping")
+}
+
+/// Cấu hình chung toàn hệ thống, nhóm theo `group` (đầu tiên: "ocr"). CHECK kiểu giá trị, view và role nằm trong migration SQL.
+model SystemSetting {
+  key      String @id
+  value    Json
+  type     String
+  group    String
+  metadata Json   @default("{}")
+
+  @@index([group])
+  @@map("system_settings")
 }

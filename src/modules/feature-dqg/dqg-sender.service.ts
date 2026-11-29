@@ -246,11 +246,11 @@ export class DqgSenderService {
       SELECT b."id", b."referenceNumber", b."status" FROM (
         SELECT o."id", o."referenceNumber", o."status", 0 AS "rank", o."createdAt" FROM "dqg_submissions" o
         WHERE ${row.slot === OPENING_SLOT ? Prisma.sql`FALSE` : Prisma.sql`TRUE`}
-          AND o."branchId" = ${row.branchId} AND o."slot" = ${OPENING_SLOT} AND o."id" <> ${row.id}
+          AND o."branchId" = ${row.branchId}::uuid AND o."slot" = ${OPENING_SLOT} AND o."id" <> ${row.id}::uuid
           AND o."status" NOT IN ('COMPLETED', 'SKIPPED')
         UNION ALL
         SELECT p."id", p."referenceNumber", p."status", 1 AS "rank", p."createdAt" FROM "dqg_submissions" p
-        WHERE p."branchId" = ${row.branchId} AND p."createdAt" < ${row.createdAt} AND p."id" <> ${row.id}
+        WHERE p."branchId" = ${row.branchId}::uuid AND p."createdAt" < ${row.createdAt} AND p."id" <> ${row.id}::uuid
           AND p."status" IN ('PENDING', 'SENDING', 'ACCEPTED')
           AND (${row.kind === 'STOCK_TAKING'} OR EXISTS (
                 SELECT 1 FROM jsonb_array_elements(COALESCE(p."payload"->'items', '[]'::jsonb)) pi

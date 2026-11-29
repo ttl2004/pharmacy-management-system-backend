@@ -159,10 +159,31 @@ export const envSchema = z
     ),
     // Gửi qua header X-API-Key; bắt buộc khi có OCR_SERVICE_URL.
     OCR_SERVICE_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+
+    //- Kho ảnh S3/MinIO. Bỏ trống endpoint = lưu đĩa ở uploads/.
+    S3_ENDPOINT: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z
+        .string()
+        .refine(
+          (url) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol),
+          'S3_ENDPOINT phải là URL http(s)',
+        )
+        .optional(),
+    ),
+    // Bắt buộc khi có S3_ENDPOINT.
+    S3_ACCESS_KEY: z.string().optional(),
+    S3_SECRET_KEY: z.string().optional(),
+    S3_BUCKET: z.string().optional(),
+    S3_REGION: z.string().default('us-east-1'),
   })
   .refine((env) => !env.OCR_SERVICE_URL || !!env.OCR_SERVICE_API_KEY, {
     message: 'OCR_SERVICE_URL yêu cầu OCR_SERVICE_API_KEY',
     path: ['OCR_SERVICE_API_KEY'],
+  })
+  .refine((env) => !env.S3_ENDPOINT || !!(env.S3_ACCESS_KEY && env.S3_SECRET_KEY && env.S3_BUCKET), {
+    message: 'S3_ENDPOINT yêu cầu S3_ACCESS_KEY, S3_SECRET_KEY và S3_BUCKET',
+    path: ['S3_ENDPOINT'],
   })
   .refine((env) => env.COOKIE_SAMESITE !== 'none' || env.COOKIE_SECURE === 'true', {
     message: 'COOKIE_SAMESITE=none yêu cầu COOKIE_SECURE=true',

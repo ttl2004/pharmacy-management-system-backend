@@ -92,3 +92,32 @@ export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
     metadata: { description: 'Độ tương đồng tối thiểu để coi là sửa nhẹ' },
   },
 ];
+
+/**
+ * Nhóm "dqg": liên thông CSDL Dược. Giá trị mặc định lấy từ env hiện có để đổi sang DB không làm đổi hành vi.
+ * Khoá bí mật `DQG_SECRET_KEY` và cờ cron KHÔNG nằm trong DB (giữ ở env).
+ */
+export function buildDqgSystemSettingDefaults(env: NodeJS.ProcessEnv = process.env): SystemSettingSeed[] {
+  const num = (raw: string | undefined, fallback: number) =>
+    raw !== undefined && Number.isFinite(Number(raw)) ? Number(raw) : fallback;
+  return [
+    {
+      key: 'dqg.source_url',
+      value: env.DRUG_SOURCE_URL?.trim() || 'https://api-sandbox.csdlduoc.com.vn/v2',
+      type: 'string',
+      metadata: { description: 'URL API CSDL Dược (gồm /v2)' },
+    },
+    {
+      key: 'dqg.sync_concurrency',
+      value: num(env.DRUG_SYNC_CONCURRENCY, 3),
+      type: 'integer',
+      metadata: { description: 'Số trang tải song song khi đồng bộ thuốc (1-10)' },
+    },
+    {
+      key: 'dqg.sync_rps',
+      value: num(env.DRUG_SYNC_RPS, 5),
+      type: 'number',
+      metadata: { description: 'Số request tối đa mỗi giây tới CSDL Dược (1-50)', unit: 'req/s' },
+    },
+  ];
+}

@@ -19,6 +19,7 @@ import { AssistantModule } from './modules/feature-assistant/assistant.module';
 import { DatabaseModule } from './common/databases/database.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { CsdlDuocModule } from './providers/csdl-duoc/csdl-duoc.module';
+import { DqgConnectionModule } from './modules/feature-dqg/dqg-connection.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { CsdlDuocModule } from './providers/csdl-duoc/csdl-duoc.module';
     SupplierReportModule,
     AssistantModule,
     CsdlDuocModule,
+    DqgConnectionModule,
 
     // MailerModule,
   ],

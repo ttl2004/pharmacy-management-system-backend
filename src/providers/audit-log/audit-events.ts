@@ -115,6 +115,10 @@ export const AUDIT_EVENTS = {
   'DRUG.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'DRUG.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'DRUG.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  /** Kết nối chi nhánh với CSDL Dược (không ghi mật khẩu). */
+  'DQG_CONNECTION.CONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  'DQG_CONNECTION.DISCONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  'DQG_ACCOUNT.PASSWORD_CHANGED': { action: 'UPDATE', severity: 2, reasonRequired: false },
 } as const satisfies Record<string, AuditEventDef>;
 
 export type AuditEvent = keyof typeof AUDIT_EVENTS;

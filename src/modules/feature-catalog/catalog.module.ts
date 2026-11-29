@@ -11,10 +11,10 @@ import { CategoryRepository } from './category/repositories/category.repository'
 import { DrugSourceClient } from './drug/drug-source.client';
 import { DrugController } from './drug/drug.controller';
 import { DrugService } from './drug/drug.service';
+import { ManualDrugCatalogService } from './drug/manual-drug-catalog.service';
 import { DrugRepository } from './drug/repositories/drug.repository';
 import { DrugLeafletDraftService } from './drug-leaflet/drug-leaflet-draft.service';
 import { DrugLeafletFollowUpService } from './drug-leaflet/drug-leaflet-follow-up.service';
-import { DrugLeafletSaveService } from './drug-leaflet/drug-leaflet-save.service';
 import { DrugLeafletController } from './drug-leaflet/drug-leaflet.controller';
 import { ManualDrugWriter } from './drug-leaflet/manual-drug.writer';
 import { OcrServiceClient } from './drug-leaflet/ocr-service.client';
@@ -87,7 +87,7 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     RegistrationDuplicateChecker,
     ManualDrugWriter,
     DrugLeafletFollowUpService,
-    DrugLeafletSaveService,
+    ManualDrugCatalogService,
   ],
   // Repository được export để `StorefrontModule` dùng lại truy vấn đọc công khai, không viết lại.
   exports: [

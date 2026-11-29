@@ -6,7 +6,7 @@ import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
 /**
- * Khối thông tin thuốc MANUAL (nhập tay từ tờ HDSD), dùng khi lưu bản nháp và khi sửa thuốc MANUAL qua sửa sản phẩm.
+ * Thông tin thuốc MANUAL (tự thêm, có thể điền từ ảnh tờ HDSD): body `PATCH /drug/:id` và phần chính của `POST /drug`.
  * Độ dài tối đa theo cột của bảng `drugs`; cột Text không giới hạn. Trường tuỳ chọn gửi `null`/chuỗi rỗng để để trống.
  */
 export class ManualDrugInput {
@@ -90,10 +90,10 @@ export class ManualDrugInput {
   route?: string | null;
 }
 
-export const DUPLICATE_RESOLUTION_TYPES = ['LINK_DQG', 'OVERWRITE_MANUAL'] as const;
+export const DUPLICATE_RESOLUTION_TYPES = ['OVERWRITE_MANUAL'] as const;
 export type DuplicateResolutionType = (typeof DUPLICATE_RESOLUTION_TYPES)[number];
 
-/** Cách xử lý khi trùng số đăng ký, gửi lại sau khi nhận lỗi 1616/1617. */
+/** Cách xử lý khi trùng số đăng ký, gửi lại sau lỗi 1617 (`POST /drug` chỉ nhận OVERWRITE_MANUAL). */
 export class DuplicateResolutionRequest {
   @IsIn(DUPLICATE_RESOLUTION_TYPES)
   @ApiProperty({ enum: DUPLICATE_RESOLUTION_TYPES })

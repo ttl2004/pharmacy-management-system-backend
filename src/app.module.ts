@@ -16,6 +16,7 @@ import { ReportModule } from './modules/feature-report/report.module';
 import { AuditLogQueryModule } from './modules/feature-audit/audit-log-query.module';
 import { SupplierReportModule } from './modules/feature-report/supplier/supplier-report.module';
 import { AssistantModule } from './modules/feature-assistant/assistant.module';
+import { SystemSettingModule } from './modules/feature-system-setting/system-setting.module';
 import { DatabaseModule } from './common/databases/database.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { CsdlDuocModule } from './providers/csdl-duoc/csdl-duoc.module';
@@ -53,6 +54,7 @@ import { DqgConnectionModule } from './modules/feature-dqg/dqg-connection.module
     AssistantModule,
     CsdlDuocModule,
     DqgConnectionModule,
+    SystemSettingModule,
 
     // MailerModule,
   ],

@@ -1,0 +1,71 @@
+import { ApiProperty } from '@nestjs/swagger';
+
+/**
+ * Giá trị lấy nguyên từ DB: có thể `null` hoặc sai luật nếu từng bị sửa bằng SQL, để màn hình vẫn mở được mà sửa lại.
+ * API key không bao giờ có trong response, chỉ có cờ đã cấu hình.
+ */
+export class OcrVisionSettingsResponse {
+  @ApiProperty()
+  apiKeyConfigured: boolean;
+
+  @ApiProperty({ type: Number, nullable: true, example: 60 })
+  timeoutSeconds: number | null;
+}
+
+export class OcrExtractionSettingsResponse {
+  @ApiProperty({ type: String, nullable: true, example: 'deepseek' })
+  provider: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'deepseek-chat' })
+  model: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'https://api.deepseek.com' })
+  baseUrl: string | null;
+
+  @ApiProperty()
+  apiKeyConfigured: boolean;
+
+  @ApiProperty({ type: Number, nullable: true, example: 180 })
+  timeoutSeconds: number | null;
+}
+
+export class OcrSectionSplitSettingsResponse {
+  @ApiProperty({ type: Boolean, nullable: true })
+  enabled: boolean | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 3 })
+  minFound: number | null;
+}
+
+export class OcrImageSettingsResponse {
+  @ApiProperty({ type: Number, nullable: true, example: 2400 })
+  maxSide: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 85 })
+  quality: number | null;
+}
+
+export class OcrFeedbackSettingsResponse {
+  @ApiProperty({ type: Number, nullable: true, example: 0.9 })
+  minorEditThreshold: number | null;
+}
+
+export class OcrSettingsResponse {
+  @ApiProperty({ type: String, nullable: true, example: 'vision' })
+  engine: string | null;
+
+  @ApiProperty({ type: OcrVisionSettingsResponse })
+  vision: OcrVisionSettingsResponse;
+
+  @ApiProperty({ type: OcrExtractionSettingsResponse })
+  extraction: OcrExtractionSettingsResponse;
+
+  @ApiProperty({ type: OcrSectionSplitSettingsResponse })
+  sectionSplit: OcrSectionSplitSettingsResponse;
+
+  @ApiProperty({ type: OcrImageSettingsResponse })
+  image: OcrImageSettingsResponse;
+
+  @ApiProperty({ type: OcrFeedbackSettingsResponse })
+  feedback: OcrFeedbackSettingsResponse;
+}

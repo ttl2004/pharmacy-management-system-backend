@@ -11,6 +11,9 @@ import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { FileStorage, UPLOAD_ROOT } from './common/storage/file-storage';
+import { S3FileStorage } from './common/storage/s3-file-storage';
+import { registerS3Uploads } from './common/storage/serve-s3-uploads';
 
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -21,7 +24,6 @@ import { swaggerEnabled } from './common/configs/logger.config';
 import { productionEnvWarnings, trustProxySchema } from './common/configs/env.validation';
 import { ResolveExceptionFilter } from './common/exceptions/resolve.exception';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
-import { UPLOAD_ROOT } from './modules/feature-catalog/product/product-image.service';
 
 async function bootstrap() {
   // Adapter dựng trước ConfigService nên đọc TRUST_PROXY qua đúng schema zod của env.
@@ -57,9 +59,15 @@ async function bootstrap() {
   // (4 MB) của adapter; tổng dung lượng bị chặn bởi `limits` này (<= 100 MB).
   await app.register(multipart, { limits: { files: 20, fileSize: 5 * 1024 * 1024 } });
 
-  // Ảnh sản phẩm đã tải lên (ProductImageService) — phục vụ tĩnh, không cần đăng nhập như ảnh công khai storefront.
-  await mkdir(join(UPLOAD_ROOT, 'products'), { recursive: true });
-  await app.register(fastifyStatic, { root: UPLOAD_ROOT, prefix: '/uploads/', decorateReply: false });
+  // Ảnh sản phẩm, ảnh tờ HDSD ở `/uploads/` - không cần đăng nhập như ảnh công khai storefront.
+  // Có kho S3 thì đọc từ bucket, ngược lại phục vụ tĩnh từ đĩa.
+  const fileStorage = app.get(FileStorage, { strict: false });
+  if (fileStorage instanceof S3FileStorage) {
+    registerS3Uploads(app.getHttpAdapter().getInstance(), fileStorage);
+  } else {
+    await mkdir(join(UPLOAD_ROOT, 'products'), { recursive: true });
+    await app.register(fastifyStatic, { root: UPLOAD_ROOT, prefix: '/uploads/', decorateReply: false });
+  }
 
   const pinoLogger = app.get(Logger);
   app.useLogger(pinoLogger);

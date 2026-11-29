@@ -1,9 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DrugLeafletDraft } from '@prisma/client';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { UPLOAD_ROOT } from '../product/product-image.service';
+import { FileStorage } from 'src/common/storage/file-storage';
 import { OcrInvalidStateError, OcrServiceClient } from './ocr-service.client';
 import type { OcrFieldKey } from './ocr-field-mapping';
 import { DrugLeafletDraftRepository } from './repositories/drug-leaflet-draft.repository';
@@ -19,7 +17,7 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 type FeedbackPayload = { rating: number; final_fields: Record<OcrFieldKey, string> };
 
 /**
- * Việc sau khi lưu bản nháp (design §5.6), chạy ngoài transaction lưu: sao ảnh HDSD về `uploads/leaflets/<drugId>/`
+ * Việc sau khi lưu bản nháp (design §5.6), chạy ngoài transaction lưu: sao ảnh HDSD vào kho tệp `leaflets/<drugId>/`
  * (chỉ khi có thuốc MANUAL) và gửi feedback sang OCR. Lỗi tăng `followUpAttempts`, ghi `followUpError`; cron thử lại.
  */
 @Injectable()
@@ -31,6 +29,7 @@ export class DrugLeafletFollowUpService {
   constructor(
     private readonly drafts: DrugLeafletDraftRepository,
     private readonly ocr: OcrServiceClient,
+    private readonly storage: FileStorage,
   ) {}
 
   /** Mỗi 15 phút làm lại việc còn thiếu cho bản nháp SAVED, tối đa 10 lượt mỗi bản. */
@@ -91,7 +90,7 @@ export class DrugLeafletFollowUpService {
   }
 
   /**
-   * Tải toàn bộ ảnh WebP về đĩa rồi thay `leafletImageUrls` của thuốc. Thuốc đã có bản nháp SAVED mới hơn (ghi đè lần
+   * Tải toàn bộ ảnh WebP vào kho tệp rồi thay `leafletImageUrls` của thuốc. Thuốc đã có bản nháp SAVED mới hơn (ghi đè lần
    * sau) thì bỏ qua để ảnh cũ không đè ảnh mới, vẫn tính là xong.
    */
   private async copyImages(draft: DrugLeafletDraft, drugId: string): Promise<void> {
@@ -101,13 +100,11 @@ export class DrugLeafletFollowUpService {
     const images = await Promise.all(
       Array.from({ length: draft.imageCount }, (_, index) => this.ocr.getImage(draft.extractionId, index)),
     );
-    const dir = join(UPLOAD_ROOT, 'leaflets', drugId);
-    await mkdir(dir, { recursive: true });
     const urls: string[] = [];
     for (const [index, image] of images.entries()) {
-      const name = `${draft.extractionId}-${index}.webp`;
-      await writeFile(join(dir, name), image.buffer);
-      urls.push(`/uploads/leaflets/${drugId}/${name}`);
+      const key = `leaflets/${drugId}/${draft.extractionId}-${index}.webp`;
+      await this.storage.put(key, image.buffer, 'image/webp');
+      urls.push(`/uploads/${key}`);
     }
     await this.drafts.setDrugLeafletImages(drugId, urls);
   }

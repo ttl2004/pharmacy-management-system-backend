@@ -18,6 +18,7 @@
     "seed:users": "ts-node -r tsconfig-paths/register src/scripts/seed-users.ts",
     "seed:inventory": "ts-node -r tsconfig-paths/register src/scripts/seed-inventory.ts",
     "import:interaction-data": "ts-node -r tsconfig-paths/register src/scripts/import-interaction-data.ts",
+    "storage:upload": "ts-node -r tsconfig-paths/register src/scripts/upload-files-to-storage.ts",
     "report:rebuild": "ts-node -r tsconfig-paths/register src/scripts/rebuild-sales-rollup.ts",
     "backfill:manufacturer": "ts-node -r tsconfig-paths/register src/scripts/backfill-manufacturer.ts",
     "db:generate": "prisma generate",
@@ -33,6 +34,7 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
     "@fastify/compress": "^8.3.1",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.2.0",

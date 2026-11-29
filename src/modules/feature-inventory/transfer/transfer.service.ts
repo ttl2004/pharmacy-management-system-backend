@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BatchStatus, Prisma, RecordStatus, StockMovementType, StockRefType, TransferStatus } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { ErrorCode } from 'src/common/types/error-code';
 import { escapeLike } from 'src/common/utils/like-pattern.util';
 import {
@@ -158,6 +159,7 @@ export class TransferService {
     private readonly intake: StockIntakeService,
     private readonly codes: DocumentCodeService,
     private readonly audit: AuditLogService,
+    private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
   list(query: TransferQuery, actor: RequestActor) {
@@ -528,6 +530,9 @@ export class TransferService {
           'Phiếu đã xuất kho chỉ quản trị chuỗi huỷ được — hàng đã tới thì chi nhánh nhận bấm nhận và ghi số thực nhận',
         );
       }
+      // Chuyển kho đã xuất (IN_TRANSIT) đã sinh sổ kho nên có thể đã gửi CSDL Dược (phiếu xuất ở bên gửi, nhập ở bên nhận).
+      if (head.status === TransferStatus.IN_TRANSIT)
+        await this.dqgGuard.assertNotSent(tx, StockRefType.STOCK_TRANSFER, id);
       const claimed = await this.transfers.transition(tx, id, head.status, {
         status: TransferStatus.CANCELLED,
         cancelledAt: now,

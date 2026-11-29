@@ -460,6 +460,7 @@ describe('cập nhật tổng hợp trong thu tiền / huỷ hoá đơn (db)', (
       audit as never,
       {} as never,
       rollup,
+      { assertNotSent: () => Promise.resolve() } as never,
     );
   });
   afterAll(async () => {

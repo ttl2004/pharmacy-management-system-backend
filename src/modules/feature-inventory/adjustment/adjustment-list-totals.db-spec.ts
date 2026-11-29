@@ -16,7 +16,17 @@ describe('danh sách phiếu điều chỉnh — totalQuantity / totalValue (db)
     repository = new AdjustmentRepository(prisma as never);
     const none = {} as never;
     const permissions = { getGrantedCodes: () => Promise.resolve(new Set(['goods-receipt:create'])) };
-    service = new AdjustmentService(repository, none, none, none, none, none, none, permissions as never);
+    service = new AdjustmentService(
+      repository,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      permissions as never,
+      { assertNotSent: () => Promise.resolve() } as never,
+    );
   });
 
   afterAll(async () => {
@@ -170,7 +180,17 @@ describe('danh sách phiếu điều chỉnh — totalQuantity / totalValue (db)
     const run = (permitted: boolean) => {
       const perms = { getGrantedCodes: () => Promise.resolve(new Set(permitted ? ['goods-receipt:create'] : [])) };
       const none = {} as never;
-      const svc = new AdjustmentService(repository, none, none, none, none, none, none, perms as never);
+      const svc = new AdjustmentService(
+        repository,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        perms as never,
+        { assertNotSent: () => Promise.resolve() } as never,
+      );
       return svc.list(
         { page: 1, limit: 10 } as never,
         {

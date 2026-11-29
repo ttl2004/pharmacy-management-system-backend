@@ -1,3 +1,4 @@
+import { DqgDocumentGuardModule } from 'src/providers/dqg-document-guard/dqg-document-guard.module';
 import { Module } from '@nestjs/common';
 import { AuthzModule } from '../../feature-auth/authz/authz.module';
 import { PermissionModule } from '../../feature-auth/permission/permission.module';
@@ -14,10 +15,23 @@ import { OrderRepository } from './repositories/order.repository';
 import { PosProductRepository } from './repositories/pos-product.repository';
 
 @Module({
-  imports: [SalesCoreModule, PermissionModule, AuthzModule, CatalogModule, ReportModule, SafetyModule],
+  imports: [
+    DqgDocumentGuardModule,
+    SalesCoreModule,
+    PermissionModule,
+    AuthzModule,
+    CatalogModule,
+    ReportModule,
+    SafetyModule,
+  ],
   controllers: [OrderController],
   providers: [
-    OrderService, OrderRepository, PosProductService, PosProductRepository, OrderExpiryJob, OrderVoidAndPreviewService,
+    OrderService,
+    OrderRepository,
+    PosProductService,
+    PosProductRepository,
+    OrderExpiryJob,
+    OrderVoidAndPreviewService,
   ],
 })
 export class OrderModule {}

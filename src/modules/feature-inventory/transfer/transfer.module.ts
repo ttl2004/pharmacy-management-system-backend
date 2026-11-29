@@ -1,3 +1,4 @@
+import { DqgDocumentGuardModule } from 'src/providers/dqg-document-guard/dqg-document-guard.module';
 import { Module } from '@nestjs/common';
 import { AuthzModule } from '../../feature-auth/authz/authz.module';
 import { PermissionModule } from '../../feature-auth/permission/permission.module';
@@ -7,7 +8,7 @@ import { TransferController } from './transfer.controller';
 import { TransferService } from './transfer.service';
 
 @Module({
-  imports: [InventoryCoreModule, PermissionModule, AuthzModule],
+  imports: [DqgDocumentGuardModule, InventoryCoreModule, PermissionModule, AuthzModule],
   controllers: [TransferController],
   providers: [TransferService, TransferRepository],
 })

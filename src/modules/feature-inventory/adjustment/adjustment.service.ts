@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AdjustmentType, Prisma, ReceiptStatus, RecordStatus, StockMovementType, StockRefType } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { ErrorCode } from 'src/common/types/error-code';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { resolveBranchScope, scopedBranchFilter } from 'src/modules/feature-auth/permission/branch-scope';
@@ -149,6 +150,7 @@ export class AdjustmentService {
     private readonly intake: StockIntakeService,
     private readonly returnMoney: PurchaseReturnMoneyService,
     private readonly permissions: PermissionService,
+    private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
   /** Dòng phiếu trả cho bước tính tiền: lô đã đọc (đã chắc có — bước trước đã từ chối lô lạ) + SL đưa ra (dương). */
@@ -608,6 +610,7 @@ export class AdjustmentService {
     const { tx } = ctx;
     const actorId = actor.user.userId;
     const now = new Date();
+    await this.dqgGuard.assertNotSent(tx, StockRefType.STOCK_ADJUSTMENT, head.id);
     const claimed = await this.adjustments.transition(tx, head.id, ReceiptStatus.CONFIRMED, {
       status: ReceiptStatus.CANCELLED,
       cancelledAt: now,

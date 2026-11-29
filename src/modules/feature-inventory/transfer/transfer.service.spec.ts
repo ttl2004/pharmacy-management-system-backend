@@ -76,6 +76,7 @@ function makeService(overrides: Record<string, jest.Mock> = {}) {
     intake as never,
     codes as never,
     audit as never,
+    { assertNotSent: () => Promise.resolve() } as never,
   );
   return { service, repository, ledger, intake, audit };
 }

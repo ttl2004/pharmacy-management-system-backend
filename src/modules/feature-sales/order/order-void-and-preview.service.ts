@@ -5,8 +5,10 @@ import {
   PaymentKind,
   PaymentMethod,
   PaymentStatus,
+  StockRefType,
   TransactionStatus,
 } from '@prisma/client';
+import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { ErrorCode } from 'src/common/types/error-code';
 import { permissionError } from 'src/modules/feature-auth/permission/permission.error';
 import { badRequest } from 'src/modules/feature-inventory/core/inventory.error';
@@ -48,6 +50,7 @@ export class OrderVoidAndPreviewService {
     private readonly audit: AuditLogService,
     private readonly priceBooks: PriceBookService,
     private readonly rollup: SalesRollupRepository,
+    private readonly dqgGuard: DqgDocumentGuard,
   ) {}
 
   /** Chiếm đơn bằng cập nhật có điều kiện COMPLETED trước khi đụng kho — bấm đúp → 1701. */
@@ -63,6 +66,7 @@ export class OrderVoidAndPreviewService {
       if (head.channel !== OrderChannel.POS || head.status !== OrderStatus.COMPLETED) {
         throw orderErrors.wrongState(head.status);
       }
+      await this.dqgGuard.assertNotSent(tx, StockRefType.ORDER, id);
       // Kiểm tiền hoàn TRƯỚC khi chiếm đơn và trả hàng về kho: lỗi thì không đụng gì.
       const refund = this.refundOf(head.totalAmount, dto);
       // B7: quá 7×24 giờ kể từ lúc thu thì chỉ vai trò toàn chuỗi huỷ được. Kiểm trước khi chiếm đơn/đụng kho.

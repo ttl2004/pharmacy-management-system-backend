@@ -64,6 +64,7 @@ function makeService(overrides: Record<string, jest.Mock> = {}) {
     intake as never,
     returnMoney as never,
     { getGrantedCodes: jest.fn().mockResolvedValue(new Set(['goods-receipt:create'])) } as never,
+    { assertNotSent: () => Promise.resolve() } as never,
   );
   return { service, repository, ledger, audit, intake, returnMoney };
 }

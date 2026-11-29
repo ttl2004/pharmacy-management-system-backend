@@ -1,5 +1,4 @@
 import {
-  Body,
   Controller,
   Get,
   Param,
@@ -18,11 +17,12 @@ import { AuthzGuard } from '../../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
 import { DrugLeafletDraftService } from './drug-leaflet-draft.service';
-import { DrugLeafletSaveService } from './drug-leaflet-save.service';
-import { SaveDrugLeafletDraftRequest } from './dtos/save-drug-leaflet-draft.request';
 import { readLeafletImageParts } from './read-leaflet-image-parts';
 
-/** Bản nháp thuốc từ ảnh tờ HDSD (design §5.4). */
+/**
+ * Bản nháp thuốc từ ảnh tờ HDSD (design §5.4): tải ảnh, OCR, đọc kết quả để điền form thuốc. Lưu bản nháp đi qua
+ * `POST /drug` kèm `leafletDraftId` (tạo thuốc MANUAL, không tạo hàng hoá).
+ */
 @Controller('drug-leaflet-draft')
 @ApiTags('Drug leaflet draft')
 @ApiBearerAuth(AUTH_JWT)
@@ -30,15 +30,11 @@ import { readLeafletImageParts } from './read-leaflet-image-parts';
   status: 400,
   description:
     'Mã lỗi: RECORD_NOT_FOUND (1600), OCR_SERVICE_UNAVAILABLE (1612), DRUG_LEAFLET_IMAGE_REJECTED (1613), ' +
-    'DRUG_LEAFLET_DRAFT_CLOSED (1614), DRUG_LEAFLET_DRAFT_NOT_READY (1615), ' +
-    'DRUG_REGISTRATION_DUPLICATE_DQG (1616, `details.drugs`), DRUG_REGISTRATION_DUPLICATE_MANUAL (1617, `details.drug`)',
+    'DRUG_LEAFLET_DRAFT_CLOSED (1614)',
 })
 @UseGuards(AuthzGuard, PermissionGuard)
 export class DrugLeafletController {
-  constructor(
-    private readonly draftService: DrugLeafletDraftService,
-    private readonly saveService: DrugLeafletSaveService,
-  ) {}
+  constructor(private readonly draftService: DrugLeafletDraftService) {}
 
   @RequirePermissions('product:create')
   @Post()
@@ -110,18 +106,4 @@ export class DrugLeafletController {
     return this.draftService.discard(id, actor);
   }
 
-  @RequirePermissions('product:create')
-  @Post(':id/save')
-  @ApiOperation({
-    description:
-      'Lưu bản nháp READY: tạo thuốc MANUAL (hoặc ghi đè/liên kết theo `resolution`) và sản phẩm trong một transaction. ' +
-      'Trùng số đăng ký trả 1616/1617 kèm `details`; gửi lại với `resolution`. Trả chi tiết sản phẩm như `POST /product`.',
-  })
-  save(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SaveDrugLeafletDraftRequest,
-    @CurrentActor() actor: RequestActor,
-  ) {
-    return this.saveService.save(id, dto, actor);
-  }
 }

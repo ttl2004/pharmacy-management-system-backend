@@ -101,7 +101,7 @@ export class ManualDrugWriter {
   }
 
   /**
-   * Ghi khối `drug` vào thuốc MANUAL có sẵn (ghi đè khi lưu bản nháp, hoặc sửa qua sửa sản phẩm), rồi đồng bộ
+   * Ghi khối `drug` vào thuốc MANUAL có sẵn (sửa ở danh mục, hoặc ghi đè khi thêm trùng số đăng ký), rồi đồng bộ
    * `requiresPrescription`/`isControlled` của mọi sản phẩm chưa xoá gắn thuốc này theo luật `prescriptionOf`/`controlledOf`:
    * kê đơn theo đúng `isPrescription`; có `controlType` thì bật kiểm soát (không bao giờ tự tắt).
    */

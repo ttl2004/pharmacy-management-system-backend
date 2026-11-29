@@ -19,7 +19,7 @@ export class DrugQuery extends AbstractBaseQuery {
 
   @IsOptional()
   @IsEnum(DrugSource)
-  @ApiPropertyOptional({ enum: DrugSource, description: 'DQG = từ CSDL Dược quốc gia, MANUAL = nhập tay từ ảnh tờ HDSD' })
+  @ApiPropertyOptional({ enum: DrugSource, description: 'DQG = từ CSDL Dược quốc gia, MANUAL = tự thêm (form hoặc ảnh tờ HDSD)' })
   source?: DrugSource;
 }
 

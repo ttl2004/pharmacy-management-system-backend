@@ -196,17 +196,7 @@ export class DqgPayloadBuilder {
    * trùng với các phiếu sau đó). Không có dòng hợp lệ → `payload` null (đợi phiếu đầu tiên mượn một dòng).
    */
   async buildOpening(branch: DqgBranch, db: Prisma.TransactionClient = this.prisma): Promise<DqgSlotBuild> {
-    const lots = await db.$queryRaw<{ batchId: string; quantity: number }[]>(Prisma.sql`
-      SELECT b."id" AS "batchId", (b."quantityOnHand" - COALESCE(m."delta", 0))::int AS "quantity"
-      FROM "stock_batches" b
-      LEFT JOIN (
-        SELECT "batchId", SUM("quantity") AS "delta" FROM "stock_movements"
-        WHERE "branchId" = ${branch.id}::uuid AND "createdAt" >= ${branch.connectedAt}
-        GROUP BY "batchId"
-      ) m ON m."batchId" = b."id"
-      WHERE b."branchId" = ${branch.id}::uuid AND b."isDeleted" = false
-        AND b."quantityOnHand" - COALESCE(m."delta", 0) > 0
-      ORDER BY b."createdAt", b."id"`);
+    const lots = await this.openingLots([branch], db);
     const { items, warnings } = await this.resolveItems(
       lots.map((lot) => ({ batchId: lot.batchId, quantity: lot.quantity, price: null })),
       db,
@@ -227,6 +217,43 @@ export class DqgPayloadBuilder {
         : null,
       warnings,
     };
+  }
+
+  /** Các lô còn tồn (> 0) tại thời điểm liên kết của từng chi nhánh, một câu truy vấn cho mọi chi nhánh. */
+  private async openingLots(
+    branches: DqgBranch[],
+    db: Prisma.TransactionClient,
+  ): Promise<{ branchId: string; batchId: string; quantity: number }[]> {
+    if (!branches.length) return [];
+    const bounds = Prisma.join(branches.map((b) => Prisma.sql`(${b.id}::uuid, ${b.connectedAt}::timestamptz)`));
+    return db.$queryRaw<{ branchId: string; batchId: string; quantity: number }[]>(Prisma.sql`
+      SELECT b."branchId" AS "branchId", b."id" AS "batchId", (b."quantityOnHand" - COALESCE(m."delta", 0))::int AS "quantity"
+      FROM (VALUES ${bounds}) AS br("id", "connectedAt")
+      JOIN "stock_batches" b ON b."branchId" = br."id" AND b."isDeleted" = false
+      LEFT JOIN (
+        SELECT sm."branchId", sm."batchId", SUM(sm."quantity") AS "delta"
+        FROM "stock_movements" sm
+        JOIN (VALUES ${bounds}) AS bb("id", "connectedAt") ON bb."id" = sm."branchId" AND sm."createdAt" >= bb."connectedAt"
+        GROUP BY sm."branchId", sm."batchId"
+      ) m ON m."batchId" = b."id"
+      WHERE b."quantityOnHand" - COALESCE(m."delta", 0) > 0
+      ORDER BY b."createdAt", b."id"`);
+  }
+
+  /** Số dòng tồn đầu hợp lệ (đủ điều kiện liên thông) theo chi nhánh nếu kết nối ngay; cùng logic với `buildOpening`. */
+  async countOpeningLines(branches: DqgBranch[]): Promise<Map<string, number>> {
+    const result = new Map<string, number>(branches.map((b) => [b.id, 0]));
+    const lots = await this.openingLots(branches, this.prisma);
+    if (!lots.length) return result;
+    const { keptBatchIds } = await this.resolveItems(
+      lots.map((lot) => ({ batchId: lot.batchId, quantity: lot.quantity, price: null })),
+    );
+    const branchOf = new Map(lots.map((lot) => [lot.batchId, lot.branchId]));
+    for (const batchId of keptBatchIds) {
+      const id = branchOf.get(batchId);
+      if (id) result.set(id, (result.get(id) ?? 0) + 1);
+    }
+    return result;
   }
 
   /**
@@ -304,8 +331,8 @@ export class DqgPayloadBuilder {
   private async resolveItems(
     lines: LineInput[],
     db: Prisma.TransactionClient = this.prisma,
-  ): Promise<{ items: CsdlDuocTransactionItem[]; warnings: string[] }> {
-    if (!lines.length) return { items: [], warnings: [] };
+  ): Promise<{ items: CsdlDuocTransactionItem[]; warnings: string[]; keptBatchIds: string[] }> {
+    if (!lines.length) return { items: [], warnings: [], keptBatchIds: [] };
     const batches = await db.stockBatch.findMany({
       where: { id: { in: lines.map((line) => line.batchId) } },
       select: {
@@ -333,6 +360,7 @@ export class DqgPayloadBuilder {
     const batchById = new Map(batches.map((batch) => [batch.id, batch]));
 
     const items: CsdlDuocTransactionItem[] = [];
+    const keptBatchIds: string[] = [];
     const warnings: string[] = [];
     for (const line of lines) {
       const batch = batchById.get(line.batchId);
@@ -369,6 +397,7 @@ export class DqgPayloadBuilder {
         warnings.push(`Bỏ dòng ${label}: đơn vị ${unitId} không thuộc quy cách đóng gói của thuốc ${drug.code}`);
         continue;
       }
+      keptBatchIds.push(line.batchId);
       items.push({
         drug_id: drug.code,
         unit_id: unitId,
@@ -380,7 +409,7 @@ export class DqgPayloadBuilder {
         ...(line.actualQuantity !== undefined ? { actual_quantity: line.actualQuantity } : {}),
       });
     }
-    return { items, warnings };
+    return { items, warnings, keptBatchIds };
   }
 
   /** Tra chứng từ gốc để biết mã, loại phiếu con của từng movement, ghi chú. Không có chứng từ → null. */

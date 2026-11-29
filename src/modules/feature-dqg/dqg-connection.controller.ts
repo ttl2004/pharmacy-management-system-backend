@@ -46,7 +46,7 @@ export class DqgConnectionController {
   @ApiOperation({
     description:
       'Kết nối / sửa thiết lập / kết nối lại chi nhánh. Chỉ retail hoặc chain, số GCN bắt buộc. Đăng nhập thử lỗi → ' +
-      '1620. Lần đầu có `pushOpeningBalance` tạo phiếu tồn đầu; đã từng gửi tồn đầu → `openingBalanceAlreadySent`.',
+      '1620. Lần đầu có `pushOpeningBalance` tạo phiếu tồn đầu (kho trống → không tạo, `openingBalanceSkippedEmpty`); đã từng gửi tồn đầu → `openingBalanceAlreadySent`.',
   })
   connect(
     @Param('branchId', new ParseUUIDPipe()) branchId: string,

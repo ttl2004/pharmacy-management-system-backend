@@ -27,6 +27,8 @@ export interface DqgBranchConnectionDto {
   connectedAt: string | null;
   lastError: string | null;
   errorCount: number;
+  /** Số dòng tồn đầu sẽ khai nếu kết nối ngay (0 nếu đã từng gửi tồn đầu hoặc kho trống). */
+  openingLotCount: number;
 }
 
 /** Phiếu ở các trạng thái này tính là "lỗi cần xử lý" (khớp `rejected`/`error` của FE). */
@@ -144,22 +146,27 @@ export class DqgConnectionService {
         });
 
         let openingBalance: { txId: string; lineCount: number } | null = null;
+        let openingBalanceSkippedEmpty = false;
         if (createOpening) {
           const opening = await this.builder.buildOpening({ id: branch.id, code: branch.code, connectedAt }, tx);
-          const row = await tx.dqgSubmission.create({
-            data: {
-              branchId,
-              kind: opening.kind,
-              reason: opening.reason,
-              slot: OPENING_SLOT,
-              referenceNumber: opening.referenceNumber,
-              payload: opening.payload ? (opening.payload as unknown as Prisma.InputJsonObject) : undefined,
-              payloadHash: opening.payload ? hashPayload(opening.payload) : null,
-              warnings: opening.warnings,
-            },
-            select: { id: true },
-          });
-          openingBalance = { txId: row.id, lineCount: opening.payload?.items.length ?? 0 };
+          // Kho trống / không dòng hợp lệ: không tạo phiếu (sandbox từ chối phiếu rỗng).
+          if (!opening.payload?.items.length) openingBalanceSkippedEmpty = true;
+          else {
+            const row = await tx.dqgSubmission.create({
+              data: {
+                branchId,
+                kind: opening.kind,
+                reason: opening.reason,
+                slot: OPENING_SLOT,
+                referenceNumber: opening.referenceNumber,
+                payload: opening.payload ? (opening.payload as unknown as Prisma.InputJsonObject) : undefined,
+                payloadHash: opening.payload ? hashPayload(opening.payload) : null,
+                warnings: opening.warnings,
+              },
+              select: { id: true },
+            });
+            openingBalance = { txId: row.id, lineCount: opening.payload.items.length };
+          }
         }
 
         await this.audit.record(tx, auditActorOf(actor), [
@@ -174,7 +181,12 @@ export class DqgConnectionService {
             after: { ...this.auditView(data), openingCreated: !!openingBalance },
           },
         ]);
-        return { openingBalance, openingBalanceAlreadySent, disconnectedAt: current?.disconnectedAt ?? null };
+        return {
+          openingBalance,
+          openingBalanceSkippedEmpty,
+          openingBalanceAlreadySent,
+          disconnectedAt: current?.disconnectedAt ?? null,
+        };
       },
       { timeout: 60_000 },
     );
@@ -191,7 +203,8 @@ export class DqgConnectionService {
     return {
       connection: { ...connection, status: this.withMapping(connection.status, unmappedDrugCount) },
       skippedCount,
-      openingBalance: outcome.openingBalance,
+      openingBalance: outcome.openingBalance ?? undefined,
+      openingBalanceSkippedEmpty: outcome.openingBalanceSkippedEmpty,
       openingBalanceAlreadySent: outcome.openingBalanceAlreadySent,
       unmappedDrugCount,
     };
@@ -313,6 +326,21 @@ export class DqgConnectionService {
           }),
         ])
       : [[], []];
+    // Tồn đầu chỉ khai 1 lần: chi nhánh đã có phiếu/đã gửi thì 0; còn lại đếm bằng một truy vấn chung.
+    const openingCandidates = branches.filter((b) => !b.dqgConnection?.openingSentAt);
+    const hasOpeningRows = openingCandidates.length
+      ? await this.prisma.dqgSubmission.findMany({
+          where: { branchId: { in: openingCandidates.map((b) => b.id) }, slot: OPENING_SLOT },
+          select: { branchId: true },
+        })
+      : [];
+    const hasOpening = new Set(hasOpeningRows.map((row) => row.branchId));
+    const now = new Date();
+    const openingLotCount = await this.builder.countOpeningLines(
+      openingCandidates
+        .filter((b) => !hasOpening.has(b.id))
+        .map((b) => ({ id: b.id, code: b.id, connectedAt: b.dqgConnection?.connectedAt ?? now })),
+    );
     const errorCount = new Map(counts.map((row) => [row.branchId, row._count._all]));
     const submissionError = new Map(latest.map((row) => [row.branchId, row.lastError]));
 
@@ -330,6 +358,7 @@ export class DqgConnectionService {
           connectedAt: null,
           lastError: null,
           errorCount: 0,
+          openingLotCount: openingLotCount.get(branch.id) ?? 0,
         };
       }
       const failed = errorCount.get(branch.id) ?? 0;
@@ -352,6 +381,7 @@ export class DqgConnectionService {
         connectedAt: conn.connectedAt.toISOString(),
         lastError,
         errorCount: failed,
+        openingLotCount: openingLotCount.get(branch.id) ?? 0,
       };
     });
   }

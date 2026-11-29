@@ -13,6 +13,8 @@ export const DQG_SETTING_KEYS = {
   sourceUrl: 'dqg.source_url',
   syncConcurrency: 'dqg.sync_concurrency',
   syncRps: 'dqg.sync_rps',
+  /** Chỉ đọc, tạm khoá không cho sửa qua web nên không nằm trong `DQG_SETTING_FIELDS`. */
+  syncCronEnabled: 'dqg.sync_cron_enabled',
 } as const;
 
 export type DqgSettingField = { key: string; path: 'sourceUrl' | 'syncConcurrency' | 'syncRps' };

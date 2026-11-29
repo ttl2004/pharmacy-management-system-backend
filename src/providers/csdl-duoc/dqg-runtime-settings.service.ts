@@ -15,13 +15,15 @@ export interface DqgRuntimeSettings {
   sourceUrl: string;
   syncConcurrency: number;
   syncRps: number;
+  /** Bật lịch tự động đồng bộ thuốc (mặc định false). */
+  syncCronEnabled: boolean;
 }
 
 /** Cache ngắn: sửa trên web có hiệu lực sau tối đa chừng này (hoặc ngay sau PATCH nhờ `invalidate`). */
 const CACHE_TTL_MS = 30_000;
 
 /**
- * Giá trị chạy thực tế của cấu hình liên thông CSDL Dược: DB (`system_settings` nhóm "dqg") → mặc định cố định (sandbox, 3, 5). Giá trị DB thiếu
+ * Giá trị chạy thực tế của cấu hình liên thông CSDL Dược: DB (`system_settings` nhóm "dqg") → mặc định cố định (sandbox, 3, 5, lịch tự động tắt). Giá trị DB thiếu
  * hoặc sai luật thì dùng mặc định, DB lỗi thì giữ giá trị cache gần nhất (nếu có) hoặc mặc định.
  */
 @Injectable()
@@ -49,6 +51,7 @@ export class DqgRuntimeSettingsService {
       sourceUrl: DQG_DEFAULT_SOURCE_URL.replace(/\/+$/, ''),
       syncConcurrency: 3,
       syncRps: 5,
+      syncCronEnabled: false,
     };
   }
 
@@ -64,6 +67,7 @@ export class DqgRuntimeSettingsService {
       const url = byKey.get(DQG_SETTING_KEYS.sourceUrl);
       const concurrency = byKey.get(DQG_SETTING_KEYS.syncConcurrency);
       const rps = byKey.get(DQG_SETTING_KEYS.syncRps);
+      const cronEnabled = byKey.get(DQG_SETTING_KEYS.syncCronEnabled);
       value = {
         sourceUrl:
           typeof url === 'string' && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol)
@@ -77,6 +81,7 @@ export class DqgRuntimeSettingsService {
             ? concurrency
             : fallback.syncConcurrency,
         syncRps: typeof rps === 'number' && rps >= DQG_SYNC_RPS_MIN && rps <= DQG_SYNC_RPS_MAX ? rps : fallback.syncRps,
+        syncCronEnabled: cronEnabled === true,
       };
     } catch {
       if (this.cached) value = this.cached.value;

@@ -135,7 +135,6 @@ export const envSchema = z
           /^[0-9a-fA-F]{64}$/.test(v) || (/^[A-Za-z0-9+/]+={0,2}$/.test(v) && Buffer.from(v, 'base64').length === 32),
         'DQG_SECRET_KEY phải là 32 byte dạng base64 hoặc hex (64 ký tự)',
       ),
-    DRUG_SYNC_CRON_ENABLED: boolStr('false'),
 
     //- Trợ lý hỏi đáp thuốc (RAG service: projects/base-rag/api.py hoặc bản RAG hoàn chỉnh cùng hợp đồng)
     RAG_SERVICE_URL: z

@@ -1,5 +1,4 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { DqgRuntimeSettingsService } from 'src/providers/csdl-duoc/dqg-runtime-settings.service';
 import { Cron, SchedulerRegistry } from '@nestjs/schedule';
 import { DrugSyncKind, DrugSyncRun, Prisma } from '@prisma/client';
@@ -31,8 +30,8 @@ const FULL_CRON = '0 0 2 * * 0';
 /**
  * Worker đồng bộ CSDL Dược chạy nền: mỗi 10 s nhặt run QUEUED (hoặc run treo, `heartbeatAt` cũ hơn 5 phút) rồi chạy
  * đủ các bước danh mục phụ → tải các trang → áp vào `drugs`. Một instance BE: cờ trong process + câu `UPDATE … RETURNING`
- * có điều kiện để giành run. Lịch tự động (01:00 INCREMENTAL, 02:00 Chủ nhật FULL) chỉ đăng ký khi
- * `DRUG_SYNC_CRON_ENABLED=true`.
+ * có điều kiện để giành run. Lịch tự động (01:00 INCREMENTAL, 02:00 Chủ nhật FULL) luôn được đăng ký, mỗi lần nổ đọc
+ * cờ `dqg.sync_cron_enabled` trong cấu hình hệ thống (mặc định tắt) rồi mới tạo run.
  */
 @Injectable()
 export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
@@ -49,15 +48,11 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly apply: DrugSyncApplyService,
     private readonly runs: DrugSyncRunService,
     private readonly registry: SchedulerRegistry,
-    private readonly config: ConfigService,
     private readonly dqgSettings: DqgRuntimeSettingsService,
   ) {}
 
   onApplicationBootstrap(): void {
-    if (this.config.get<string>('DRUG_SYNC_CRON_ENABLED') !== 'true') {
-      this.logger.log('Lịch đồng bộ CSDL Dược đang TẮT (DRUG_SYNC_CRON_ENABLED=false)');
-      return;
-    }
+    this.logger.log('Lịch đồng bộ CSDL Dược: đăng ký sẵn, cờ bật/tắt đọc từ cấu hình hệ thống (dqg.sync_cron_enabled)');
     this.register('drug-sync-incremental', INCREMENTAL_CRON, 'INCREMENTAL');
     this.register('drug-sync-full', FULL_CRON, 'FULL');
   }
@@ -83,6 +78,10 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
   /** Cron: tạo run do hệ thống khởi tạo; đang có run chạy thì bỏ lượt. */
   private async schedule(kind: DrugSyncKind): Promise<void> {
     try {
+      if (!(await this.dqgSettings.get()).syncCronEnabled) {
+        this.logger.debug(`Bỏ qua đồng bộ ${kind} theo lịch: cờ lịch tự động đang tắt`);
+        return;
+      }
       await this.runs.create({ kind }, null);
     } catch (error) {
       if (error instanceof ErrorException && error.errorCode === ErrorCode.DRUG_SYNC_IN_PROGRESS) {

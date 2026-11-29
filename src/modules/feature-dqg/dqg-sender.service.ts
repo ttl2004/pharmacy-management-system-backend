@@ -9,7 +9,7 @@ import {
   CsdlDuocTransactionType,
 } from 'src/providers/csdl-duoc/csdl-duoc-transaction.client';
 import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
-import { DqgPayload, hashPayload, OPENING_SLOT, toVietnamDateTime } from './dqg-payload.builder';
+import { DqgPayload, OPENING_SLOT } from './dqg-payload.builder';
 import { DqgProducerService } from './dqg-producer.service';
 
 const DIRTY_BATCH = 50;
@@ -267,9 +267,18 @@ export class DqgSenderService {
     });
     if (!connection) return this.release(row.id, 'Chi nhánh chưa kết nối CSDL Dược');
 
-    const payload = row.slot === OPENING_SLOT && !row.payload ? await this.borrowOpening(row) : this.payloadOf(row);
-    if (payload === 'WAIT') {
-      return this.release(row.id, 'Chưa có phiếu nào để lập tồn đầu, chờ phiếu nhập/xuất đầu tiên của chi nhánh');
+    let payload = this.payloadOf(row);
+    if (row.slot === OPENING_SLOT) {
+      // Sandbox từ chối dòng số lượng 0 kể cả ở tồn đầu (30/11): bỏ dòng 0; chi nhánh không có tồn lúc kết nối thì
+      // không gửi tồn đầu (SKIPPED) và không chặn phiếu sau.
+      const items = (payload?.items ?? []).filter((item) => item.quantity > 0);
+      if (!items.length) {
+        const reason = 'Chi nhánh không có tồn lúc kết nối nên không gửi phiếu tồn đầu';
+        await this.finish(row.id, { status: 'SKIPPED', lastError: reason, completedAt: new Date() });
+        await this.noteOpening(row, null);
+        return { ok: false, reason };
+      }
+      payload = { ...payload!, items };
     }
     await this.warnIfPredecessorsFailed(row);
     if (!payload) {
@@ -332,38 +341,6 @@ export class DqgSenderService {
       where: { branchId: row.branchId },
       data: { lastError: error?.slice(0, 2000) ?? null },
     });
-  }
-
-  /**
-   * Tồn đầu của chi nhánh chưa có lô nào hợp lệ (API cần ≥ 1 dòng): mượn dòng đầu của phiếu đầu tiên đang chờ với
-   * số lượng 0 (tồn đầu 0 là hợp lệ). Chưa có phiếu nào để mượn → 'WAIT'.
-   */
-  private async borrowOpening(row: DqgSubmission): Promise<DqgPayload | 'WAIT'> {
-    const [connection, donor] = await Promise.all([
-      this.prisma.branchDqgConnection.findUnique({ where: { branchId: row.branchId }, select: { connectedAt: true } }),
-      this.prisma.dqgSubmission.findFirst({
-        where: {
-          branchId: row.branchId,
-          slot: { not: OPENING_SLOT },
-          status: 'PENDING',
-          payload: { not: Prisma.DbNull },
-        },
-        orderBy: { createdAt: 'asc' },
-      }),
-    ]);
-    const first = donor && this.payloadOf(donor)?.items[0];
-    if (!connection || !first) return 'WAIT';
-    const payload: DqgPayload = {
-      transaction_date: toVietnamDateTime(new Date(connection.connectedAt.getTime() - 1000)),
-      reason: 'opening-balance',
-      reference_number: row.referenceNumber,
-      items: [{ ...first, quantity: 0, system_quantity: undefined, actual_quantity: undefined }],
-    };
-    await this.prisma.dqgSubmission.update({
-      where: { id: row.id },
-      data: { payload: payload as unknown as Prisma.InputJsonObject, payloadHash: hashPayload(payload) },
-    });
-    return payload;
   }
 
   /** Phiếu cũ hơn cùng chi nhánh đã FAILED/ERROR/REJECTED không chặn gửi, chỉ ghi cảnh báo (sandbox có thể lệch tồn). */

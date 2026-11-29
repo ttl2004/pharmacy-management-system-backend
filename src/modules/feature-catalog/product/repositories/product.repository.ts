@@ -79,7 +79,7 @@ const PRODUCT_DETAIL_SELECT = {
       ingredients: true,
       strength: true,
       isPrescription: true,
-      controlType: true,
+      specialControlType: true,
       registrationNumber: true,
       registrationExpiresAt: true,
       manufacturerName: true,
@@ -160,7 +160,7 @@ function toProductDetail(row: ProductDetailRow | null): ProductDetail | null {
 const LINKED_DRUG_SELECT = {
   id: true,
   isPrescription: true,
-  controlType: true,
+  specialControlType: true,
   indications: true,
   dosage: true,
   storage: true,

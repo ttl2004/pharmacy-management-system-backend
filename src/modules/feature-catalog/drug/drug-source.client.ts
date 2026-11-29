@@ -16,7 +16,7 @@ const drugSourceRecordSchema = z.object({
   code: z.string().trim().min(1).max(50),
   name: z.string().trim().min(1).max(250),
   drugGroup: optionalText(100),
-  controlType: optionalText(100),
+  specialControlType: z.coerce.number().int().min(0).max(6).catch(0),
   isPrescription: z.boolean(),
   registrationNumber: optionalText(50),
   registeredAt: isoDate,

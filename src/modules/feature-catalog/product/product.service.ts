@@ -532,19 +532,19 @@ export class ProductService extends AbstractBaseService<Product> {
     return drug.isPrescription;
   }
 
-  /** Thuốc có `controlType` (không rỗng sau trim) trong danh mục quốc gia → hàng hoá luôn là thuốc kiểm soát. */
-  private isControlledByCatalog(drug: { controlType: string | null }): boolean {
-    return (drug.controlType ?? '').trim() !== '';
+  /** Thuốc có `specialControlType > 0` trong danh mục quốc gia → hàng hoá luôn là thuốc kiểm soát. */
+  private isControlledByCatalog(drug: { specialControlType: number }): boolean {
+    return drug.specialControlType > 0;
   }
 
   /**
    * D3: cờ kiểm soát của hàng gắn thuốc thuộc danh mục kiểm soát đặc biệt bị KHOÁ ở bật — client gửi `false` thì từ
-   * chối (rõ ràng hơn là lặng lẽ bỏ qua). Thuốc không có `controlType` thì cờ do dược sĩ tự quyết, không qua hàm này.
+   * chối (rõ ràng hơn là lặng lẽ bỏ qua). Thuốc có `specialControlType = 0` thì cờ do dược sĩ tự quyết, không qua hàm này.
    */
-  private controlledOf(drug: { controlType: string | null }, requested: boolean | undefined): true {
+  private controlledOf(drug: { specialControlType: number }, requested: boolean | undefined): true {
     if (requested === false) {
       throw this.badRequest(
-        `Thuốc thuộc danh mục kiểm soát đặc biệt (${(drug.controlType ?? '').trim()}) — không bỏ được cờ kiểm soát`,
+        `Thuốc thuộc danh mục kiểm soát đặc biệt (mã ${drug.specialControlType}) — không bỏ được cờ kiểm soát`,
       );
     }
     return true;

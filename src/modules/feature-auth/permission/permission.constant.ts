@@ -34,6 +34,8 @@ export const PERMISSION_CATALOG = [
   { code: 'product:delete', name: 'Xoá sản phẩm', module: 'product', sortOrder: 4 },
   { code: 'drug:read', name: 'Xem danh mục thuốc CSDL Dược', module: 'drug', sortOrder: 1 },
   { code: 'drug:sync', name: 'Đồng bộ danh mục thuốc từ CSDL Dược', module: 'drug', sortOrder: 2 },
+  { code: 'drug:conflict:read', name: 'Xem xung đột dữ liệu thuốc khi đồng bộ', module: 'drug', sortOrder: 3 },
+  { code: 'drug:conflict:resolve', name: 'Duyệt xung đột dữ liệu thuốc khi đồng bộ', module: 'drug', sortOrder: 4 },
   { code: 'supplier:read', name: 'Xem nhà cung cấp', module: 'supplier', sortOrder: 1 },
   { code: 'supplier:create', name: 'Tạo nhà cung cấp', module: 'supplier', sortOrder: 2 },
   { code: 'supplier:update', name: 'Sửa nhà cung cấp', module: 'supplier', sortOrder: 3 },

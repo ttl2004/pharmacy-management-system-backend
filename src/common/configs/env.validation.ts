@@ -125,14 +125,27 @@ export const envSchema = z
     MAIL_RABBITMQ_EXCHANGE: z.string().default('mailer.exchange'),
     MAIL_RABBITMQ_QUEUE: z.string().default('mailer.queue'),
 
-    //- Nguồn danh mục thuốc CSDL Dược quốc gia (hiện là API giả lập ở repo CSDL-Drug)
+    //- CSDL Dược quốc gia: base URL (gồm /v2); tài khoản đăng nhập lưu trong DB, mã hoá bằng DQG_SECRET_KEY
     DRUG_SOURCE_URL: z
       .string()
       .refine(
         (url) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol),
         'DRUG_SOURCE_URL phải là URL http(s)',
       )
-      .default('http://localhost:8001'),
+      .default('https://api-sandbox.csdlduoc.com.vn/v2'),
+    // Khoá AES-256-GCM mã hoá mật khẩu tài khoản CSDL Dược: đúng 32 byte, dạng base64 hoặc hex (64 ký tự).
+    DQG_SECRET_KEY: z
+      .string({ error: 'DQG_SECRET_KEY là bắt buộc' })
+      .refine(
+        (v) => /^[0-9a-fA-F]{64}$/.test(v) || (/^[A-Za-z0-9+/]+={0,2}$/.test(v) && Buffer.from(v, 'base64').length === 32),
+        'DQG_SECRET_KEY phải là 32 byte dạng base64 hoặc hex (64 ký tự)',
+      ),
+    DRUG_SYNC_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(3),
+    // Số request tối đa mỗi giây tới CSDL Dược (dùng chung đồng bộ thuốc và gửi phiếu).
+    DRUG_SYNC_RPS: z.coerce.number().min(1).max(50).default(5),
+    DRUG_SYNC_CRON_ENABLED: boolStr('false'),
+    // Bật cron quét sổ kho / gửi / hỏi trạng thái phiếu. Nút "quét ngay" chạy được kể cả khi tắt.
+    DQG_SUBMIT_ENABLED: boolStr('false'),
 
     //- Trợ lý hỏi đáp thuốc (RAG service: projects/base-rag/api.py hoặc bản RAG hoàn chỉnh cùng hợp đồng)
     RAG_SERVICE_URL: z

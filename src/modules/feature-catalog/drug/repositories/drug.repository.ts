@@ -109,8 +109,8 @@ export class DrugRepository extends PrismaBaseRepository<Drug> {
   }
 
   /**
-   * D3: thuốc có `controlType` trong danh mục → hàng hoá đang trỏ tới nó (chưa xoá) bật cờ kiểm soát. CHỈ bật, không
-   * bao giờ tự tắt khi `controlType` về rỗng (cờ khi đó do dược sĩ quyết). Trả id/mã các hàng vừa đổi để ghi nhật ký.
+   * D3: thuốc có `specialControlType > 0` trong danh mục → hàng hoá đang trỏ tới nó (chưa xoá) bật cờ kiểm soát. CHỈ bật, không
+   * bao giờ tự tắt khi `specialControlType` về 0 (cờ khi đó do dược sĩ quyết). Trả id/mã các hàng vừa đổi để ghi nhật ký.
    */
   syncProductControlled(tx: Prisma.TransactionClient, syncedAt: Date, actorId: string): Promise<ControlledChange[]> {
     return tx.$queryRaw<ControlledChange[]>`
@@ -118,7 +118,7 @@ export class DrugRepository extends PrismaBaseRepository<Drug> {
       SET "isControlled" = true, "updatedAt" = ${syncedAt}, "updatedBy" = ${actorId}::uuid
       FROM "drugs" d
       WHERE p."drugId" = d."id" AND d."source" = 'DQG' AND p."isDeleted" = false AND p."isControlled" = false
-        AND COALESCE(TRIM(d."controlType"), '') <> ''
+        AND d."specialControlType" > 0
       RETURNING p."id" AS "id", p."code" AS "code"`;
   }
 
@@ -136,7 +136,7 @@ export class DrugRepository extends PrismaBaseRepository<Drug> {
   ): Promise<number> {
     const rows = drugs.map(
       (drug) => Prisma.sql`(
-        ${randomUUID()}::uuid, ${drug.code}, ${drug.name}, ${drug.drugGroup}, ${drug.controlType}, 'DQG'::"DrugSource",
+        ${randomUUID()}::uuid, ${drug.code}, ${drug.name}, ${drug.drugGroup}, ${drug.specialControlType}, 'DQG'::"DrugSource",
         ${drug.isPrescription}, ${drug.registrationNumber}, ${drug.registeredAt}::date,
         ${drug.registrationExpiresAt}::date, ${drug.strength}, ${drug.ingredients}, ${drug.manufacturerName},
         ${drug.countryOfOrigin}, ${drug.packagingSpec}, ${drug.route}, ${drug.indications}, ${drug.contraindications},
@@ -147,7 +147,7 @@ export class DrugRepository extends PrismaBaseRepository<Drug> {
 
     return tx.$executeRaw`
       INSERT INTO "drugs" (
-        "id", "code", "name", "drugGroup", "controlType", "source",
+        "id", "code", "name", "drugGroup", "specialControlType", "source",
         "isPrescription", "registrationNumber", "registeredAt",
         "registrationExpiresAt", "strength", "ingredients", "manufacturerName",
         "countryOfOrigin", "packagingSpec", "route", "indications", "contraindications",
@@ -158,7 +158,7 @@ export class DrugRepository extends PrismaBaseRepository<Drug> {
       ON CONFLICT ("code") DO UPDATE SET
         "name" = EXCLUDED."name",
         "drugGroup" = EXCLUDED."drugGroup",
-        "controlType" = EXCLUDED."controlType",
+        "specialControlType" = EXCLUDED."specialControlType",
         "isPrescription" = EXCLUDED."isPrescription",
         "registrationNumber" = EXCLUDED."registrationNumber",
         "registeredAt" = EXCLUDED."registeredAt",

@@ -5,7 +5,7 @@ const drug = (code: string) => ({
   code,
   name: `Thuốc ${code}`,
   drugGroup: null,
-  controlType: null,
+  specialControlType: 0,
   isPrescription: false,
   registrationNumber: null,
   registeredAt: '2020-05-13',

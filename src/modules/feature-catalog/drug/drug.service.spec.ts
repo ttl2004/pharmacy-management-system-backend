@@ -10,7 +10,7 @@ const sourceDrug = (code: string): DrugSourceRecord => ({
   code,
   name: `Thuốc ${code}`,
   drugGroup: 'Hóa dược',
-  controlType: null,
+  specialControlType: 0,
   isPrescription: true,
   registrationNumber: 'VN-0001',
   registeredAt: '2020-05-13',

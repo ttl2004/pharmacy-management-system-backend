@@ -10,7 +10,7 @@ export type SystemSettingSeed = {
 
 /**
  * Nhóm "ocr": tên key là hợp đồng với repo pharmacy-ocr (runtime_config/parse_runtime_config_rows.py).
- * Backend chỉ tạo và seed, không đọc nhóm này.
+ * Backend seed ở đây và cho sửa qua `/system-settings/ocr` (modules/feature-system-setting): thêm key thì sửa cả hai.
  */
 export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
   {

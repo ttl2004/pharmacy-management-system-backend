@@ -15,6 +15,7 @@ import { DrugService } from './drug/drug.service';
 import { DrugSyncApplyService } from './drug/drug-sync-apply.service';
 import { DrugSyncController } from './drug/drug-sync.controller';
 import { DrugSyncRunService } from './drug/drug-sync-run.service';
+import { DrugSyncRetentionService } from './drug/drug-sync-retention.service';
 import { DrugSyncWorker } from './drug/drug-sync.worker';
 import { ManualDrugCatalogService } from './drug/manual-drug-catalog.service';
 import { DrugRepository } from './drug/repositories/drug.repository';
@@ -98,6 +99,7 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     DrugService,
     DrugRepository,
     DrugSyncRunService,
+    DrugSyncRetentionService,
     DrugSyncApplyService,
     DrugSyncWorker,
     DrugConflictService,

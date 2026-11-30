@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DrugSyncRun, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
@@ -11,7 +11,7 @@ import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { AuditEntry } from 'src/providers/audit-log/audit-log.types';
 import { normalizeRegistration } from '../drug-leaflet/registration-duplicate.checker';
 import type { MappedDrugColumns, StagedDrug } from './drug-sync.mapper';
-import { RunCancelledError, WarningSink } from './drug-sync.shared';
+import { RunInterruptedError, WarningSink } from './drug-sync.shared';
 import { NationalCatalogSyncService } from './national-catalog-sync.service';
 import { ControlledChange, DrugRepository, PrescriptionChange } from './repositories/drug.repository';
 
@@ -110,13 +110,20 @@ interface Decision {
   conflicts: { field: Field; local: string | null; source: string | null }[];
   /** Giá trị nguồn lần này (đã chuẩn hoá) theo cột — để chuyển conflict cũ sang SUPERSEDED. */
   source: Record<Field, string | null>;
+  /** Cột nguồn đổi so với lần trước (S ≠ P), hiển thị ở danh sách thuốc của đợt. */
+  changed: Field[];
 }
 
 /** Quy tắc conflict cho một thuốc: `L` hiện tại, `P` nguồn lần trước (null = chưa có), `S` nguồn lần này. */
-function decide(local: LocalDrug, previous: Record<string, unknown> | null, source: MappedDrugColumns): Decision {
+export function decide(
+  local: LocalDrug,
+  previous: Record<string, unknown> | null,
+  source: MappedDrugColumns,
+): Decision {
   const final = {} as Record<Field, Plain>;
   const sourceNorm = {} as Record<Field, string | null>;
   const conflicts: Decision['conflicts'] = [];
+  const changed: Field[] = [];
   for (const field of FIELDS) {
     const l = norm(local[field]);
     const p = norm(previous?.[field]);
@@ -124,10 +131,11 @@ function decide(local: LocalDrug, previous: Record<string, unknown> | null, sour
     sourceNorm[field] = s;
     final[field] = plain(local[field]);
     if (s === p) continue;
+    changed.push(field);
     if (l === p || l === null || l === s) final[field] = source[field];
     else if (s !== null) conflicts.push({ field, local: l, source: s });
   }
-  return { final: final as unknown as Cols, conflicts, source: sourceNorm };
+  return { final: final as unknown as Cols, conflicts, source: sourceNorm, changed };
 }
 
 interface BatchStats {
@@ -136,6 +144,8 @@ interface BatchStats {
   unchanged: number;
   promoted: number;
   conflicts: number;
+  /** Dòng chi tiết của lô, ghi cùng transaction với lô. */
+  items: Prisma.DrugSyncRunItemCreateManyInput[];
 }
 
 export interface ApplyContext {
@@ -159,6 +169,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** Giai đoạn APPLYING: áp thuốc đã tải (bảng tạm) vào `drugs` theo lô, rồi INACTIVE + cờ hàng hoá + ghi nhật ký. */
 @Injectable()
 export class DrugSyncApplyService {
+  private readonly logger = new Logger(DrugSyncApplyService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly drugs: DrugRepository,
@@ -166,7 +178,82 @@ export class DrugSyncApplyService {
     private readonly audit: AuditLogService,
   ) {}
 
-  /** Áp toàn bộ staging của run. Ném `RunCancelledError` nếu run bị huỷ, lỗi khác → worker đánh FAILED. */
+  /**
+   * Rào 10% sớm ngay khi tải trang 1 (FULL không limit/force): nếu tổng thuốc nguồn báo thấp hơn quá 10% số thuốc DQG
+   * đang ACTIVE hiện có thì huỷ trước khi ghi bất kỳ lô nào. Rào chính xác theo `syncedAt` ở `finalize` vẫn giữ.
+   */
+  async assertSourceTotalNotSuspicious(run: DrugSyncRun, sourceTotal: number): Promise<void> {
+    if (run.kind !== 'FULL' || run.limit || run.force) return;
+    const active = await this.prisma.drug.count({ where: { source: 'DQG', status: 'ACTIVE', isDeleted: false } });
+    if (active > 0 && active - sourceTotal > active * MAX_DEACTIVATE_RATIO) {
+      throw new ErrorException({
+        code: ErrorCode.DRUG_SYNC_SUSPICIOUS,
+        message: `Nguồn chỉ trả ${sourceTotal}/${active} thuốc đang hoạt động (thiếu quá ${MAX_DEACTIVATE_RATIO * 100}%), nghi nguồn lỗi. Kiểm tra nguồn rồi chạy lại với force`,
+      });
+    }
+  }
+
+  /**
+   * Áp một nhóm thuốc đã map ngay trong transaction hiện có (dùng khi đồng bộ cuốn chiếu từng trang).
+   * `recordItems = false` dùng cho bản trùng id thắng bản trang trước: cập nhật lại `drugs` nhưng không ghi trùng item.
+   */
+  async applyStagedRows(
+    tx: Prisma.TransactionClient,
+    ctx: ApplyContext,
+    batch: { code: string; payload: Prisma.JsonValue; hash: string }[],
+    unitCodes: ReadonlySet<string>,
+    unknownUnits: Set<string>,
+    options?: { recordItems?: boolean },
+  ): Promise<BatchStats> {
+    if (!batch.length) return { inserted: 0, updated: 0, unchanged: 0, promoted: 0, conflicts: 0, items: [] };
+    const stats = await this.applyBatch(tx, ctx, batch, unitCodes, unknownUnits);
+    if (options?.recordItems !== false && stats.items.length) {
+      await tx.drugSyncRunItem.createMany({ data: stats.items });
+    }
+    return stats;
+  }
+
+  /**
+   * Áp nốt các dòng trong bảng tạm chưa ghi sang `drug_sync_run_items` (tương thích run từng tạm dừng ở phiên bản cũ;
+   * run cuốn chiếu mới sẽ trả rỗng ngay ở truy vấn đầu tiên).
+   */
+  async applyUnrecorded(ctx: ApplyContext, unitCodes: ReadonlySet<string>, unknownUnits: Set<string>): Promise<void> {
+    const { run } = ctx;
+    let last = run.applyCursor ?? '';
+    for (;;) {
+      const batch = await this.prisma.$queryRaw<{ code: string; payload: Prisma.JsonValue; hash: string }[]>`
+        SELECT i."code", i."payload", i."hash" FROM "drug_sync_items" i
+        WHERE i."runId" = ${run.id}::uuid AND i."code" > ${last}
+          AND NOT EXISTS (
+            SELECT 1 FROM "drug_sync_run_items" r WHERE r."runId" = ${run.id}::uuid AND r."code" = i."code")
+        ORDER BY i."code" ASC LIMIT ${APPLY_BATCH_SIZE}`;
+      if (!batch.length) break;
+      last = batch[batch.length - 1].code;
+
+      await this.prisma.$transaction(
+        async (tx) => {
+          const stats = await this.applyStagedRows(tx, ctx, batch, unitCodes, unknownUnits);
+          const { count } = await tx.drugSyncRun.updateMany({
+            where: { id: run.id, status: { in: ['FETCHING', 'APPLYING'] } },
+            data: {
+              inserted: { increment: stats.inserted },
+              updated: { increment: stats.updated },
+              unchanged: { increment: stats.unchanged },
+              promoted: { increment: stats.promoted },
+              conflicts: { increment: stats.conflicts },
+              applyCursor: last,
+              heartbeatAt: new Date(),
+            },
+          });
+          if (!count) throw new RunInterruptedError();
+        },
+        { timeout: APPLY_TX_TIMEOUT_MS },
+      );
+      await sleep(BATCH_PAUSE_MS);
+    }
+  }
+
+  /** Áp toàn bộ staging của run. Ném `RunInterruptedError` nếu run bị huỷ, lỗi khác → worker đánh FAILED. */
   async apply(ctx: ApplyContext): Promise<void> {
     const { run } = ctx;
     // Resume giữa chừng: KHÔNG đặt lại bộ đếm, cộng dồn tiếp từ giá trị run hiện có (thuốc đã áp rơi vào `unchanged`).
@@ -174,7 +261,8 @@ export class DrugSyncApplyService {
     const unitCodes = (await this.national.loadLookups()).unitCodes;
     const unknownUnits = new Set<string>();
 
-    let last = '';
+    // Tiếp tục sau tạm dừng / treo: bắt đầu sau mã đã ghi xong cuối cùng, không ghi lại lô cũ.
+    let last = run.applyCursor ?? '';
     for (;;) {
       const batch = await this.prisma.drugSyncItem.findMany({
         where: { runId: run.id, code: { gt: last } },
@@ -187,7 +275,8 @@ export class DrugSyncApplyService {
       await this.prisma.$transaction(
         async (tx) => {
           const stats = await this.applyBatch(tx, ctx, batch, unitCodes, unknownUnits);
-          // Ghi số liệu + heartbeat cùng transaction; run không còn APPLYING (bị huỷ) thì rollback cả lô.
+          if (stats.items.length) await tx.drugSyncRunItem.createMany({ data: stats.items });
+          // Ghi số liệu + con trỏ + heartbeat cùng transaction; run không còn APPLYING (huỷ/tạm dừng) thì rollback cả lô.
           const { count } = await tx.drugSyncRun.updateMany({
             where: { id: run.id, status: 'APPLYING' },
             data: {
@@ -196,10 +285,11 @@ export class DrugSyncApplyService {
               unchanged: { increment: stats.unchanged },
               promoted: { increment: stats.promoted },
               conflicts: { increment: stats.conflicts },
+              applyCursor: last,
               heartbeatAt: new Date(),
             },
           });
-          if (!count) throw new RunCancelledError();
+          if (!count) throw new RunInterruptedError();
         },
         { timeout: APPLY_TX_TIMEOUT_MS },
       );
@@ -239,7 +329,7 @@ export class DrugSyncApplyService {
     unknownUnits: Set<string>,
   ): Promise<BatchStats> {
     const { stamp, actorId, warnings } = ctx;
-    const stats: BatchStats = { inserted: 0, updated: 0, unchanged: 0, promoted: 0, conflicts: 0 };
+    const stats: BatchStats = { inserted: 0, updated: 0, unchanged: 0, promoted: 0, conflicts: 0, items: [] };
     const items = batch.map((row) => this.prepare(row, warnings));
 
     // 1) Xác định thuốc liên quan (chưa đọc giá trị L): theo code → MANUAL theo số ĐK (cả số cũ) → thêm mới.
@@ -340,6 +430,15 @@ export class DrugSyncApplyService {
       await tx.drug.updateMany({ where: { id: { in: unchangedIds } }, data: { syncedAt: stamp, status: 'ACTIVE' } });
       await this.supersedeUnchanged(tx, unchangedIds);
       stats.unchanged = unchangedIds.length;
+      for (const id of unchangedIds) {
+        stats.items.push({
+          runId: ctx.run.id,
+          entity: 'DRUG',
+          action: 'UNCHANGED',
+          code: locals.get(id)?.code ?? '',
+          drugId: id,
+        });
+      }
     }
 
     const packagingOwners: { drugId: string; item: PreparedDrug }[] = [];
@@ -375,6 +474,9 @@ export class DrugSyncApplyService {
       });
       await tx.drug.createMany({ data: rows });
       stats.inserted = rows.length;
+      for (const row of rows) {
+        stats.items.push({ runId: ctx.run.id, entity: 'DRUG', action: 'INSERTED', code: row.code, drugId: row.id });
+      }
     }
 
     if (toUpdate.length) {
@@ -382,10 +484,19 @@ export class DrugSyncApplyService {
       await this.bulkUpdate(tx, toUpdate, decisions, ctx);
       const changedIds = toUpdate.map((u) => u.local.id);
       stats.conflicts = await this.saveConflicts(tx, ctx, toUpdate, decisions);
-      for (const u of toUpdate) {
+      for (const [i, u] of toUpdate.entries()) {
         packagingOwners.push({ drugId: u.local.id, item: u.item });
         if (u.promoted) stats.promoted++;
         else stats.updated++;
+        stats.items.push({
+          runId: ctx.run.id,
+          entity: 'DRUG',
+          action: u.promoted ? 'PROMOTED' : 'UPDATED',
+          code: u.item.cols.code,
+          drugId: u.local.id,
+          changedFields: decisions[i].changed,
+          conflictCount: decisions[i].conflicts.length,
+        });
       }
       await tx.drugPackaging.deleteMany({ where: { drugId: { in: changedIds } } });
 
@@ -487,10 +598,15 @@ export class DrugSyncApplyService {
    * conflict. Một câu UPDATE, so cột theo `field` bằng CASE.
    */
   private async supersedeUnchanged(tx: Prisma.TransactionClient, drugIds: readonly string[]): Promise<void> {
+    await this.closeResolvedConflicts(tx, Prisma.sql`AND d."id" = ANY(${[...drugIds]}::uuid[])`);
+  }
+
+  /** Đóng PENDING mà giá trị hiện tại của thuốc đã bằng `sourceValue`; `scope` thu hẹp phạm vi (rỗng = mọi thuốc). */
+  private async closeResolvedConflicts(tx: Prisma.TransactionClient, scope: Prisma.Sql): Promise<void> {
     await tx.$executeRaw`
       UPDATE "drug_field_conflicts" c SET "status" = 'SUPERSEDED', "resolvedAt" = now()
       FROM "drugs" d
-      WHERE c."drugId" = d."id" AND d."id" = ANY(${[...drugIds]}::uuid[]) AND c."status" = 'PENDING'
+      WHERE c."drugId" = d."id" AND c."status" = 'PENDING' ${scope}
         AND c."sourceValue" = (CASE c."field"
           WHEN 'name' THEN d."name"
           WHEN 'registrationNumber' THEN d."registrationNumber"
@@ -505,6 +621,50 @@ export class DrugSyncApplyService {
           WHEN 'countryOfOrigin' THEN d."countryOfOrigin"
           WHEN 'route' THEN d."route"
         END)`;
+  }
+
+  /**
+   * Chốt danh sách xung đột của đợt (idempotent): tự đóng xung đột đã hết, chụp mọi xung đột còn chờ duyệt (và vừa tự
+   * hết trong đợt) vào `drug_sync_run_conflicts`, đếm lại 3 số liệu ghi vào run. Chạy lại không sinh trùng.
+   */
+  async snapshotConflicts(
+    tx: Prisma.TransactionClient,
+    run: Pick<DrugSyncRun, 'id' | 'startedAt' | 'createdAt'>,
+  ): Promise<void> {
+    const since = run.startedAt ?? run.createdAt;
+    await this.closeResolvedConflicts(tx, Prisma.empty);
+    await tx.$executeRaw`
+      INSERT INTO "drug_sync_run_conflicts" ("runId", "conflictId", "isNew")
+      SELECT ${run.id}::uuid, c."id", false FROM "drug_field_conflicts" c
+      WHERE c."status" = 'PENDING' OR (c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since})
+      ON CONFLICT DO NOTHING`;
+    const rows = await tx.$queryRaw<{ fresh: bigint; carried: bigint; auto: bigint }[]>`
+      SELECT
+        count(*) FILTER (WHERE s."isNew" AND NOT (c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since})) AS "fresh",
+        count(*) FILTER (WHERE NOT s."isNew" AND NOT (c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since})) AS "carried",
+        count(*) FILTER (WHERE c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since}) AS "auto"
+      FROM "drug_sync_run_conflicts" s JOIN "drug_field_conflicts" c ON c."id" = s."conflictId"
+      WHERE s."runId" = ${run.id}::uuid`;
+    const row = rows[0];
+    await tx.drugSyncRun.update({
+      where: { id: run.id },
+      data: {
+        conflictsNew: Number(row?.fresh ?? 0),
+        conflictsCarried: Number(row?.carried ?? 0),
+        conflictsAutoClosed: Number(row?.auto ?? 0),
+      },
+    });
+  }
+
+  /** Chốt xung đột ngoài luồng chính (tạm dừng / huỷ / lỗi): lỗi chỉ ghi log, không làm hỏng việc đang xử lý. */
+  async snapshotQuietly(runId: string): Promise<void> {
+    try {
+      const run = await this.prisma.drugSyncRun.findUnique({ where: { id: runId } });
+      if (!run || run.kind === 'UNITS') return;
+      await this.prisma.$transaction((tx) => this.snapshotConflicts(tx, run), { timeout: FINAL_TX_TIMEOUT_MS });
+    } catch (error) {
+      this.logger.warn(`Không chốt được danh sách xung đột của run ${runId}: ${(error as Error).message}`);
+    }
   }
 
   /**
@@ -565,6 +725,7 @@ export class DrugSyncApplyService {
     const pendingBy = new Map(pending.map((p) => [`${p.drugId}:${p.field}`, p.id]));
 
     const create: Prisma.DrugFieldConflictCreateManyInput[] = [];
+    const snapshots: Prisma.DrugSyncRunConflictCreateManyInput[] = [];
     const superseded: string[] = [];
     let touched = 0;
     for (const [i, row] of rows.entries()) {
@@ -580,8 +741,18 @@ export class DrugSyncApplyService {
             where: { id: pendingId },
             data: { localValue: c.local, sourceValue: c.source, syncRunId: ctx.run.id },
           });
+          snapshots.push({ runId: ctx.run.id, conflictId: pendingId, isNew: false });
         } else {
-          create.push({ drugId, field: c.field, localValue: c.local, sourceValue: c.source, syncRunId: ctx.run.id });
+          const id = randomUUID();
+          create.push({
+            id,
+            drugId,
+            field: c.field,
+            localValue: c.local,
+            sourceValue: c.source,
+            syncRunId: ctx.run.id,
+          });
+          snapshots.push({ runId: ctx.run.id, conflictId: id, isNew: true });
         }
       }
       for (const field of FIELDS) {
@@ -592,6 +763,7 @@ export class DrugSyncApplyService {
       }
     }
     if (create.length) await tx.drugFieldConflict.createMany({ data: create });
+    if (snapshots.length) await tx.drugSyncRunConflict.createMany({ data: snapshots, skipDuplicates: true });
     if (superseded.length) {
       await tx.drugFieldConflict.updateMany({
         where: { id: { in: superseded }, status: 'PENDING' },
@@ -612,6 +784,7 @@ export class DrugSyncApplyService {
     await this.prisma.$transaction(
       async (tx) => {
         let deactivated = 0;
+        const unitsOnly = run.kind === 'UNITS';
         if (fullScope) {
           const [active, stale] = await Promise.all([this.drugs.countActive(tx), this.drugs.countStale(tx, stamp)]);
           if (!run.force && stale > active * MAX_DEACTIVATE_RATIO) {
@@ -620,25 +793,39 @@ export class DrugSyncApplyService {
               message: `Đồng bộ sẽ chuyển ${stale}/${active} thuốc sang INACTIVE (vượt ${MAX_DEACTIVATE_RATIO * 100}%), nghi nguồn lỗi. Kiểm tra nguồn rồi chạy lại với force`,
             });
           }
-          deactivated = await this.drugs.deactivateStale(tx, stamp, actorId);
+          const gone = await this.drugs.deactivateStale(tx, stamp, actorId);
+          deactivated = gone.length;
+          for (let i = 0; i < gone.length; i += APPLY_BATCH_SIZE * 10) {
+            await tx.drugSyncRunItem.createMany({
+              data: gone.slice(i, i + APPLY_BATCH_SIZE * 10).map((d): Prisma.DrugSyncRunItemCreateManyInput => ({
+                runId: run.id,
+                entity: 'DRUG',
+                action: 'DEACTIVATED',
+                code: d.code,
+                drugId: d.id,
+              })),
+            });
+          }
         }
         const now = new Date();
         // Run UNITS không đụng thuốc nên không có gì để đồng bộ cờ.
-        const unitsOnly = run.kind === 'UNITS';
         const prescription = unitsOnly ? [] : await this.drugs.syncProductPrescription(tx, now, actorId);
         const controlled = unitsOnly ? [] : await this.drugs.syncProductControlled(tx, now, actorId);
+
+        // Chốt danh sách xung đột của đợt ngay trước khi đánh SUCCEEDED (cùng transaction).
+        if (!unitsOnly) await this.snapshotConflicts(tx, run);
 
         const { count } = await tx.drugSyncRun.updateMany({
           where: { id: run.id, status: unitsOnly ? 'FETCHING' : 'APPLYING' },
           data: {
             status: 'SUCCEEDED',
-            deactivated,
+            ...(unitsOnly ? {} : { deactivated }),
             finishedAt: now,
             heartbeatAt: now,
             warnings: ctx.warnings.toArray(),
           },
         });
-        if (!count) throw new RunCancelledError();
+        if (!count) throw new RunInterruptedError();
         const done = await tx.drugSyncRun.findUniqueOrThrow({ where: { id: run.id } });
         await this.audit.record(tx, ctx.actor, syncAuditEntries(done, prescription, controlled));
       },

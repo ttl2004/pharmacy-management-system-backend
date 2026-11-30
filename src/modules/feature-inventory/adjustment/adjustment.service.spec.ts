@@ -435,6 +435,38 @@ describe('AdjustmentService — nhật ký theo loại phiếu', () => {
     expect(balancedEntries[0].severity).toBeUndefined();
   });
 
+  it('confirm kiểm kê ghi tồn lô lúc xác nhận cho mọi dòng (kể cả dòng khớp); loại khác không ghi', async () => {
+    const take = makeService({
+      findHead: jest.fn().mockResolvedValue(head(AdjustmentType.STOCK_TAKE)),
+      findItems: jest.fn().mockResolvedValue([
+        { id: 'i1', batchId: 'b1', systemQuantity: 50, actualQuantity: 47, quantity: -3, reason: null },
+        { id: 'i2', batchId: 'b1', systemQuantity: 50, actualQuantity: 50, quantity: 0, reason: null },
+      ]),
+    });
+    await take.service.confirm('adj1', PM_A);
+    expect(take.repository.freezeUnitCosts).toHaveBeenCalledWith(
+      expect.anything(),
+      [
+        expect.objectContaining({ id: 'i1', bookQuantity: 50 }),
+        expect.objectContaining({ id: 'i2', bookQuantity: 50 }),
+      ],
+      'pm-a',
+    );
+
+    const dispose = makeService({
+      findHead: jest.fn().mockResolvedValue(head(AdjustmentType.DISPOSE)),
+      findItems: jest
+        .fn()
+        .mockResolvedValue([{ id: 'i1', batchId: 'b1', systemQuantity: null, actualQuantity: null, quantity: -3 }]),
+    });
+    await dispose.service.confirm('adj1', PM_A);
+    expect(dispose.repository.freezeUnitCosts).toHaveBeenCalledWith(
+      expect.anything(),
+      [expect.objectContaining({ bookQuantity: null })],
+      'pm-a',
+    );
+  });
+
   it('lập phiếu huỷ ghi DISPOSAL.CREATED với lý do của phiếu, nhãn = mã phiếu', async () => {
     const { service, audit } = makeService();
     await service.create(create('DISPOSE', { quantity: 5 }) as never, PM_A);

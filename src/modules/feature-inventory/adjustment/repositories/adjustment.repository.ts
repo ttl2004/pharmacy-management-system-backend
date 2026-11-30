@@ -444,18 +444,23 @@ export class AdjustmentRepository {
     });
   }
 
-  /** Chốt giá vốn từng dòng (giá lô lúc xác nhận) — MỘT câu lệnh. */
+  /**
+   * Chốt giá vốn từng dòng (giá lô lúc xác nhận) — MỘT câu lệnh. `bookQuantity` (chỉ kiểm kê) = tồn lô lúc xác nhận,
+   * null thì giữ nguyên cột `bookQuantityAtConfirm`.
+   */
   async freezeUnitCosts(
     tx: Prisma.TransactionClient,
-    rows: readonly { id: string; unitCost: number }[],
+    rows: readonly { id: string; unitCost: number; bookQuantity?: number | null }[],
     actorId: string,
   ): Promise<void> {
     if (!rows.length) return;
-    const values = Prisma.join(rows.map((row) => Prisma.sql`(${row.id}::uuid, ${row.unitCost}::int)`));
+    const values = Prisma.join(
+      rows.map((row) => Prisma.sql`(${row.id}::uuid, ${row.unitCost}::int, ${row.bookQuantity ?? null}::int)`),
+    );
     await tx.$executeRaw(Prisma.sql`
       UPDATE "stock_adjustment_items" AS i
-      SET "unitCost" = v."cost", "updatedAt" = now(), "updatedBy" = ${actorId}::uuid
-      FROM (VALUES ${values}) AS v("id", "cost")
+      SET "unitCost" = v."cost", "bookQuantityAtConfirm" = COALESCE(v."book", i."bookQuantityAtConfirm"), "updatedAt" = now(), "updatedBy" = ${actorId}::uuid
+      FROM (VALUES ${values}) AS v("id", "cost", "book")
       WHERE i."id" = v."id"`);
   }
 }

@@ -78,6 +78,8 @@ interface CachedToken {
 export class CsdlDuocHttpClient {
   private readonly tokens = new Map<string, CachedToken>();
   private readonly logins = new Map<string, Promise<string>>();
+  /** Đếm số lần huỷ token theo tài khoản: lần đăng nhập đã bắt đầu trước khi huỷ không được ghi lại token cũ. */
+  private readonly epochs = new Map<string, number>();
   /** Thời điểm sớm nhất request kế tiếp được gửi (rate limiter dùng chung). */
   private nextSlot = 0;
 
@@ -90,6 +92,8 @@ export class CsdlDuocHttpClient {
   /** Bỏ token đã cache (sau khi đổi mật khẩu hoặc đánh dấu lỗi đăng nhập). */
   invalidateToken(accountId: string): void {
     this.tokens.delete(accountId);
+    this.logins.delete(accountId);
+    this.epochs.set(accountId, (this.epochs.get(accountId) ?? 0) + 1);
   }
 
   /** Đăng nhập thử bằng tài khoản/mật khẩu chưa lưu; không cache token. Sai tài khoản ném `CsdlDuocLoginError`. */
@@ -106,7 +110,10 @@ export class CsdlDuocHttpClient {
     const url = await this.buildUrl(path, query);
 
     for (let reauthed = false; ;) {
-      const token = await this.getToken(accountId);
+      const epoch = this.epochs.get(accountId) ?? 0;
+      let token = await this.getToken(accountId);
+      // Token bị huỷ trong lúc chờ đăng nhập (đổi tài khoản/mật khẩu): token vừa nhận là bản cũ, lấy lại đúng một lần.
+      if ((this.epochs.get(accountId) ?? 0) !== epoch) token = await this.getToken(accountId);
       // KHÔNG gửi `Accept: application/json`: sandbox CSDL Dược khi có header này trả 500 chung chung thay cho 400
       // kèm lý do, làm lỗi dữ liệu bị coi là lỗi tạm thời và gửi lại mãi.
       const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
@@ -131,20 +138,26 @@ export class CsdlDuocHttpClient {
     if (cached && Date.now() < cached.expiresAt - TOKEN_MARGIN_MS) return Promise.resolve(cached.value);
     let pending = this.logins.get(accountId);
     if (!pending) {
-      pending = this.loginAccount(accountId).finally(() => this.logins.delete(accountId));
+      const login: Promise<string> = this.loginAccount(accountId).finally(() => {
+        // Chỉ gỡ chính lần đăng nhập này (có thể đã bị huỷ/thay bằng lần mới).
+        if (this.logins.get(accountId) === login) this.logins.delete(accountId);
+      });
+      pending = login;
       this.logins.set(accountId, pending);
     }
     return pending;
   }
 
   private async loginAccount(accountId: string): Promise<string> {
+    const epoch = this.epochs.get(accountId) ?? 0;
     const account = await this.prisma.dqgAccount.findUnique({
       where: { id: accountId },
       select: { username: true, passwordEnc: true },
     });
     if (!account) throw new CsdlDuocLoginError('Tài khoản CSDL Dược không tồn tại');
     const token = await this.login(account.username, this.crypto.decrypt(account.passwordEnc));
-    this.tokens.set(accountId, token);
+    // Token bị huỷ trong lúc đăng nhập (đổi tài khoản/mật khẩu): bỏ kết quả cũ, không cache.
+    if ((this.epochs.get(accountId) ?? 0) === epoch) this.tokens.set(accountId, token);
     return token.value;
   }
 

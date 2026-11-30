@@ -14,6 +14,9 @@ export class DqgSettingsResponse {
   @ApiProperty({ type: Number, nullable: true, example: 5 })
   syncRps: number | null;
 
+  @ApiProperty({ type: Number, nullable: true, example: 30 })
+  syncHistoryRetentionDays: number | null;
+
   @ApiProperty({ description: 'Lịch tự động đồng bộ thuốc (tạm khoá, chưa sửa được qua web)', example: false })
   syncCronEnabled: boolean;
 

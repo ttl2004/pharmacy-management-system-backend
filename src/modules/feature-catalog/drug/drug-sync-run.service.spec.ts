@@ -61,13 +61,16 @@ describe('DrugSyncRunService.get() cờ đã dọn', () => {
 
 /** `items()` của đợt đơn vị: `unmapped` = mã chưa ghép hiện tại, `mappingGroups` = đếm theo cột unitMapping. */
 function buildItems(opts: {
+  kind?: 'DRUGS' | 'UNITS';
   unmapped?: string[];
   mappingGroups?: { unitMapping: 'LINKED' | 'CREATED'; _count: { _all: number } }[];
   run?: { unitsLinked: number | null; unitsCreated: number | null };
 }) {
   const prisma = {
     drugSyncRun: {
-      findUnique: jest.fn().mockResolvedValue(opts.run ?? { id: 'r1', unitsLinked: 0, unitsCreated: 0 }),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'r1', kind: opts.kind ?? 'UNITS', unitsLinked: 0, unitsCreated: 0, ...opts.run }),
     },
     drugSyncRunItem: {
       findMany: jest.fn<Promise<never[]>, [{ where: Record<string, unknown> }]>().mockResolvedValue([]),
@@ -103,7 +106,7 @@ describe('DrugSyncRunService.items() lọc theo nguồn ghép đơn vị', () =>
       entity: 'UNIT',
       code: { in: ['A', 'B'] },
     });
-    expect(res.unitMappingCounts.UNMAPPED).toBe(2);
+    expect(res.unitMappingCounts?.UNMAPPED).toBe(2);
   });
 
   it('số đếm 3 mục và đợt có lịch sử: unitMappingTracked=true', async () => {
@@ -129,5 +132,14 @@ describe('DrugSyncRunService.items() lọc theo nguồn ghép đơn vị', () =>
   it('đợt không ghép/tạo gì: unitMappingTracked=true', async () => {
     const { service } = buildItems({ run: { unitsLinked: 0, unitsCreated: 0 } });
     expect((await service.items('r1', q())).unitMappingTracked).toBe(true);
+  });
+
+  it('đợt thuốc: không truy vấn unmapped/groupBy unitMapping, số đếm null', async () => {
+    const { service, prisma } = buildItems({ kind: 'DRUGS' });
+    const res = await service.items('r1', q());
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.drugSyncRunItem.groupBy.mock.calls.map((c) => c[0].by[0])).toEqual(['action']);
+    expect(res.unitMappingCounts).toBeNull();
+    expect(res.unitMappingTracked).toBe(true);
   });
 });

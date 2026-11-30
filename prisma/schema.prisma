@@ -1116,6 +1116,8 @@ model StockAdjustment {
 
   @@index([branchId, status, createdAt])
   @@index([goodsReceiptId])
+  // Chỉ mục một phần (Prisma 6 không khai báo được, chỉ có trong migration): ("updatedAt", id) WHERE type = 'STOCK_TAKE'
+  // AND "confirmedAt" IS NOT NULL — phục vụ quét phiếu kiểm kho của DQG.
   @@map("stock_adjustments")
 }
 
@@ -1135,24 +1137,26 @@ model InternalUseType {
 }
 
 model StockAdjustmentItem {
-  id                 String    @id @default(uuid()) @db.Uuid
-  isDeleted          Boolean   @default(false)
-  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
-  createdBy          String?   @db.Uuid
-  updatedAt          DateTime? @db.Timestamptz(3)
-  updatedBy          String?   @db.Uuid
-  adjustmentId       String    @db.Uuid
-  batchId            String    @db.Uuid
-  productId          String    @db.Uuid
-  systemQuantity     Int?
-  actualQuantity     Int?
-  quantity           Int
-  unitCost           Int
-  reason             String?   @db.Text
+  id                    String    @id @default(uuid()) @db.Uuid
+  isDeleted             Boolean   @default(false)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy             String?   @db.Uuid
+  updatedAt             DateTime? @db.Timestamptz(3)
+  updatedBy             String?   @db.Uuid
+  adjustmentId          String    @db.Uuid
+  batchId               String    @db.Uuid
+  productId             String    @db.Uuid
+  systemQuantity        Int?
+  actualQuantity        Int?
+  /// Kiểm kê: tồn lô lúc XÁC NHẬN (trước khi cộng chênh lệch), nền gửi CSDL Dược cho dòng khớp. null = phiếu cũ.
+  bookQuantityAtConfirm Int?
+  quantity              Int
+  unitCost              Int
+  reason                String?   @db.Text
   /// Giá trả lại / đơn vị cơ bản (chỉ trả NCC).
-  returnPrice        Int?
+  returnPrice           Int?
   /// Dòng phiếu nhập gốc khi trả theo phiếu nhập - trần SL = nhập − đã trả.
-  goodsReceiptItemId String?   @db.Uuid
+  goodsReceiptItemId    String?   @db.Uuid
 
   adjustment       StockAdjustment   @relation(fields: [adjustmentId], references: [id], onDelete: Restrict)
   goodsReceiptItem GoodsReceiptItem? @relation(fields: [goodsReceiptItemId], references: [id], onDelete: Restrict)
@@ -1995,7 +1999,7 @@ model DqgSubmission {
   @@map("dqg_submissions")
 }
 
-/// Con trỏ quét sổ kho (một dòng, id = 1).
+/// Con trỏ quét: id = 1 sổ kho (createdAt movement), id = 2 phiếu kiểm kho (updatedAt, lưu trong lastCreatedAt).
 model DqgCursor {
   id            Int       @id @default(1)
   lastCreatedAt DateTime? @db.Timestamptz(3)

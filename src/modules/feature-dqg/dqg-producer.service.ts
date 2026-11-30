@@ -155,18 +155,21 @@ export class DqgProducerService {
       result.groups += groups.size;
       if (rows.length < SCAN_PAGE) break;
     }
-    await this.scanStockTakes(tx, branches, upper, result);
+    await this.scanStockTakes(tx, branches, earliest, upper, result);
     if (result.groups) this.logger.log(`Quét sổ kho: ${result.movements} movement, ${result.groups} chứng từ`);
     return result;
   }
 
   /**
-   * Nguồn quét thứ hai: phiếu kiểm kho đã xác nhận/huỷ theo `updatedAt` (con trỏ riêng id=2, cùng SETTLE_MS/OVERLAP_MS).
-   * Phiếu mọi dòng khớp không có movement nào nên chỉ phát hiện được từ đây; phiếu có movement thì dựng lại giống nhau.
+   * Nguồn quét thứ hai: phiếu kiểm kho đã xác nhận theo `updatedAt` (con trỏ riêng id=2, cùng SETTLE_MS/OVERLAP_MS;
+   * giá trị `updatedAt` lưu trong cột `lastCreatedAt` của `dqg_cursor`). Phiếu mọi dòng khớp không có movement nào nên
+   * chỉ phát hiện được từ đây; phiếu có movement thì dựng lại giống nhau. Phiếu kiểm đã xác nhận không sửa/huỷ được.
+   * Giới hạn đã biết: phiếu kiểm chờ kết quả/bị chặn thứ tự trong sender như phiếu khác, không có cơ chế riêng.
    */
   private async scanStockTakes(
     tx: Prisma.TransactionClient,
     branches: Map<string, DqgBranch>,
+    earliest: number,
     upper: Date,
     result: DqgScanResult,
   ): Promise<void> {
@@ -176,7 +179,6 @@ export class DqgProducerService {
       update: {},
     });
     let stored = cursor.lastCreatedAt ? { at: cursor.lastCreatedAt, id: cursor.lastId } : null;
-    const earliest = Math.min(...[...branches.values()].map((b) => b.connectedAt.getTime()));
     const from = new Date(Math.max(earliest, stored ? stored.at.getTime() - OVERLAP_MS : earliest));
     let page: { at: Date; id: string } | null = null;
 
@@ -185,7 +187,7 @@ export class DqgProducerService {
         where: {
           branchId: { in: [...branches.keys()] },
           type: 'STOCK_TAKE',
-          status: { in: ['CONFIRMED', 'CANCELLED'] },
+          status: 'CONFIRMED',
           confirmedAt: { not: null },
           updatedAt: { gte: from, lt: upper },
           ...(page ? { OR: [{ updatedAt: { gt: page.at } }, { updatedAt: page.at, id: { gt: page.id } }] } : {}),
@@ -198,7 +200,7 @@ export class DqgProducerService {
 
       for (const row of rows) {
         const branch = branches.get(row.branchId)!;
-        if (row.confirmedAt! < branch.connectedAt) continue;
+        // Mốc kết nối do builder xét (movement createdAt, hoặc confirmedAt nếu phiếu không có movement).
         await this.refreshGroup(branch, 'STOCK_ADJUSTMENT', row.id);
         result.groups++;
       }
@@ -280,6 +282,13 @@ export class DqgProducerService {
         }
       }
 
+      // Phiếu kiểm kho đã xác nhận không sửa/huỷ được: hash chỉ đổi khi builder đổi, không gửi lại (tránh gửi trùng).
+      if (build.kind === 'STOCK_TAKING' && !UNSENT.includes(existing.status) && existing.payloadHash !== payloadHash) {
+        this.logger.warn(
+          `Phiếu kiểm ${existing.referenceNumber} đã gửi (${existing.status}) nhưng payload dựng lại khác, giữ nguyên`,
+        );
+        return;
+      }
       // Chứng từ đã gửi bị cấm sửa/huỷ (DqgDocumentGuard); gặp dữ liệu cũ ròng 0 thì chỉ cảnh báo, không tạo phiếu bù.
       if (!build.payload && !UNSENT.includes(existing.status) && !IN_FLIGHT.includes(existing.status)) {
         this.logger.warn(

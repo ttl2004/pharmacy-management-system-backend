@@ -45,15 +45,36 @@ describe('DqgProducerService.refreshGroup() - phiếu kiểm kho', () => {
       data: expect.objectContaining({ status: 'SKIPPED', payloadHash: null }) as unknown,
     });
   });
+
+  it.each(['ACCEPTED', 'COMPLETED', 'SENDING'])(
+    'phiếu kiểm đã %s, dựng lại hash khác → giữ nguyên, không reset PENDING, không dirty',
+    async (status) => {
+      const payload = { transaction_date: '2026-11-10T12:00:00', reference_number: 'DCK000001', items: [] };
+      const { prisma, service } = make([{ ...slot, payload }], {
+        id: 's1',
+        status,
+        payloadHash: 'hash-cu',
+        dirty: false,
+        referenceNumber: 'DCK000001',
+        refType: 'STOCK_ADJUSTMENT',
+        refId: 'a1',
+      });
+      await service.refreshGroup(branch, 'STOCK_ADJUSTMENT', 'a1');
+      expect(prisma.dqgSubmission.updateMany).not.toHaveBeenCalled();
+      expect(prisma.dqgSubmission.create).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('DqgProducerService.scan() - nguồn quét phiếu kiểm', () => {
-  it('phát hiện phiếu kiểm không có movement và dịch con trỏ id=2', async () => {
-    const updatedAt = new Date('2026-11-10T05:00:00Z');
+  const updatedAt = new Date('2026-11-10T05:00:00Z');
+
+  function makeScan(cursor: { lastCreatedAt: Date | null; lastId: string | null }) {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ locked: true }]),
+      $executeRaw: jest.fn().mockResolvedValue(0),
       dqgCursor: {
-        upsert: jest.fn().mockResolvedValue({ lastCreatedAt: null, lastId: null }),
+        upsert: jest.fn().mockResolvedValue(cursor),
         update: jest.fn().mockResolvedValue({}),
       },
     };
@@ -70,7 +91,11 @@ describe('DqgProducerService.scan() - nguồn quét phiếu kiểm', () => {
       },
     };
     const builder = { buildGroup: jest.fn().mockResolvedValue([]) };
-    const service = new DqgProducerService(prisma as never, builder as never);
+    return { tx, prisma, builder, service: new DqgProducerService(prisma as never, builder as never) };
+  }
+
+  it('phát hiện phiếu kiểm không có movement và dịch con trỏ id=2', async () => {
+    const { tx, builder, service } = makeScan({ lastCreatedAt: null, lastId: null });
 
     const result = await service.scan();
 
@@ -80,5 +105,28 @@ describe('DqgProducerService.scan() - nguồn quét phiếu kiểm', () => {
       where: { id: 2 },
       data: { lastCreatedAt: updatedAt, lastId: 'a1' },
     });
+  });
+
+  it('đã có con trỏ → quét từ (con trỏ − 2 phút), chỉ phiếu đã xác nhận', async () => {
+    const stored = new Date('2026-11-10T04:00:00Z');
+    const { prisma, service } = makeScan({ lastCreatedAt: stored, lastId: 'z' });
+
+    await service.scan();
+
+    const [args] = prisma.stockAdjustment.findMany.mock.calls[0] as [
+      { where: { status: string; updatedAt: { gte: Date } } },
+    ];
+    expect(args.where.status).toBe('CONFIRMED');
+    expect(args.where.updatedAt.gte).toEqual(new Date(stored.getTime() - 2 * 60_000));
+  });
+
+  it('rewindCursor lùi con trỏ id=2 (và id=1) về mốc', async () => {
+    const mark = new Date('2026-11-09T00:00:00Z');
+    const { tx, service } = makeScan({ lastCreatedAt: updatedAt, lastId: 'a1' });
+
+    await service.rewindCursor(mark);
+
+    expect(tx.dqgCursor.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { lastCreatedAt: mark, lastId: null } });
+    expect(tx.dqgCursor.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { lastCreatedAt: mark, lastId: null } });
   });
 });

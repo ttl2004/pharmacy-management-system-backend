@@ -474,7 +474,9 @@ export class AdjustmentService {
       const finalized = items.map((item) => {
         const batch = batchById.get(item.batchId);
         if (!batch) throw new Error(`Lô ${item.batchId} của phiếu điều chỉnh không còn tồn tại`);
-        return { ...item, unitCost: batch.importPrice };
+        // Kiểm kê: ghi luôn tồn lô lúc xác nhận (trước khi cộng chênh lệch) để gửi CSDL Dược đúng số thực tế.
+        const bookQuantity = head.type === AdjustmentType.STOCK_TAKE ? batch.quantityOnHand : null;
+        return { ...item, unitCost: batch.importPrice, bookQuantity };
       });
       await this.adjustments.freezeUnitCosts(tx, finalized, actorId);
 

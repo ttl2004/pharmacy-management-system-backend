@@ -84,6 +84,28 @@ interface LineInput {
   actualQuantity?: number;
 }
 
+/** Chứng từ điều chỉnh kho: đủ cho cả dựng phiếu kiểm (đọc một lần) lẫn ngữ cảnh các loại điều chỉnh khác. */
+const ADJUSTMENT_SELECT = {
+  code: true,
+  type: true,
+  status: true,
+  branchId: true,
+  reason: true,
+  confirmedAt: true,
+  items: {
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: {
+      batchId: true,
+      quantity: true,
+      unitCost: true,
+      systemQuantity: true,
+      actualQuantity: true,
+      bookQuantityAtConfirm: true,
+    },
+  },
+} satisfies Prisma.StockAdjustmentSelect;
+type AdjustmentDoc = Prisma.StockAdjustmentGetPayload<{ select: typeof ADJUSTMENT_SELECT }>;
+
 const sha256 = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const hashPayload = (payload: DqgPayload) => sha256(payload);
 
@@ -118,12 +140,13 @@ export class DqgPayloadBuilder {
       },
     });
     // Phiếu kiểm dựng từ dòng phiếu (kể cả khi không sinh movement vì mọi dòng khớp).
+    let adjustment: AdjustmentDoc | null = null;
     if (refType === 'STOCK_ADJUSTMENT') {
-      const take = await this.buildStockTake(branch, refId, movements);
-      if (take) return take;
+      adjustment = await this.prisma.stockAdjustment.findUnique({ where: { id: refId }, select: ADJUSTMENT_SELECT });
+      if (adjustment?.type === 'STOCK_TAKE') return this.buildStockTake(branch, adjustment, movements);
     }
     if (!movements.length) return [];
-    const doc = await this.loadContext(refType, refId);
+    const doc = await this.loadContext(refType, refId, adjustment);
     if (!doc) return [];
 
     const bySlot = new Map<string, typeof movements>();
@@ -245,60 +268,62 @@ export class DqgPayloadBuilder {
   }
 
   /**
-   * Phiếu kiểm kho (STOCK_TAKE) dựng từ `stock_adjustment_items`: ĐỦ mọi dòng đã kiểm, kể cả dòng khớp (quantity 0),
-   * `quantity` = thực tế − hệ thống (sandbox đối chiếu theo chênh lệch). Giá lấy theo movement ADJUST nếu có, không
-   * thì null (giá nhập lô). Không phải phiếu kiểm → null; chưa xác nhận / ngoài chi nhánh / trước lúc kết nối → [];
-   * phiếu đã xác nhận rồi bị huỷ → phiếu `payload` null (SKIPPED nếu chưa gửi).
+   * Phiếu kiểm kho (STOCK_TAKE): ĐỦ mọi dòng đã kiểm, kể cả dòng khớp (quantity 0); `quantity` = |thực tế − hệ thống|
+   * (API yêu cầu quantity ≥ 0; CSDL lấy tồn theo actual_quantity). Dòng có movement ADJUST (đi trước, theo thứ tự movement): hệ thống =
+   * balanceAfter − quantity của movement đầu, thực tế = balanceAfter của movement cuối, giá bình quân movement. Dòng
+   * khớp (nối sau, theo thứ tự dòng phiếu): hệ thống = tồn lô lúc xác nhận (`bookQuantityAtConfirm`, phiếu cũ thì lấy
+   * số lập nháp), giá = giá vốn đã chốt của dòng. Chưa xác nhận / ngoài chi nhánh / trước lúc kết nối → [].
    */
   private async buildStockTake(
     branch: DqgBranch,
-    refId: string,
+    adjustment: AdjustmentDoc,
     movements: MovementRow[],
-  ): Promise<DqgSlotBuild[] | null> {
-    const adjustment = await this.prisma.stockAdjustment.findUnique({
-      where: { id: refId },
-      select: {
-        code: true,
-        type: true,
-        status: true,
-        branchId: true,
-        reason: true,
-        confirmedAt: true,
-        items: {
-          orderBy: { createdAt: 'asc' },
-          select: { batchId: true, quantity: true, systemQuantity: true, actualQuantity: true },
-        },
-      },
-    });
-    if (!adjustment || adjustment.type !== 'STOCK_TAKE') return null;
+  ): Promise<DqgSlotBuild[]> {
     const { confirmedAt } = adjustment;
-    if (adjustment.branchId !== branch.id || !confirmedAt || confirmedAt < branch.connectedAt) return [];
-    if (adjustment.status !== 'CONFIRMED' && adjustment.status !== 'CANCELLED') return [];
+    if (adjustment.branchId !== branch.id || adjustment.status !== 'CONFIRMED' || !confirmedAt) return [];
+    // Có movement thì mốc kết nối đã lọc ở truy vấn movement; phiếu khớp hết không có movement → xét theo confirmedAt.
+    if (!movements.length && confirmedAt < branch.connectedAt) return [];
 
     const def = SLOTS.TAKE;
-    const build = { slot: 'TAKE', kind: def.kind, reason: def.reason, referenceNumber: adjustment.code };
-    if (adjustment.status === 'CANCELLED') return [{ ...build, payload: null, warnings: [] }];
-
-    const priceOf = new Map(this.netLines(movements, 1).map((line) => [line.batchId, line.price]));
     const warnings: string[] = [];
     const lines: LineInput[] = [];
+    const moved = new Map<string, MovementRow[]>();
+    for (const row of movements) moved.set(row.batchId, [...(moved.get(row.batchId) ?? []), row]);
+    const priceOf = new Map(this.netLines(movements, 1).map((line) => [line.batchId, line.price]));
+    for (const [batchId, rows] of moved) {
+      const system = rows[0].balanceAfter - rows[0].quantity;
+      const actual = rows[rows.length - 1].balanceAfter;
+      lines.push({
+        batchId,
+        quantity: Math.abs(actual - system),
+        price: priceOf.get(batchId) ?? null,
+        systemQuantity: system,
+        actualQuantity: actual,
+      });
+    }
     for (const item of adjustment.items) {
-      if (item.systemQuantity === null || item.actualQuantity === null) {
+      if (moved.has(item.batchId)) continue;
+      const system = item.bookQuantityAtConfirm ?? item.systemQuantity;
+      if (system === null || item.actualQuantity === null) {
         warnings.push(`Bỏ dòng lô ${item.batchId}: thiếu tồn hệ thống / tồn thực tế`);
         continue;
       }
+      const actual = system + item.quantity;
       lines.push({
         batchId: item.batchId,
-        quantity: item.actualQuantity - item.systemQuantity,
-        price: priceOf.get(item.batchId) ?? null,
-        systemQuantity: item.systemQuantity,
-        actualQuantity: item.actualQuantity,
+        quantity: Math.abs(actual - system),
+        price: item.unitCost,
+        systemQuantity: system,
+        actualQuantity: actual,
       });
     }
     const resolved = await this.resolveItems(lines);
     return [
       {
-        ...build,
+        slot: 'TAKE',
+        kind: def.kind,
+        reason: def.reason,
+        referenceNumber: adjustment.code,
         payload: resolved.items.length
           ? this.assemble(branch, def, {
               transactionDate: movements[0]?.createdAt ?? confirmedAt,
@@ -441,7 +466,11 @@ export class DqgPayloadBuilder {
   }
 
   /** Tra chứng từ gốc để biết mã, loại phiếu con của từng movement, ghi chú. Không có chứng từ → null. */
-  private async loadContext(refType: StockRefType, refId: string): Promise<DocContext | null> {
+  private async loadContext(
+    refType: StockRefType,
+    refId: string,
+    adjustmentDoc: AdjustmentDoc | null = null,
+  ): Promise<DocContext | null> {
     switch (refType) {
       case 'GOODS_RECEIPT': {
         const receipt = await this.prisma.goodsReceipt.findUnique({
@@ -495,18 +524,9 @@ export class DqgPayloadBuilder {
         };
       }
       case 'STOCK_ADJUSTMENT': {
-        const adjustment = await this.prisma.stockAdjustment.findUnique({
-          where: { id: refId },
-          select: {
-            code: true,
-            type: true,
-            reason: true,
-            items: {
-              orderBy: { createdAt: 'asc' },
-              select: { batchId: true, quantity: true, unitCost: true, systemQuantity: true, actualQuantity: true },
-            },
-          },
-        });
+        const adjustment =
+          adjustmentDoc ??
+          (await this.prisma.stockAdjustment.findUnique({ where: { id: refId }, select: ADJUSTMENT_SELECT }));
         if (!adjustment) return null;
         const signOfBatch = new Map(adjustment.items.map((item) => [item.batchId, item.quantity]));
         const ADJUST_SLOT = { STOCK_TAKE: 'TAKE', DISPOSE: 'DISPOSE', RETURN_TO_SUPPLIER: 'RETURN_OUT' } as const;

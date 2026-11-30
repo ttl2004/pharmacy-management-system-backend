@@ -27,6 +27,19 @@ const INCREMENTAL_CRON = '0 0 1 * * *';
 const FULL_CRON = '0 0 2 * * 0';
 
 /**
+ * Hợp trang đã xong từ cột `donePages` và từ bảng tạm (đợt cũ chưa có cột, hoặc cột mới chỉ có trang tải sau).
+ * `derived` = bảng tạm bổ sung thêm trang so với cột → cần ghi lại cột cho đủ.
+ */
+export function mergeDonePages(
+  column: readonly number[],
+  staged: readonly number[],
+): { pages: number[]; derived: boolean } {
+  const all = new Set(column);
+  for (const page of staged) all.add(page);
+  return { pages: [...all].sort((a, b) => a - b), derived: all.size > new Set(column).size };
+}
+
+/**
  * Worker đồng bộ CSDL Dược chạy nền: mỗi 10 s nhặt run QUEUED (hoặc run treo, `heartbeatAt` cũ hơn 5 phút) rồi chạy
  * đủ các bước danh mục phụ → tải các trang → áp vào `drugs`. Một instance BE: cờ trong process + câu `UPDATE … RETURNING`
  * có điều kiện để giành run. Lịch tự động (01:00 INCREMENTAL, 02:00 Chủ nhật FULL) luôn được đăng ký, mỗi lần nổ đọc
@@ -131,8 +144,10 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     this.logger.log(`Bắt đầu run đồng bộ ${initial.kind} ${runId}`);
     const warnings = new WarningSink(Array.isArray(initial.warnings) ? initial.warnings.map(String) : []);
     // Làm mới heartbeat đều đặn cả khi một bước dài (danh mục phụ, giai đoạn cuối) không chạm run.
+    // Giữ promise lần heartbeat gần nhất để đợi nó xong trước khi ghi `heartbeatAt = NULL` (tránh ghi đè muộn).
+    let lastBeat: Promise<unknown> = Promise.resolve();
     const timer = setInterval(() => {
-      void this.prisma.drugSyncRun
+      lastBeat = this.prisma.drugSyncRun
         .updateMany({
           where: { id: runId, status: { in: ['FETCHING', 'APPLYING'] } },
           data: { heartbeatAt: new Date() },
@@ -187,32 +202,51 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       // Dừng timer ngay để heartbeat không ghi đè trong lúc dọn dẹp chậm bên dưới.
       clearInterval(timer);
       if (error instanceof RunInterruptedError) {
-        const current = await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } });
-        // Lưu lại các cảnh báo đã gom tới thời điểm dừng/tạm dừng.
-        await this.prisma.drugSyncRun
-          .updateMany({ where: { id: runId }, data: { warnings: warnings.toArray() } })
-          .catch(() => undefined);
-        if (current?.status === 'PAUSED') {
-          // Giữ bảng tạm để tiếp tục đúng chỗ.
-          this.logger.log(`Run đồng bộ ${runId} đã tạm dừng`);
-          if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
-        } else if (current && RUNNING_STATUSES.includes(current.status)) {
-          // Người dùng đã bấm Tiếp tục trong lúc worker còn đang thoát: giữ bảng tạm, để lượt poll sau nhặt lại ngay.
-          this.logger.log(`Run đồng bộ ${runId} đã được tiếp tục trong lúc dừng, chờ nhặt lại`);
-          await this.prisma.drugSyncRun
-            .updateMany({ where: { id: runId, status: { in: ['FETCHING', 'APPLYING'] } }, data: { heartbeatAt: null } })
-            .catch(() => undefined);
-        } else {
-          this.logger.log(`Run đồng bộ ${runId} đã bị huỷ`);
-          await this.clearStaging(runId);
-          if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
-        }
+        await this.settleInterrupted(runId, initial.kind, warnings, lastBeat);
       } else {
         await this.markFailed(runId, error, warnings);
         if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
       }
     } finally {
       clearInterval(timer);
+    }
+  }
+
+  /** Run bị huỷ/tạm dừng giữa chừng: tuỳ trạng thái thật mà giữ hoặc dọn bảng tạm. */
+  async settleInterrupted(
+    runId: string,
+    kind: DrugSyncKind,
+    warnings: WarningSink,
+    lastBeat: Promise<unknown> = Promise.resolve(),
+  ): Promise<void> {
+    const current = await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } });
+    // Lưu lại các cảnh báo đã gom tới thời điểm dừng/tạm dừng.
+    await this.prisma.drugSyncRun
+      .updateMany({ where: { id: runId }, data: { warnings: warnings.toArray() } })
+      .catch(() => undefined);
+    let status = current?.status;
+    if (status && RUNNING_STATUSES.includes(status)) {
+      // Người dùng đã bấm Tiếp tục trong lúc worker còn đang thoát: giữ bảng tạm, để lượt poll sau nhặt lại ngay.
+      await lastBeat.catch(() => undefined);
+      const { count } = await this.prisma.drugSyncRun
+        .updateMany({ where: { id: runId, status: { in: ['FETCHING', 'APPLYING'] } }, data: { heartbeatAt: null } })
+        .catch(() => ({ count: 1 }));
+      if (count) {
+        this.logger.log(`Run đồng bộ ${runId} đã được tiếp tục trong lúc dừng, chờ nhặt lại`);
+        return;
+      }
+      // Trạng thái đổi tiếp (huỷ/tạm dừng) giữa hai câu lệnh: đọc lại để xử lý đúng.
+      status = (await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } }))?.status;
+      if (status && RUNNING_STATUSES.includes(status)) return;
+    }
+    if (status === 'PAUSED') {
+      // Giữ bảng tạm để tiếp tục đúng chỗ.
+      this.logger.log(`Run đồng bộ ${runId} đã tạm dừng`);
+      if (kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
+    } else {
+      this.logger.log(`Run đồng bộ ${runId} đã bị huỷ`);
+      await this.clearStaging(runId);
+      if (kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
     }
   }
 
@@ -320,12 +354,20 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     const { run, warnings } = ctx;
     const filter = await this.resolveFilter(run, warnings);
     // Trang đã xong lấy từ cột `donePages`; run cũ (chưa có cột này) thì suy từ bảng tạm.
-    const donePages = new Set(run.donePages);
-    if (donePages.size === 0) {
-      const staged = await this.prisma.drugSyncItem.groupBy({ by: ['page'], where: { runId: run.id } });
-      for (const row of staged) donePages.add(row.page);
-    }
-    await this.prisma.drugSyncRun.updateMany({ where: { id: run.id }, data: { pagesDone: donePages.size } });
+    // Luôn hợp cả bảng tạm: đợt cũ có cột rỗng/thiếu trang; thiếu thì ghi luôn tập đầy đủ vào cột cho lần sau.
+    const staged = await this.prisma.drugSyncItem.groupBy({ by: ['page'], where: { runId: run.id } });
+    const merged = mergeDonePages(
+      run.donePages,
+      staged.map((row) => row.page),
+    );
+    const donePages = new Set(merged.pages);
+    await this.prisma.drugSyncRun.updateMany({
+      where: { id: run.id },
+      data: {
+        pagesDone: run.pagesTotal > 0 ? Math.min(donePages.size, run.pagesTotal) : donePages.size,
+        ...(merged.derived ? { donePages: { set: merged.pages } } : {}),
+      },
+    });
     // Nếu đang tiếp tục từ đợt từng tải staging mà chưa ghi (phiên bản cũ), áp ngay phần đó trước khi tải trang mới.
     if (donePages.size > 0) await this.apply.applyUnrecorded(ctx, lookups.unitCodes, unknownUnits);
 
@@ -482,11 +524,13 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
           await this.apply.applyStagedRows(tx, ctx, replaced, lookups.unitCodes, unknownUnits, { recordItems: false });
         }
 
+        // Trang đã có trong cột (ghi lại sau lỗi/tải trùng) thì không đẩy thêm và không cộng pagesDone.
+        const stored = await tx.drugSyncRun.findUnique({ where: { id: run.id }, select: { donePages: true } });
+        const already = stored?.donePages.includes(page) ?? false;
         const { count: updated } = await tx.drugSyncRun.updateMany({
           where: { id: run.id, status: 'FETCHING' },
           data: {
-            pagesDone: { increment: 1 },
-            donePages: { push: page },
+            ...(already ? {} : { pagesDone: { increment: 1 }, donePages: { push: page } }),
             duplicates: { increment: duplicates },
             inserted: { increment: stats.inserted },
             updated: { increment: stats.updated },
@@ -514,12 +558,17 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     const message = error instanceof Error ? error.message : String(error);
     this.logger.error(`Run đồng bộ ${runId} thất bại: ${message}`, error instanceof Error ? error.stack : undefined);
     // Giữ bảng tạm để xem/resume thủ công; chỉ đổi trạng thái khi run còn chạy (không đè CANCELLED).
-    await this.prisma.drugSyncRun
+    const result = await this.prisma.drugSyncRun
       .updateMany({
         where: { id: runId, status: { in: ['QUEUED', 'FETCHING', 'APPLYING'] } },
         data: { status: 'FAILED', error: message.slice(0, 2000), finishedAt: new Date(), warnings: warnings.toArray() },
       })
-      .catch(() => undefined);
+      .catch(() => null);
+    if (result?.count !== 0) return;
+    // Run đã bị huỷ/kết thúc từ ngoài trong lúc lỗi: dọn bảng tạm (PAUSED/FAILED/đang chạy lại thì giữ).
+    const status = (await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } }))
+      ?.status;
+    if (!status || status === 'CANCELLED' || status === 'SUCCEEDED') await this.clearStaging(runId);
   }
 
   private async clearStaging(runId: string): Promise<void> {

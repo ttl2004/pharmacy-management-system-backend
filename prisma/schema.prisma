@@ -1802,6 +1802,8 @@ model DrugSyncRun {
   conflictsNew        Int             @default(0)
   conflictsCarried    Int             @default(0)
   conflictsAutoClosed Int             @default(0)
+  /// Các trang thuốc đã ghi xong (cập nhật cùng transaction ghi trang) để tiếp tục không đếm trùng.
+  donePages           Int[]           @default([])
 
   parent DrugSyncRun?  @relation("DrugSyncRunParent", fields: [parentRunId], references: [id], onDelete: Cascade)
   children DrugSyncRun[] @relation("DrugSyncRunParent")
@@ -1836,6 +1838,7 @@ model DrugSyncRunItem {
 
   @@index([runId, action, id])
   @@index([runId, id])
+  @@index([runId, code])
   @@map("drug_sync_run_items")
 }
 

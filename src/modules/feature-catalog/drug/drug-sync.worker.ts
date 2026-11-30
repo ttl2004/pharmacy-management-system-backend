@@ -8,7 +8,7 @@ import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { actorIdOfRun, ApplyContext, auditActorOfRun, DrugSyncApplyService } from './drug-sync-apply.service';
-import { DrugSyncRunService, OPEN_STATUSES } from './drug-sync-run.service';
+import { DrugSyncRunService, OPEN_STATUSES, RUNNING_STATUSES } from './drug-sync-run.service';
 import {
   CSDL_DUOC_PAGE_SIZE as DRUG_PAGE_SIZE,
   CsdlDuocCatalogClient,
@@ -17,11 +17,10 @@ import {
 } from 'src/providers/csdl-duoc/csdl-duoc-catalog.client';
 import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
 import { betterDuplicate, CODE_MAX_LENGTH, hashSourceDrug, mapSourceDrug, StagedDrug } from './drug-sync.mapper';
-import { RunInterruptedError, WarningSink } from './drug-sync.shared';
+import { RunInterruptedError, STALE_HEARTBEAT_MINUTES, WarningSink } from './drug-sync.shared';
 import { NationalCatalogSyncService, NationalLookups, NationalSyncOutcome } from './national-catalog-sync.service';
 
 const TZ = 'Asia/Ho_Chi_Minh';
-const STALE_HEARTBEAT_MINUTES = 5;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const DAY_MS = 86_400_000;
 const INCREMENTAL_CRON = '0 0 1 * * *';
@@ -185,6 +184,8 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       await this.clearStaging(runId);
       this.logger.log(`Run đồng bộ ${initial.kind} ${runId} thành công`);
     } catch (error) {
+      // Dừng timer ngay để heartbeat không ghi đè trong lúc dọn dẹp chậm bên dưới.
+      clearInterval(timer);
       if (error instanceof RunInterruptedError) {
         const current = await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } });
         // Lưu lại các cảnh báo đã gom tới thời điểm dừng/tạm dừng.
@@ -194,11 +195,18 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
         if (current?.status === 'PAUSED') {
           // Giữ bảng tạm để tiếp tục đúng chỗ.
           this.logger.log(`Run đồng bộ ${runId} đã tạm dừng`);
+          if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
+        } else if (current && RUNNING_STATUSES.includes(current.status)) {
+          // Người dùng đã bấm Tiếp tục trong lúc worker còn đang thoát: giữ bảng tạm, để lượt poll sau nhặt lại ngay.
+          this.logger.log(`Run đồng bộ ${runId} đã được tiếp tục trong lúc dừng, chờ nhặt lại`);
+          await this.prisma.drugSyncRun
+            .updateMany({ where: { id: runId, status: { in: ['FETCHING', 'APPLYING'] } }, data: { heartbeatAt: null } })
+            .catch(() => undefined);
         } else {
           this.logger.log(`Run đồng bộ ${runId} đã bị huỷ`);
           await this.clearStaging(runId);
+          if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
         }
-        if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
       } else {
         await this.markFailed(runId, error, warnings);
         if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
@@ -311,8 +319,12 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
   ): Promise<void> {
     const { run, warnings } = ctx;
     const filter = await this.resolveFilter(run, warnings);
-    const staged = await this.prisma.drugSyncItem.groupBy({ by: ['page'], where: { runId: run.id } });
-    const donePages = new Set(staged.map((row) => row.page));
+    // Trang đã xong lấy từ cột `donePages`; run cũ (chưa có cột này) thì suy từ bảng tạm.
+    const donePages = new Set(run.donePages);
+    if (donePages.size === 0) {
+      const staged = await this.prisma.drugSyncItem.groupBy({ by: ['page'], where: { runId: run.id } });
+      for (const row of staged) donePages.add(row.page);
+    }
     await this.prisma.drugSyncRun.updateMany({ where: { id: run.id }, data: { pagesDone: donePages.size } });
     // Nếu đang tiếp tục từ đợt từng tải staging mà chưa ghi (phiên bản cũ), áp ngay phần đó trước khi tải trang mới.
     if (donePages.size > 0) await this.apply.applyUnrecorded(ctx, lookups.unitCodes, unknownUnits);
@@ -474,6 +486,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
           where: { id: run.id, status: 'FETCHING' },
           data: {
             pagesDone: { increment: 1 },
+            donePages: { push: page },
             duplicates: { increment: duplicates },
             inserted: { increment: stats.inserted },
             updated: { increment: stats.updated },

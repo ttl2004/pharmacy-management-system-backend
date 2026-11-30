@@ -7,6 +7,7 @@ import { ErrorCode } from 'src/common/types/error-code';
 import { DqgRuntimeSettingsService } from 'src/providers/csdl-duoc/dqg-runtime-settings.service';
 import { DRUG_FIELD_LABELS } from '../drug-conflict/drug-conflict.constants';
 import { DrugSyncApplyService } from './drug-sync-apply.service';
+import { STALE_HEARTBEAT_MINUTES } from './drug-sync.shared';
 import { CreateDrugSyncRequest, DrugSyncRunItemsQuery, DrugSyncRunsQuery } from './dtos/drug-sync.request';
 
 /** Run đang chạy: chặn duyệt xung đột. */
@@ -32,12 +33,13 @@ export function findLatestDrugRun(client: Client): Promise<DrugSyncRun | null> {
 }
 
 /** `DrugSyncRun` theo hợp đồng API: bỏ cột nội bộ, `warnings` là mảng chuỗi. */
-export type DrugSyncRunView = Omit<DrugSyncRun, 'warnings' | 'heartbeatAt' | 'applyCursor'> & { warnings: string[] };
+export type DrugSyncRunView = Omit<DrugSyncRun, 'warnings' | 'heartbeatAt' | 'applyCursor' | 'donePages'> & { warnings: string[] };
 
 export function toRunView(run: DrugSyncRun): DrugSyncRunView {
   const view: Partial<DrugSyncRun> = { ...run };
   delete view.heartbeatAt;
   delete view.applyCursor;
+  delete view.donePages;
   return {
     ...(view as Omit<DrugSyncRunView, 'warnings'>),
     warnings: Array.isArray(run.warnings) ? run.warnings.map(String) : [],
@@ -288,7 +290,7 @@ export class DrugSyncRunService {
 
   /**
    * Dừng hẳn run chưa kết thúc (kể cả tạm dừng): đặt CANCELLED. Run đang chạy thì worker thấy ở lần kiểm kế tiếp, xoá
-   * bảng tạm và chốt xung đột; run không có worker (PAUSED/QUEUED) thì làm luôn tại đây. Run đã kết thúc trả nguyên trạng.
+   * bảng tạm; run không có worker sống (PAUSED/QUEUED/heartbeat quá hạn) thì dọn luôn tại đây. Xung đột luôn được chốt. Run đã kết thúc trả nguyên trạng.
    */
   async cancel(id: string) {
     const run = await this.findOrThrow(id);
@@ -303,10 +305,14 @@ export class DrugSyncRunService {
         where: { parentRunId: id, status: { in: OPEN_STATUSES } },
         data: { status: 'CANCELLED', finishedAt },
       });
-      if (run.status === 'PAUSED' || run.status === 'QUEUED') {
-        await this.prisma.drugSyncItem.deleteMany({ where: { runId: id } });
-        if (run.kind !== 'UNITS') await this.apply.snapshotQuietly(id);
-      }
+      // Worker còn sống (heartbeat mới) thì để worker tự dọn bảng tạm; không thì dọn tại đây.
+      const workerAlive =
+        (run.status === 'FETCHING' || run.status === 'APPLYING') &&
+        !!run.heartbeatAt &&
+        Date.now() - run.heartbeatAt.getTime() < STALE_HEARTBEAT_MINUTES * 60_000;
+      if (!workerAlive) await this.prisma.drugSyncItem.deleteMany({ where: { runId: id } });
+      // Chốt xung đột (idempotent): worker đang thoát cũng chốt lại, kết quả như nhau.
+      if (run.kind !== 'UNITS') await this.apply.snapshotQuietly(id);
     }
     return this.get(id);
   }

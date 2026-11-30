@@ -5,6 +5,9 @@ export class RunInterruptedError extends Error {
   }
 }
 
+/** Heartbeat cũ hơn ngưỡng này (phút) thì coi worker đã chết/treo (dùng ở `claim()` và khi dừng run). */
+export const STALE_HEARTBEAT_MINUTES = 5;
+
 /** Số dòng cảnh báo tối đa lưu trong `drug_sync_runs.warnings`. */
 export const MAX_WARNINGS = 200;
 

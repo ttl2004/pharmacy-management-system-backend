@@ -12,6 +12,8 @@ const SCAN_PAGE = 2000;
 const SETTLE_MS = 30_000;
 const OVERLAP_MS = 2 * 60_000;
 const CURSOR_ID = 1;
+/** Con trỏ quét phiếu kiểm kho theo `updatedAt` (phiếu khớp hết không sinh movement nên sổ kho không thấy). */
+const TAKE_CURSOR_ID = 2;
 const SCAN_LOCK_KEY = 'dqg-scan';
 const SCAN_TX_TIMEOUT_MS = 10 * 60_000;
 
@@ -34,6 +36,13 @@ interface ScanRow {
   branchId: string;
   refType: StockRefType;
   refId: string;
+}
+
+interface TakeScanRow {
+  id: string;
+  updatedAt: Date | null;
+  branchId: string;
+  confirmedAt: Date | null;
 }
 
 export interface DqgScanResult {
@@ -82,9 +91,11 @@ export class DqgProducerService {
     await this.prisma.$transaction(
       async (tx) => {
         await lockAdvisoryKeys(tx, [SCAN_LOCK_KEY]);
-        const cursor = await tx.dqgCursor.upsert({ where: { id: CURSOR_ID }, create: {}, update: {} });
-        if (cursor.lastCreatedAt && cursor.lastCreatedAt > mark) {
-          await tx.dqgCursor.update({ where: { id: CURSOR_ID }, data: { lastCreatedAt: mark, lastId: null } });
+        for (const id of [CURSOR_ID, TAKE_CURSOR_ID]) {
+          const cursor = await tx.dqgCursor.upsert({ where: { id }, create: { id }, update: {} });
+          if (cursor.lastCreatedAt && cursor.lastCreatedAt > mark) {
+            await tx.dqgCursor.update({ where: { id }, data: { lastCreatedAt: mark, lastId: null } });
+          }
         }
       },
       { timeout: SCAN_TX_TIMEOUT_MS, maxWait: SCAN_TX_TIMEOUT_MS },
@@ -144,8 +155,65 @@ export class DqgProducerService {
       result.groups += groups.size;
       if (rows.length < SCAN_PAGE) break;
     }
+    await this.scanStockTakes(tx, branches, upper, result);
     if (result.groups) this.logger.log(`Quét sổ kho: ${result.movements} movement, ${result.groups} chứng từ`);
     return result;
+  }
+
+  /**
+   * Nguồn quét thứ hai: phiếu kiểm kho đã xác nhận/huỷ theo `updatedAt` (con trỏ riêng id=2, cùng SETTLE_MS/OVERLAP_MS).
+   * Phiếu mọi dòng khớp không có movement nào nên chỉ phát hiện được từ đây; phiếu có movement thì dựng lại giống nhau.
+   */
+  private async scanStockTakes(
+    tx: Prisma.TransactionClient,
+    branches: Map<string, DqgBranch>,
+    upper: Date,
+    result: DqgScanResult,
+  ): Promise<void> {
+    const cursor = await tx.dqgCursor.upsert({
+      where: { id: TAKE_CURSOR_ID },
+      create: { id: TAKE_CURSOR_ID },
+      update: {},
+    });
+    let stored = cursor.lastCreatedAt ? { at: cursor.lastCreatedAt, id: cursor.lastId } : null;
+    const earliest = Math.min(...[...branches.values()].map((b) => b.connectedAt.getTime()));
+    const from = new Date(Math.max(earliest, stored ? stored.at.getTime() - OVERLAP_MS : earliest));
+    let page: { at: Date; id: string } | null = null;
+
+    for (;;) {
+      const rows: TakeScanRow[] = await this.prisma.stockAdjustment.findMany({
+        where: {
+          branchId: { in: [...branches.keys()] },
+          type: 'STOCK_TAKE',
+          status: { in: ['CONFIRMED', 'CANCELLED'] },
+          confirmedAt: { not: null },
+          updatedAt: { gte: from, lt: upper },
+          ...(page ? { OR: [{ updatedAt: { gt: page.at } }, { updatedAt: page.at, id: { gt: page.id } }] } : {}),
+        },
+        orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+        take: SCAN_PAGE,
+        select: { id: true, updatedAt: true, branchId: true, confirmedAt: true },
+      });
+      if (!rows.length) break;
+
+      for (const row of rows) {
+        const branch = branches.get(row.branchId)!;
+        if (row.confirmedAt! < branch.connectedAt) continue;
+        await this.refreshGroup(branch, 'STOCK_ADJUSTMENT', row.id);
+        result.groups++;
+      }
+
+      const tail = rows[rows.length - 1];
+      const at = tail.updatedAt!;
+      page = { at, id: tail.id };
+      const ahead =
+        !stored || at > stored.at || (at.getTime() === stored.at.getTime() && (!stored.id || tail.id > stored.id));
+      if (ahead) {
+        stored = { at, id: tail.id };
+        await tx.dqgCursor.update({ where: { id: TAKE_CURSOR_ID }, data: { lastCreatedAt: at, lastId: tail.id } });
+      }
+      if (rows.length < SCAN_PAGE) break;
+    }
   }
 
   /** Dựng lại các phiếu của một chứng từ gốc rồi đồng bộ vào hàng đợi. Idempotent (so sánh `payloadHash`). */

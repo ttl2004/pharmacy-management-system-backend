@@ -117,6 +117,11 @@ export class DqgPayloadBuilder {
         branchId: true,
       },
     });
+    // Phiếu kiểm dựng từ dòng phiếu (kể cả khi không sinh movement vì mọi dòng khớp).
+    if (refType === 'STOCK_ADJUSTMENT') {
+      const take = await this.buildStockTake(branch, refId, movements);
+      if (take) return take;
+    }
     if (!movements.length) return [];
     const doc = await this.loadContext(refType, refId);
     if (!doc) return [];
@@ -160,10 +165,6 @@ export class DqgPayloadBuilder {
         });
       };
 
-      if (slot === 'TAKE') {
-        await emit(def, slot, referenceNumber, this.takeLines(rows), rows[0].createdAt, note);
-        continue;
-      }
       // Ròng theo lô: dương → phiếu của slot (dòng 0 / âm bị bỏ: sandbox từ chối quantity 0, không tạo phiếu bù).
       const lines = this.netLines(rows, def.direction);
       await emit(
@@ -244,31 +245,71 @@ export class DqgPayloadBuilder {
   }
 
   /**
-   * Phiếu kiểm kho dựng từ movement ADJUST của phiếu: tồn hệ thống = balanceAfter − quantity (của movement đầu), thực tế
-   * = balanceAfter (của movement cuối), `quantity` = thực tế − hệ thống (sandbox đối chiếu theo chênh lệch). Gom theo lô.
+   * Phiếu kiểm kho (STOCK_TAKE) dựng từ `stock_adjustment_items`: ĐỦ mọi dòng đã kiểm, kể cả dòng khớp (quantity 0),
+   * `quantity` = thực tế − hệ thống (sandbox đối chiếu theo chênh lệch). Giá lấy theo movement ADJUST nếu có, không
+   * thì null (giá nhập lô). Không phải phiếu kiểm → null; chưa xác nhận / ngoài chi nhánh / trước lúc kết nối → [];
+   * phiếu đã xác nhận rồi bị huỷ → phiếu `payload` null (SKIPPED nếu chưa gửi).
    */
-  private takeLines(rows: MovementRow[]): LineInput[] {
-    const byBatch = new Map<string, { first: MovementRow; last: MovementRow; value: number; weight: number }>();
-    for (const row of rows) {
-      const acc = byBatch.get(row.batchId) ?? { first: row, last: row, value: 0, weight: 0 };
-      acc.last = row;
-      if (row.unitCost !== null) {
-        acc.value += row.unitCost * Math.abs(row.quantity);
-        acc.weight += Math.abs(row.quantity);
-      }
-      byBatch.set(row.batchId, acc);
-    }
-    return [...byBatch].map(([batchId, acc]) => {
-      const system = acc.first.balanceAfter - acc.first.quantity;
-      const actual = acc.last.balanceAfter;
-      return {
-        batchId,
-        quantity: actual - system,
-        price: acc.weight ? round2(acc.value / acc.weight) : null,
-        systemQuantity: system,
-        actualQuantity: actual,
-      };
+  private async buildStockTake(
+    branch: DqgBranch,
+    refId: string,
+    movements: MovementRow[],
+  ): Promise<DqgSlotBuild[] | null> {
+    const adjustment = await this.prisma.stockAdjustment.findUnique({
+      where: { id: refId },
+      select: {
+        code: true,
+        type: true,
+        status: true,
+        branchId: true,
+        reason: true,
+        confirmedAt: true,
+        items: {
+          orderBy: { createdAt: 'asc' },
+          select: { batchId: true, quantity: true, systemQuantity: true, actualQuantity: true },
+        },
+      },
     });
+    if (!adjustment || adjustment.type !== 'STOCK_TAKE') return null;
+    const { confirmedAt } = adjustment;
+    if (adjustment.branchId !== branch.id || !confirmedAt || confirmedAt < branch.connectedAt) return [];
+    if (adjustment.status !== 'CONFIRMED' && adjustment.status !== 'CANCELLED') return [];
+
+    const def = SLOTS.TAKE;
+    const build = { slot: 'TAKE', kind: def.kind, reason: def.reason, referenceNumber: adjustment.code };
+    if (adjustment.status === 'CANCELLED') return [{ ...build, payload: null, warnings: [] }];
+
+    const priceOf = new Map(this.netLines(movements, 1).map((line) => [line.batchId, line.price]));
+    const warnings: string[] = [];
+    const lines: LineInput[] = [];
+    for (const item of adjustment.items) {
+      if (item.systemQuantity === null || item.actualQuantity === null) {
+        warnings.push(`Bỏ dòng lô ${item.batchId}: thiếu tồn hệ thống / tồn thực tế`);
+        continue;
+      }
+      lines.push({
+        batchId: item.batchId,
+        quantity: item.actualQuantity - item.systemQuantity,
+        price: priceOf.get(item.batchId) ?? null,
+        systemQuantity: item.systemQuantity,
+        actualQuantity: item.actualQuantity,
+      });
+    }
+    const resolved = await this.resolveItems(lines);
+    return [
+      {
+        ...build,
+        payload: resolved.items.length
+          ? this.assemble(branch, def, {
+              transactionDate: movements[0]?.createdAt ?? confirmedAt,
+              referenceNumber: adjustment.code,
+              note: adjustment.reason?.slice(0, 500),
+              items: resolved.items,
+            })
+          : null,
+        warnings: [...warnings, ...resolved.warnings],
+      },
+    ];
   }
 
   /** Tổng ròng theo lô (theo chiều của phiếu, có thể âm hoặc 0), giá = bình quân gia quyền các movement có giá vốn. */

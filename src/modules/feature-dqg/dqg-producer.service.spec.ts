@@ -46,24 +46,41 @@ describe('DqgProducerService.refreshGroup() - phiếu kiểm kho', () => {
     });
   });
 
-  it.each(['ACCEPTED', 'COMPLETED', 'SENDING'])(
-    'phiếu kiểm đã %s, dựng lại hash khác → giữ nguyên, không reset PENDING, không dirty',
-    async (status) => {
-      const payload = { transaction_date: '2026-11-10T12:00:00', reference_number: 'DCK000001', items: [] };
-      const { prisma, service } = make([{ ...slot, payload }], {
-        id: 's1',
-        status,
-        payloadHash: 'hash-cu',
-        dirty: false,
-        referenceNumber: 'DCK000001',
-        refType: 'STOCK_ADJUSTMENT',
-        refId: 'a1',
-      });
-      await service.refreshGroup(branch, 'STOCK_ADJUSTMENT', 'a1');
-      expect(prisma.dqgSubmission.updateMany).not.toHaveBeenCalled();
-      expect(prisma.dqgSubmission.create).not.toHaveBeenCalled();
-    },
-  );
+  const sent = (status: string) => ({
+    id: 's1',
+    status,
+    payloadHash: 'hash-cu',
+    dirty: false,
+    referenceNumber: 'DCK000001',
+    refType: 'STOCK_ADJUSTMENT',
+    refId: 'a1',
+  });
+  const newPayload = { transaction_date: '2026-11-10T12:00:00', reference_number: 'DCK000001', items: [] };
+
+  it('phiếu kiểm đã COMPLETED, dựng lại hash khác → giữ nguyên, không reset PENDING, không dirty', async () => {
+    const { prisma, service } = make([{ ...slot, payload: newPayload }], sent('COMPLETED'));
+    await service.refreshGroup(branch, 'STOCK_ADJUSTMENT', 'a1');
+    expect(prisma.dqgSubmission.updateMany).not.toHaveBeenCalled();
+    expect(prisma.dqgSubmission.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['SENDING', 'ACCEPTED'])('phiếu kiểm đang %s, hash khác → đánh dirty (chờ có kết quả)', async (status) => {
+    const { prisma, service } = make([{ ...slot, payload: newPayload }], sent(status));
+    await service.refreshGroup(branch, 'STOCK_ADJUSTMENT', 'a1');
+    expect(prisma.dqgSubmission.updateMany).toHaveBeenCalledWith({
+      where: { id: 's1', status: { in: ['SENDING', 'ACCEPTED'] } },
+      data: { dirty: true },
+    });
+  });
+
+  it.each(['REJECTED', 'ERROR', 'FAILED'])('phiếu kiểm %s, hash khác → dựng lại, reset PENDING', async (status) => {
+    const { prisma, service } = make([{ ...slot, payload: newPayload }], sent(status));
+    await service.refreshGroup(branch, 'STOCK_ADJUSTMENT', 'a1');
+    expect(prisma.dqgSubmission.updateMany).toHaveBeenCalledWith({
+      where: { id: 's1', status },
+      data: expect.objectContaining({ status: 'PENDING', transactionId: null, attempts: 0 }) as unknown,
+    });
+  });
 });
 
 describe('DqgProducerService.scan() - nguồn quét phiếu kiểm', () => {

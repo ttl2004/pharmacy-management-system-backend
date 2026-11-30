@@ -282,11 +282,10 @@ export class DqgProducerService {
         }
       }
 
-      // Phiếu kiểm kho đã xác nhận không sửa/huỷ được: hash chỉ đổi khi builder đổi, không gửi lại (tránh gửi trùng).
-      if (build.kind === 'STOCK_TAKING' && !UNSENT.includes(existing.status) && existing.payloadHash !== payloadHash) {
-        this.logger.warn(
-          `Phiếu kiểm ${existing.referenceNumber} đã gửi (${existing.status}) nhưng payload dựng lại khác, giữ nguyên`,
-        );
+      // Phiếu kiểm kho đã xác nhận không sửa/huỷ được nên hash chỉ đổi khi builder đổi: phiếu đã COMPLETED thì không
+      // gửi lại (tránh gửi trùng). Đang gửi → dirty; bị từ chối/lỗi → dựng lại và gửi lại như phiếu khác.
+      if (build.kind === 'STOCK_TAKING' && existing.status === 'COMPLETED' && existing.payloadHash !== payloadHash) {
+        this.logger.warn(`Phiếu kiểm ${existing.referenceNumber} đã hoàn tất nhưng payload dựng lại khác, giữ nguyên`);
         return;
       }
       // Chứng từ đã gửi bị cấm sửa/huỷ (DqgDocumentGuard); gặp dữ liệu cũ ròng 0 thì chỉ cảnh báo, không tạo phiếu bù.

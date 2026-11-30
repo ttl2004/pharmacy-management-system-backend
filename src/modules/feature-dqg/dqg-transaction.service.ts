@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { DqgSubmission, DqgSubmissionKind, Prisma } from '@prisma/client';
+import { AdjustmentType, DqgSubmission, DqgSubmissionKind, Prisma, StockRefType } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
+import { todayInVietnam } from 'src/common/utils/date-only.util';
 import {
   isInBranchScope,
   resolveBranchScope,
@@ -34,6 +35,27 @@ const KIND_OF_DOC_TYPE: Record<DqgDocType, DqgSubmissionKind> = {
 const BRANCH_SELECT = { select: { name: true } } as const;
 
 type Row = DqgSubmission & { branch: { name: string } };
+
+export type DqgDocScreen =
+  'sales_order' | 'goods_receipt' | 'purchase_return' | 'stock_count' | 'disposal' | 'internal_use' | 'stock_transfer';
+
+/** Thông tin để FE mở màn chi tiết của chứng từ gốc (FE tự kiểm quyền màn đích). */
+export interface DqgDocLink {
+  screen: DqgDocScreen;
+  /** Id chứng từ gốc (refId). */
+  id: string;
+  /** Mã thật của chứng từ (không hậu tố -NHAN/-NH…). */
+  code: string;
+  /** YYYY-MM-DD giờ VN, đúng cột ngày mà bộ lọc from/to của danh sách màn đó dùng. */
+  date: string;
+}
+
+const SCREEN_OF_ADJUSTMENT: Record<AdjustmentType, DqgDocScreen> = {
+  STOCK_TAKE: 'stock_count',
+  DISPOSE: 'disposal',
+  RETURN_TO_SUPPLIER: 'purchase_return',
+  OTHER: 'internal_use',
+};
 
 /** Điều kiện lọc theo `DqgTxStatus` của FE (ACCEPTED tách `accepted`/`processing` theo đã được hỏi trạng thái chưa). */
 function statusWhere(status: DqgTxStatus): Prisma.DqgSubmissionWhereInput {
@@ -135,8 +157,9 @@ export class DqgTransactionService {
       }),
       this.prisma.dqgSubmission.count({ where }),
     ]);
+    const links = await this.docLinksOf(rows);
     return {
-      hits: rows.map((row) => this.toDto(row as Row, false)),
+      hits: rows.map((row) => this.toDto(row as Row, false, links)),
       total,
       page: query.page,
       totalPages: Math.ceil(total / query.limit),
@@ -145,7 +168,8 @@ export class DqgTransactionService {
   }
 
   async detail(id: string, actor: RequestActor) {
-    return this.toDto(await this.load(id, actor), this.seesPayload(actor));
+    const row = await this.load(id, actor);
+    return this.toDto(row, this.seesPayload(actor), await this.docLinksOf([row]));
   }
 
   /** Gửi một phiếu (chưa gửi / FAILED / REJECTED / ERROR / ACCEPTED quá hạn). Không đủ điều kiện → lỗi 1701 kèm lý do. */
@@ -241,7 +265,8 @@ export class DqgTransactionService {
       include: { branch: BRANCH_SELECT },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((row) => this.toDto(row as Row, false));
+    const links = await this.docLinksOf(rows);
+    return rows.map((row) => this.toDto(row as Row, false, links));
   }
 
   private async load(id: string, actor: RequestActor): Promise<Row> {
@@ -258,7 +283,64 @@ export class DqgTransactionService {
     return resolveBranchScope(actor.user).kind === 'ALL';
   }
 
-  private toDto(row: Row, withPayload: boolean) {
+  /**
+   * Link mở chứng từ gốc cho các phiếu: gom `refId` theo `refType`, mỗi loại 1 câu (không N+1). Phiếu tồn đầu
+   * (`OPENING_STOCK` / không `refId`) hoặc chứng từ gốc không còn thì không có link.
+   * Cột ngày theo bộ lọc from/to của từng màn: đơn hàng `createdAt` (order.service), phiếu nhập `createdAt` (mặc định
+   * `dateBy`, FE không đổi), chuyển hàng `createdAt` (transfer.service), phiếu điều chỉnh `documentDate`
+   * (adjustment-list-filters).
+   */
+  private async docLinksOf(rows: Pick<DqgSubmission, 'id' | 'refType' | 'refId'>[]): Promise<Map<string, DqgDocLink>> {
+    const idsOf = (refType: StockRefType) => [
+      ...new Set(rows.filter((r) => r.refType === refType && r.refId).map((r) => r.refId as string)),
+    ];
+    const [orderIds, receiptIds, adjustmentIds, transferIds] = [
+      idsOf('ORDER'),
+      idsOf('GOODS_RECEIPT'),
+      idsOf('STOCK_ADJUSTMENT'),
+      idsOf('STOCK_TRANSFER'),
+    ];
+    const select = { id: true, code: true } as const;
+    const [orders, receipts, adjustments, transfers] = await Promise.all([
+      orderIds.length
+        ? this.prisma.order.findMany({ where: { id: { in: orderIds } }, select: { ...select, createdAt: true } })
+        : [],
+      receiptIds.length
+        ? this.prisma.goodsReceipt.findMany({
+            where: { id: { in: receiptIds } },
+            select: { ...select, createdAt: true },
+          })
+        : [],
+      adjustmentIds.length
+        ? this.prisma.stockAdjustment.findMany({
+            where: { id: { in: adjustmentIds } },
+            select: { ...select, type: true, documentDate: true },
+          })
+        : [],
+      transferIds.length
+        ? this.prisma.stockTransfer.findMany({
+            where: { id: { in: transferIds } },
+            select: { ...select, createdAt: true },
+          })
+        : [],
+    ]);
+    // Khoá theo refType + id để id trùng giữa các bảng (không xảy ra với uuid) cũng không lẫn.
+    const keyed = new Map<string, DqgDocLink>();
+    const add = (refType: StockRefType, screen: DqgDocScreen, doc: { id: string; code: string }, date: Date) =>
+      keyed.set(`${refType}:${doc.id}`, { screen, id: doc.id, code: doc.code, date: todayInVietnam(date) });
+    for (const o of orders) add('ORDER', 'sales_order', o, o.createdAt);
+    for (const r of receipts) add('GOODS_RECEIPT', 'goods_receipt', r, r.createdAt);
+    for (const a of adjustments) add('STOCK_ADJUSTMENT', SCREEN_OF_ADJUSTMENT[a.type], a, a.documentDate);
+    for (const t of transfers) add('STOCK_TRANSFER', 'stock_transfer', t, t.createdAt);
+    const result = new Map<string, DqgDocLink>();
+    for (const row of rows) {
+      const link = row.refType && row.refId ? keyed.get(`${row.refType}:${row.refId}`) : undefined;
+      if (link) result.set(row.id, link);
+    }
+    return result;
+  }
+
+  private toDto(row: Row, withPayload: boolean, links: Map<string, DqgDocLink>) {
     const warnings = Array.isArray(row.warnings)
       ? (row.warnings as unknown[]).filter((w) => typeof w === 'string')
       : [];
@@ -268,6 +350,7 @@ export class DqgTransactionService {
       docCode: row.referenceNumber,
       // Phiếu tồn đầu không có chứng từ gốc: dùng id phiếu.
       docId: row.refId ?? row.id,
+      docLink: links.get(row.id) ?? null,
       branchId: row.branchId,
       branchName: row.branch.name,
       status: txStatusOf(row),

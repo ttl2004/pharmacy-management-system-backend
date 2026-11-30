@@ -133,7 +133,7 @@ export class DrugSyncRunService {
     const isDrugRun = run.kind !== 'UNITS';
     const finished = FINISHED_STATUSES.includes(run.status);
     const [latest, children, pendingConflicts, itemCount, snapshotCount, retention, unmappedUnits] = await Promise.all([
-      isDrugRun && !run.parentRunId ? findLatestDrugRun(this.prisma) : Promise.resolve(null),
+      (isDrugRun && !run.parentRunId) || run.parentRunId ? findLatestDrugRun(this.prisma) : Promise.resolve(null),
       this.prisma.drugSyncRun.findMany({
         where: { parentRunId: id },
         select: { id: true, status: true },
@@ -148,7 +148,11 @@ export class DrugSyncRunService {
       run.kind === 'UNITS' ? this.countUnmappedUnits() : Promise.resolve(null),
     ]);
 
-    const isLatestDrugRun = latest?.id === id;
+    const isLatestDrugRun = !run.parentRunId && latest?.id === id;
+    // Đợt con (đơn vị tính) của đợt thuốc mới nhất: job dọn không đụng tới nên không coi là đã dọn.
+    const childOfLatest = !!run.parentRunId && latest?.id === run.parentRunId;
+    // Đợt từng có xung đột (số liệu chốt, null coi là 0) mới có chuyện "đã dọn" danh sách xung đột.
+    const hadConflicts = (run.conflictsNew ?? 0) + (run.conflictsCarried ?? 0) + (run.conflictsAutoClosed ?? 0) > 0;
     let conflictLockReason: 'SYNC_RUNNING' | 'NOT_LATEST' | null = null;
     if (isDrugRun) {
       if (!isLatestDrugRun) conflictLockReason = 'NOT_LATEST';
@@ -160,14 +164,14 @@ export class DrugSyncRunService {
     return {
       ...toRunView(run),
       isLatestDrugRun,
-      latestDrugRunId: latest?.id ?? null,
+      latestDrugRunId: run.parentRunId ? null : (latest?.id ?? null),
       conflictsEditable: isDrugRun && isLatestDrugRun && conflictLockReason === null,
       conflictLockReason,
       pendingConflicts,
       children,
       // Đợt thuốc mới nhất không bao giờ coi là đã dọn (còn duyệt xung đột, lỗi sớm cũng có thể 0 dòng).
-      itemsPurged: !isLatestDrugRun && finished && itemCount === 0 && expired,
-      conflictsPurged: isDrugRun && !isLatestDrugRun && snapshotCount === 0 && expired,
+      itemsPurged: !isLatestDrugRun && !childOfLatest && finished && itemCount === 0 && expired,
+      conflictsPurged: isDrugRun && hadConflicts && !isLatestDrugRun && snapshotCount === 0 && expired,
       unmappedUnits,
     };
   }

@@ -1849,7 +1849,6 @@ model DrugSyncRunItem {
   drug Drug?       @relation(fields: [drugId], references: [id], onDelete: SetNull)
 
   @@index([runId, action, id])
-  @@index([runId, unitMapping, id])
   @@index([runId, id])
   @@index([runId, code])
   @@map("drug_sync_run_items")

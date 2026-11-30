@@ -7,7 +7,7 @@ import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
-import { actorIdOfRun, auditActorOfRun, DrugSyncApplyService } from './drug-sync-apply.service';
+import { actorIdOfRun, ApplyContext, auditActorOfRun, DrugSyncApplyService } from './drug-sync-apply.service';
 import { DrugSyncRunService, OPEN_STATUSES } from './drug-sync-run.service';
 import {
   CSDL_DUOC_PAGE_SIZE as DRUG_PAGE_SIZE,
@@ -166,10 +166,11 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
         // Đồng bộ đơn vị tính chạy trước, ghi thành một dòng lịch sử con. Tiếp tục sau tạm dừng thì bỏ qua nếu đã xong.
         await this.syncUnitsChild(initial);
         await this.assertRunning(runId);
-        // Resume ở APPLYING: dữ liệu đã tải đủ và kiểm xong, đi thẳng sang apply.
+        const lookups = await this.national.loadLookups();
+        const unknownUnits = new Set<string>();
+        // Tải từng trang và kiểm tra / ghi ngay vào hệ thống để xem real-time (không chờ tải xong toàn bộ).
         if (initial.status !== 'APPLYING') {
-          const lookups = await this.national.loadLookups();
-          await this.fetchPhase(initial, account.id, lookups, warnings);
+          await this.fetchPhase(ctx, account.id, lookups, unknownUnits);
         }
         const moved = await this.prisma.drugSyncRun.updateMany({
           where: { id: runId, status: { in: ['FETCHING', 'APPLYING'] } },
@@ -177,7 +178,8 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
         });
         if (!moved.count) throw new RunInterruptedError();
         ctx.run = await this.prisma.drugSyncRun.findUniqueOrThrow({ where: { id: runId } });
-        await this.apply.apply(ctx);
+        // Chỉ xử lý nốt nếu có dòng staging chưa ghi (run cũ tạm dừng trước khi đổi sang cuốn chiếu).
+        await this.apply.applyUnrecorded(ctx, lookups.unitCodes, unknownUnits);
       }
       await this.apply.finalize(ctx);
       await this.clearStaging(runId);
@@ -185,6 +187,10 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     } catch (error) {
       if (error instanceof RunInterruptedError) {
         const current = await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } });
+        // Lưu lại các cảnh báo đã gom tới thời điểm dừng/tạm dừng.
+        await this.prisma.drugSyncRun
+          .updateMany({ where: { id: runId }, data: { warnings: warnings.toArray() } })
+          .catch(() => undefined);
         if (current?.status === 'PAUSED') {
           // Giữ bảng tạm để tiếp tục đúng chỗ.
           this.logger.log(`Run đồng bộ ${runId} đã tạm dừng`);
@@ -296,22 +302,25 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** Giai đoạn FETCHING: tải các trang chưa có trong bảng tạm (resume), song song tối đa `dqg.sync_concurrency`. */
+  /** Giai đoạn tải & ghi cuốn chiếu từng trang (song song tải tối đa `dqg.sync_concurrency`, ghi ngay khi có trang). */
   private async fetchPhase(
-    run: DrugSyncRun,
+    ctx: ApplyContext,
     accountId: string,
     lookups: NationalLookups,
-    warnings: WarningSink,
+    unknownUnits: Set<string>,
   ): Promise<void> {
+    const { run, warnings } = ctx;
     const filter = await this.resolveFilter(run, warnings);
     const staged = await this.prisma.drugSyncItem.groupBy({ by: ['page'], where: { runId: run.id } });
     const donePages = new Set(staged.map((row) => row.page));
     await this.prisma.drugSyncRun.updateMany({ where: { id: run.id }, data: { pagesDone: donePages.size } });
+    // Nếu đang tiếp tục từ đợt từng tải staging mà chưa ghi (phiên bản cũ), áp ngay phần đó trước khi tải trang mới.
+    if (donePages.size > 0) await this.apply.applyUnrecorded(ctx, lookups.unitCodes, unknownUnits);
 
     let pagesTotal = run.pagesTotal;
     let total = run.total;
     if (!(total > 0 && pagesTotal > 0)) {
-      // Trang 1 cho biết tổng; ghi tổng cùng transaction với dữ liệu trang để resume không lệch.
+      // Trang 1 cho biết tổng; kiểm rào 10% sớm rồi mới ghi trang 1 (cùng transaction với tổng để resume không lệch).
       const first = await this.catalog.fetchDrugPage(accountId, 1, filter);
       if (first.total === 0 && run.kind === 'FULL') {
         throw new ErrorException({
@@ -319,9 +328,10 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
           message: 'Nguồn CSDL Dược trả danh mục rỗng, huỷ đồng bộ',
         });
       }
+      await this.apply.assertSourceTotalNotSuspicious(run, first.total);
       total = run.limit ? Math.min(first.total, run.limit) : first.total;
       pagesTotal = Math.ceil(total / DRUG_PAGE_SIZE);
-      await this.processPage(run, 1, first.data, lookups, warnings, { total, pagesTotal });
+      await this.processPage(ctx, 1, first.data, lookups, unknownUnits, { total, pagesTotal });
       donePages.add(1);
     }
 
@@ -338,7 +348,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
         try {
           await this.assertRunning(run.id);
           const result = await this.catalog.fetchDrugPage(accountId, page, filter);
-          await this.processPage(run, page, result.data, lookups, warnings);
+          await this.processPage(ctx, page, result.data, lookups, unknownUnits);
         } catch (error) {
           failure ??= error;
         }
@@ -391,17 +401,18 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * Map + ghi một trang vào bảng tạm, lọc trùng id (trong trang và với các trang đã lưu), tăng `pagesDone`/`duplicates`,
-   * làm mới heartbeat: một transaction ngắn, khoá theo run để các trang tải song song không ghi chen nhau.
+   * Map + lọc trùng id + lưu checkpoint bảng tạm + kiểm tra quy tắc L/P/S và ghi thẳng vào `drugs` / `drug_sync_run_items`
+   * trong MỘT transaction ngắn (~50 thuốc/trang), để người dùng thấy dữ liệu cập nhật real-time ngay từ trang 1.
    */
   private async processPage(
-    run: DrugSyncRun,
+    ctx: ApplyContext,
     page: number,
     data: CsdlDuocDrug[],
     lookups: NationalLookups,
-    warnings: WarningSink,
+    unknownUnits: Set<string>,
     meta?: { total: number; pagesTotal: number },
   ): Promise<void> {
+    const { run, warnings } = ctx;
     // `limit`: chỉ giữ đủ số thuốc yêu cầu, cắt phần dư của trang cuối.
     const kept = run.limit ? data.slice(0, Math.max(0, run.limit - (page - 1) * DRUG_PAGE_SIZE)) : data;
     const pageWarnings: string[] = [];
@@ -424,40 +435,59 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       }
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      await lockAdvisoryKeys(tx, [`drug-sync-stage:${run.id}`]);
-      const codes = [...rows.keys()];
-      const existing = codes.length
-        ? await tx.drugSyncItem.findMany({
-            where: { runId: run.id, code: { in: codes } },
-            select: { code: true, payload: true },
-          })
-        : [];
-      const current = new Map(existing.map((e) => [e.code, e.payload as unknown as StagedDrug]));
-      const fresh: Prisma.DrugSyncItemCreateManyInput[] = [];
-      for (const [code, { staged, hash }] of rows) {
-        const old = current.get(code);
-        const input = { runId: run.id, code, page, payload: staged as unknown as Prisma.InputJsonValue, hash };
-        if (!old) fresh.push(input);
-        else if (pick(old, staged)) {
-          await tx.drugSyncItem.update({
-            where: { runId_code: { runId: run.id, code } },
-            data: { page, payload: input.payload, hash },
-          });
+    await this.prisma.$transaction(
+      async (tx) => {
+        await lockAdvisoryKeys(tx, [`drug-sync-stage:${run.id}`]);
+        const codes = [...rows.keys()];
+        const existing = codes.length
+          ? await tx.drugSyncItem.findMany({
+              where: { runId: run.id, code: { in: codes } },
+              select: { code: true, payload: true },
+            })
+          : [];
+        const current = new Map(existing.map((e) => [e.code, e.payload as unknown as StagedDrug]));
+        const fresh: Prisma.DrugSyncItemCreateManyInput[] = [];
+        const replaced: { code: string; payload: Prisma.JsonValue; hash: string }[] = [];
+        for (const [code, { staged, hash }] of rows) {
+          const old = current.get(code);
+          const input = { runId: run.id, code, page, payload: staged as unknown as Prisma.InputJsonValue, hash };
+          if (!old) fresh.push(input);
+          else if (pick(old, staged)) {
+            await tx.drugSyncItem.update({
+              where: { runId_code: { runId: run.id, code } },
+              data: { page, payload: input.payload, hash },
+            });
+            replaced.push({ code, payload: input.payload as Prisma.JsonValue, hash });
+          }
         }
-      }
-      if (fresh.length) await tx.drugSyncItem.createMany({ data: fresh });
-      const { count: updated } = await tx.drugSyncRun.updateMany({
-        where: { id: run.id, status: 'FETCHING' },
-        data: {
-          pagesDone: { increment: 1 },
-          duplicates: { increment: duplicates },
-          heartbeatAt: new Date(),
-          ...(meta ?? {}),
-        },
-      });
-      if (!updated) throw new RunInterruptedError();
-    });
+        if (fresh.length) await tx.drugSyncItem.createMany({ data: fresh });
+
+        // Ghi ngay các thuốc mới nhận của trang vào `drugs`, `drug_field_conflicts`, `drug_sync_run_items`.
+        const freshRows = fresh.map((r) => ({ code: r.code, payload: r.payload as Prisma.JsonValue, hash: r.hash }));
+        const stats = await this.apply.applyStagedRows(tx, ctx, freshRows, lookups.unitCodes, unknownUnits);
+        // Bản trùng id từ trang sau thắng bản cũ: cập nhật lại `drugs` nhưng không cộng trùng vào tổng số liệu/items.
+        if (replaced.length) {
+          await this.apply.applyStagedRows(tx, ctx, replaced, lookups.unitCodes, unknownUnits, { recordItems: false });
+        }
+
+        const { count: updated } = await tx.drugSyncRun.updateMany({
+          where: { id: run.id, status: 'FETCHING' },
+          data: {
+            pagesDone: { increment: 1 },
+            duplicates: { increment: duplicates },
+            inserted: { increment: stats.inserted },
+            updated: { increment: stats.updated },
+            unchanged: { increment: stats.unchanged },
+            promoted: { increment: stats.promoted },
+            conflicts: { increment: stats.conflicts },
+            heartbeatAt: new Date(),
+            ...(meta ?? {}),
+          },
+        });
+        if (!updated) throw new RunInterruptedError();
+      },
+      { timeout: 60_000 },
+    );
     for (const message of pageWarnings) warnings.add(message);
   }
 

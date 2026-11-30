@@ -178,6 +178,81 @@ export class DrugSyncApplyService {
     private readonly audit: AuditLogService,
   ) {}
 
+  /**
+   * Rào 10% sớm ngay khi tải trang 1 (FULL không limit/force): nếu tổng thuốc nguồn báo thấp hơn quá 10% số thuốc DQG
+   * đang ACTIVE hiện có thì huỷ trước khi ghi bất kỳ lô nào. Rào chính xác theo `syncedAt` ở `finalize` vẫn giữ.
+   */
+  async assertSourceTotalNotSuspicious(run: DrugSyncRun, sourceTotal: number): Promise<void> {
+    if (run.kind !== 'FULL' || run.limit || run.force) return;
+    const active = await this.prisma.drug.count({ where: { source: 'DQG', status: 'ACTIVE', isDeleted: false } });
+    if (active > 0 && active - sourceTotal > active * MAX_DEACTIVATE_RATIO) {
+      throw new ErrorException({
+        code: ErrorCode.DRUG_SYNC_SUSPICIOUS,
+        message: `Nguồn chỉ trả ${sourceTotal}/${active} thuốc đang hoạt động (thiếu quá ${MAX_DEACTIVATE_RATIO * 100}%), nghi nguồn lỗi. Kiểm tra nguồn rồi chạy lại với force`,
+      });
+    }
+  }
+
+  /**
+   * Áp một nhóm thuốc đã map ngay trong transaction hiện có (dùng khi đồng bộ cuốn chiếu từng trang).
+   * `recordItems = false` dùng cho bản trùng id thắng bản trang trước: cập nhật lại `drugs` nhưng không ghi trùng item.
+   */
+  async applyStagedRows(
+    tx: Prisma.TransactionClient,
+    ctx: ApplyContext,
+    batch: { code: string; payload: Prisma.JsonValue; hash: string }[],
+    unitCodes: ReadonlySet<string>,
+    unknownUnits: Set<string>,
+    options?: { recordItems?: boolean },
+  ): Promise<BatchStats> {
+    if (!batch.length) return { inserted: 0, updated: 0, unchanged: 0, promoted: 0, conflicts: 0, items: [] };
+    const stats = await this.applyBatch(tx, ctx, batch, unitCodes, unknownUnits);
+    if (options?.recordItems !== false && stats.items.length) {
+      await tx.drugSyncRunItem.createMany({ data: stats.items });
+    }
+    return stats;
+  }
+
+  /**
+   * Áp nốt các dòng trong bảng tạm chưa ghi sang `drug_sync_run_items` (tương thích run từng tạm dừng ở phiên bản cũ;
+   * run cuốn chiếu mới sẽ trả rỗng ngay ở truy vấn đầu tiên).
+   */
+  async applyUnrecorded(ctx: ApplyContext, unitCodes: ReadonlySet<string>, unknownUnits: Set<string>): Promise<void> {
+    const { run } = ctx;
+    let last = run.applyCursor ?? '';
+    for (;;) {
+      const batch = await this.prisma.$queryRaw<{ code: string; payload: Prisma.JsonValue; hash: string }[]>`
+        SELECT i."code", i."payload", i."hash" FROM "drug_sync_items" i
+        WHERE i."runId" = ${run.id}::uuid AND i."code" > ${last}
+          AND NOT EXISTS (
+            SELECT 1 FROM "drug_sync_run_items" r WHERE r."runId" = ${run.id}::uuid AND r."code" = i."code")
+        ORDER BY i."code" ASC LIMIT ${APPLY_BATCH_SIZE}`;
+      if (!batch.length) break;
+      last = batch[batch.length - 1].code;
+
+      await this.prisma.$transaction(
+        async (tx) => {
+          const stats = await this.applyStagedRows(tx, ctx, batch, unitCodes, unknownUnits);
+          const { count } = await tx.drugSyncRun.updateMany({
+            where: { id: run.id, status: { in: ['FETCHING', 'APPLYING'] } },
+            data: {
+              inserted: { increment: stats.inserted },
+              updated: { increment: stats.updated },
+              unchanged: { increment: stats.unchanged },
+              promoted: { increment: stats.promoted },
+              conflicts: { increment: stats.conflicts },
+              applyCursor: last,
+              heartbeatAt: new Date(),
+            },
+          });
+          if (!count) throw new RunInterruptedError();
+        },
+        { timeout: APPLY_TX_TIMEOUT_MS },
+      );
+      await sleep(BATCH_PAUSE_MS);
+    }
+  }
+
   /** Áp toàn bộ staging của run. Ném `RunInterruptedError` nếu run bị huỷ, lỗi khác → worker đánh FAILED. */
   async apply(ctx: ApplyContext): Promise<void> {
     const { run } = ctx;

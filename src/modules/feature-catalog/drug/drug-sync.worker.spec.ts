@@ -126,3 +126,42 @@ describe('mergeDonePages()', () => {
     expect(mergeDonePages([5, 6], [1, 2, 3, 4, 5, 6])).toEqual({ pages: [1, 2, 3, 4, 5, 6], derived: true });
   });
 });
+
+describe('DrugSyncWorker.recordUnits()', () => {
+  it('ghi unitMapping của từng đơn vị vào run item', async () => {
+    const createMany = jest
+      .fn<Promise<{ count: number }>, [{ data: { code: string; unitMapping: string | null }[] }]>()
+      .mockResolvedValue({ count: 3 });
+    const tx = {
+      drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      drugSyncRunItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), createMany },
+    };
+    const prisma = { $transaction: (fn: (t: typeof tx) => Promise<void>) => fn(tx) };
+    const worker = new DrugSyncWorker(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const outcome = {
+      units: { total: 3, inserted: 0, updated: 0, unchanged: 3, deactivated: 0 },
+      seeded: { linked: 1, created: 1, linkedCodes: ['A'], createdCodes: ['B'] },
+      unitItems: [
+        { code: 'A', action: 'UNCHANGED', unitMapping: 'LINKED' },
+        { code: 'B', action: 'UNCHANGED', unitMapping: 'CREATED' },
+        { code: 'C', action: 'UNCHANGED' },
+      ],
+    };
+    await (worker as never as { recordUnits: (id: string, o: unknown) => Promise<void> }).recordUnits('r1', outcome);
+    const { data } = createMany.mock.calls[0][0];
+    expect(data.map((d) => [d.code, d.unitMapping])).toEqual([
+      ['A', 'LINKED'],
+      ['B', 'CREATED'],
+      ['C', null],
+    ]);
+  });
+});

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DrugSyncItemAction, NationalCatalogKind } from '@prisma/client';
+import { DrugSyncItemAction, DrugSyncUnitMapping, NationalCatalogKind } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
@@ -20,6 +20,10 @@ export interface UnitSeedCount {
   created: number;
   /** Số đơn vị nội bộ sẵn có (trùng tên) được ghép mã. */
   linked: number;
+  /** Mã đơn vị quốc gia được ghép vào đơn vị nội bộ sẵn có. */
+  linkedCodes: string[];
+  /** Mã đơn vị quốc gia được tạo đơn vị nội bộ mới. */
+  createdCodes: string[];
 }
 
 /** Số liệu đợt đơn vị tính: so với `national_units` trước khi upsert. */
@@ -34,6 +38,8 @@ export interface UnitSyncStats {
 export interface UnitSyncItem {
   code: string;
   action: DrugSyncItemAction;
+  /** Điền sau khi nạp đơn vị nội bộ (`seedUnits`). */
+  unitMapping?: DrugSyncUnitMapping;
 }
 
 /** Kết quả `syncAll`: danh mục phụ + số liệu / danh sách đơn vị + số đơn vị nội bộ tự ghép / tự tạo. */
@@ -89,6 +95,12 @@ export class NationalCatalogSyncService {
       CATALOGS.map((c) => this.syncCatalog(accountId, c.api, c.kind)),
     );
     const { items: unitItems, ...units } = unitSync;
+    const linkedSet = new Set(seeded.linkedCodes);
+    const createdSet = new Set(seeded.createdCodes);
+    for (const item of unitItems) {
+      if (linkedSet.has(item.code)) item.unitMapping = 'LINKED';
+      else if (createdSet.has(item.code)) item.unitMapping = 'CREATED';
+    }
     return {
       catalogs: {
         units: { total: units.total, deactivated: units.deactivated },
@@ -225,7 +237,7 @@ export class NationalCatalogSyncService {
         internal.filter((u) => !u.isDeleted && u.nationalUnitCode).map((u) => u.nationalUnitCode as string),
       );
 
-      const result: UnitSeedCount = { created: 0, linked: 0 };
+      const result: UnitSeedCount = { created: 0, linked: 0, linkedCodes: [], createdCodes: [] };
       for (const item of national) {
         if (linkedCodes.has(item.code)) continue;
         const folded = foldVn(item.name);
@@ -236,6 +248,7 @@ export class NationalCatalogSyncService {
             data: { nationalUnitCode: item.code },
           });
           result.linked += same.length;
+          result.linkedCodes.push(item.code);
           continue;
         }
         const code = uniqueUnitCode(item, takenCodes);
@@ -244,6 +257,7 @@ export class NationalCatalogSyncService {
           data: { code, name: item.name.slice(0, INTERNAL_UNIT_NAME_MAX), nationalUnitCode: item.code },
         });
         result.created++;
+        result.createdCodes.push(item.code);
       }
       return result;
     });

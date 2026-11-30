@@ -1707,6 +1707,12 @@ enum DrugSyncItemAction {
   DEACTIVATED
 }
 
+/// Đơn vị quốc gia của đợt đồng bộ đơn vị được nạp vào nội bộ thế nào: tự ghép theo tên / tự tạo đơn vị nội bộ mới.
+enum DrugSyncUnitMapping {
+  LINKED
+  CREATED
+}
+
 enum NationalCatalogKind {
   DRUG_GROUP
   COUNTRY
@@ -1835,12 +1841,15 @@ model DrugSyncRunItem {
   /// Cột nguồn đổi (chỉ UPDATED/PROMOTED).
   changedFields String[]           @default([])
   conflictCount Int                @default(0)
+  /// Chỉ item UNIT: tự ghép theo tên / tự tạo đơn vị nội bộ ở đợt này. Null = không nạp hoặc dữ liệu trước khi có cột.
+  unitMapping   DrugSyncUnitMapping?
   createdAt     DateTime           @default(now()) @db.Timestamptz(3)
 
   run  DrugSyncRun @relation(fields: [runId], references: [id], onDelete: Cascade)
   drug Drug?       @relation(fields: [drugId], references: [id], onDelete: SetNull)
 
   @@index([runId, action, id])
+  @@index([runId, unitMapping, id])
   @@index([runId, id])
   @@index([runId, code])
   @@map("drug_sync_run_items")

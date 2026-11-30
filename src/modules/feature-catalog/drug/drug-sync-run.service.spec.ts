@@ -58,3 +58,76 @@ describe('DrugSyncRunService.get() cờ đã dọn', () => {
     expect(view.itemsPurged).toBe(true);
   });
 });
+
+/** `items()` của đợt đơn vị: `unmapped` = mã chưa ghép hiện tại, `mappingGroups` = đếm theo cột unitMapping. */
+function buildItems(opts: {
+  unmapped?: string[];
+  mappingGroups?: { unitMapping: 'LINKED' | 'CREATED'; _count: { _all: number } }[];
+  run?: { unitsLinked: number | null; unitsCreated: number | null };
+}) {
+  const prisma = {
+    drugSyncRun: {
+      findUnique: jest.fn().mockResolvedValue(opts.run ?? { id: 'r1', unitsLinked: 0, unitsCreated: 0 }),
+    },
+    drugSyncRunItem: {
+      findMany: jest.fn<Promise<never[]>, [{ where: Record<string, unknown> }]>().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+      groupBy: jest.fn((arg: { by: string[] }) =>
+        Promise.resolve(arg.by[0] === 'unitMapping' ? (opts.mappingGroups ?? []) : []),
+      ),
+    },
+    nationalUnit: { findMany: jest.fn().mockResolvedValue([]) },
+    $queryRaw: jest.fn().mockResolvedValue((opts.unmapped ?? []).map((code) => ({ code }))),
+  };
+  const service = new DrugSyncRunService(prisma as never, {} as never, {} as never);
+  return { service, prisma };
+}
+
+const q = (mapping?: 'LINKED' | 'CREATED' | 'UNMAPPED') => ({ page: 1, limit: 20, mapping }) as never;
+
+describe('DrugSyncRunService.items() lọc theo nguồn ghép đơn vị', () => {
+  it('LINKED/CREATED lọc theo cột unitMapping, chỉ entity UNIT', async () => {
+    const { service, prisma } = buildItems({});
+    await service.items('r1', q('LINKED'));
+    expect(prisma.drugSyncRunItem.findMany.mock.calls[0][0].where).toMatchObject({
+      runId: 'r1',
+      entity: 'UNIT',
+      unitMapping: 'LINKED',
+    });
+  });
+
+  it('UNMAPPED lọc theo mã đơn vị quốc gia hiện chưa ghép', async () => {
+    const { service, prisma } = buildItems({ unmapped: ['A', 'B'] });
+    const res = await service.items('r1', q('UNMAPPED'));
+    expect(prisma.drugSyncRunItem.findMany.mock.calls[0][0].where).toMatchObject({
+      entity: 'UNIT',
+      code: { in: ['A', 'B'] },
+    });
+    expect(res.unitMappingCounts.UNMAPPED).toBe(2);
+  });
+
+  it('số đếm 3 mục và đợt có lịch sử: unitMappingTracked=true', async () => {
+    const { service } = buildItems({
+      unmapped: ['A'],
+      mappingGroups: [
+        { unitMapping: 'LINKED', _count: { _all: 3 } },
+        { unitMapping: 'CREATED', _count: { _all: 2 } },
+      ],
+    });
+    const res = await service.items('r1', q());
+    expect(res.unitMappingCounts).toEqual({ LINKED: 3, CREATED: 2, UNMAPPED: 1 });
+    expect(res.unitMappingTracked).toBe(true);
+  });
+
+  it('đợt cũ (cột null) nhưng run ghi đã ghép/tạo: unitMappingTracked=false', async () => {
+    const { service } = buildItems({ run: { unitsLinked: 2, unitsCreated: 1 } });
+    const res = await service.items('r1', q());
+    expect(res.unitMappingCounts).toEqual({ LINKED: 0, CREATED: 0, UNMAPPED: 0 });
+    expect(res.unitMappingTracked).toBe(false);
+  });
+
+  it('đợt không ghép/tạo gì: unitMappingTracked=true', async () => {
+    const { service } = buildItems({ run: { unitsLinked: 0, unitsCreated: 0 } });
+    expect((await service.items('r1', q())).unitMappingTracked).toBe(true);
+  });
+});

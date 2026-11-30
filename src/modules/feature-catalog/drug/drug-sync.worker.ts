@@ -284,6 +284,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
             entity: 'UNIT' as const,
             action: item.action,
             code: item.code,
+            unitMapping: item.unitMapping ?? null,
           })),
         });
       }

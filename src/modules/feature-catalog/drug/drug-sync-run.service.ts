@@ -84,13 +84,20 @@ export class DrugSyncRunService {
   }
 
   async list(query: DrugSyncRunsQuery) {
+    const where: Prisma.DrugSyncRunWhereInput = {};
+    if (query.scope === 'DRUGS') where.kind = { in: ['FULL', 'INCREMENTAL'] };
+    else if (query.scope === 'UNITS') where.kind = 'UNITS';
+    if (query.bucket === 'OPEN') where.status = { in: OPEN_STATUSES };
+    else if (query.bucket === 'FINISHED') where.status = { in: FINISHED_STATUSES };
+
     const [rows, total] = await Promise.all([
       this.prisma.drugSyncRun.findMany({
+        where,
         orderBy: { createdAt: 'desc' },
         take: query.limit,
         skip: (query.page - 1) * query.limit,
       }),
-      this.prisma.drugSyncRun.count(),
+      this.prisma.drugSyncRun.count({ where }),
     ]);
     return {
       hits: rows.map(toRunView),
@@ -148,6 +155,7 @@ export class DrugSyncRunService {
     return {
       ...toRunView(run),
       isLatestDrugRun,
+      latestDrugRunId: latest?.id ?? null,
       conflictsEditable: isDrugRun && isLatestDrugRun && conflictLockReason === null,
       conflictLockReason,
       pendingConflicts,

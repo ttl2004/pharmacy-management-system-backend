@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DrugSyncItemAction, DrugSyncKind } from '@prisma/client';
-import { IsBoolean, IsEnum, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { AbstractBaseQuery } from 'src/providers/abstract-base/abstract-base.query';
 
 /** Trần `limit`: lớn hơn tổng nguồn (~55 nghìn) một chút, chỉ để chặn giá trị vô nghĩa. */
@@ -32,8 +32,28 @@ export class CreateDrugSyncRequest {
   limit?: number;
 }
 
-/** Lịch sử run: chỉ cần `page`/`limit` của lớp cơ sở. */
-export class DrugSyncRunsQuery extends AbstractBaseQuery {}
+export const DRUG_SYNC_SCOPES = ['DRUGS', 'UNITS'] as const;
+export type DrugSyncScope = (typeof DRUG_SYNC_SCOPES)[number];
+
+export const DRUG_SYNC_BUCKETS = ['OPEN', 'FINISHED'] as const;
+export type DrugSyncBucket = (typeof DRUG_SYNC_BUCKETS)[number];
+
+/** Lịch sử run: lọc theo nhóm (`DRUGS` / `UNITS`) và trạng thái mở / đã kết thúc (`OPEN` / `FINISHED`). */
+export class DrugSyncRunsQuery extends AbstractBaseQuery {
+  @IsOptional()
+  @IsIn(DRUG_SYNC_SCOPES)
+  @ApiPropertyOptional({ enum: DRUG_SYNC_SCOPES, description: 'Bỏ trống = tất cả; DRUGS = thuốc; UNITS = đơn vị tính' })
+  scope?: DrugSyncScope;
+
+  @IsOptional()
+  @IsIn(DRUG_SYNC_BUCKETS)
+  @ApiPropertyOptional({
+    enum: DRUG_SYNC_BUCKETS,
+    description:
+      'Bỏ trống = tất cả; OPEN = đang tiến hành/tạm dừng; FINISHED = đã kết thúc (thành công/đã dừng/thất bại)',
+  })
+  bucket?: DrugSyncBucket;
+}
 
 /** Danh sách thuốc/đơn vị của một đợt: lọc theo kết quả (`action`), tìm theo mã/tên/số đăng ký (`search`). */
 export class DrugSyncRunItemsQuery extends AbstractBaseQuery {

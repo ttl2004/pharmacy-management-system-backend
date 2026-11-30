@@ -10,11 +10,15 @@ const DRUG_BRIEF = {
 export class DrugConflictRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findPage(where: Prisma.DrugFieldConflictWhereInput, skip: number, take: number) {
+  /** `runId`: kèm cờ `isNew` của đợt; sắp PENDING trước, rồi mới phát hiện trước, rồi mới nhất. */
+  async findPage(where: Prisma.DrugFieldConflictWhereInput, skip: number, take: number, runId?: string) {
     const [hits, total] = await Promise.all([
       this.prisma.drugFieldConflict.findMany({
         where,
-        include: { drug: DRUG_BRIEF },
+        include: {
+          drug: DRUG_BRIEF,
+          ...(runId ? { runSnapshots: { where: { runId }, select: { isNew: true } } } : {}),
+        },
         orderBy: [{ detectedAt: 'desc' }, { id: 'asc' }],
         skip,
         take,
@@ -22,6 +26,29 @@ export class DrugConflictRepository {
       this.prisma.drugFieldConflict.count({ where }),
     ]);
     return { hits, total };
+  }
+
+  /** Trang xung đột của một đợt theo thứ tự PENDING → isNew → detectedAt DESC (cần SQL vì sắp theo bảng chụp). */
+  async findRunPage(runId: string, where: Prisma.DrugFieldConflictWhereInput, skip: number, take: number) {
+    const full: Prisma.DrugFieldConflictWhereInput = { AND: [where, { runSnapshots: { some: { runId } } }] };
+    const matching = (await this.prisma.drugFieldConflict.findMany({ where: full, select: { id: true } })).map(
+      (r) => r.id,
+    );
+    const total = matching.length;
+    const ordered = matching.length
+      ? await this.prisma.$queryRaw<{ id: string }[]>`
+          SELECT c."id" FROM "drug_field_conflicts" c
+          JOIN "drug_sync_run_conflicts" s ON s."conflictId" = c."id" AND s."runId" = ${runId}::uuid
+          WHERE c."id" = ANY(${matching}::uuid[])
+          ORDER BY (c."status" = 'PENDING') DESC, s."isNew" DESC, c."detectedAt" DESC, c."id" ASC
+          OFFSET ${skip} LIMIT ${take}`
+      : [];
+    const rows = await this.prisma.drugFieldConflict.findMany({
+      where: { id: { in: ordered.map((r) => r.id) } },
+      include: { drug: DRUG_BRIEF, runSnapshots: { where: { runId }, select: { isNew: true } } },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return { hits: ordered.map((r) => byId.get(r.id)!).filter(Boolean), total };
   }
 
   countPending(): Promise<number> {

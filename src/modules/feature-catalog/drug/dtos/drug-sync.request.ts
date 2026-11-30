@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { DrugSyncKind } from '@prisma/client';
+import { DrugSyncItemAction, DrugSyncKind } from '@prisma/client';
 import { IsBoolean, IsEnum, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { AbstractBaseQuery } from 'src/providers/abstract-base/abstract-base.query';
 
@@ -34,3 +34,11 @@ export class CreateDrugSyncRequest {
 
 /** Lịch sử run: chỉ cần `page`/`limit` của lớp cơ sở. */
 export class DrugSyncRunsQuery extends AbstractBaseQuery {}
+
+/** Danh sách thuốc/đơn vị của một đợt: lọc theo kết quả (`action`), tìm theo mã/tên/số đăng ký (`search`). */
+export class DrugSyncRunItemsQuery extends AbstractBaseQuery {
+  @IsOptional()
+  @IsEnum(DrugSyncItemAction)
+  @ApiPropertyOptional({ enum: DrugSyncItemAction, description: 'Bỏ trống = mọi kết quả' })
+  action?: DrugSyncItemAction;
+}

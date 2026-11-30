@@ -6,6 +6,9 @@ import type { RequestActor } from 'src/common/decorators/current-actor.decorator
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { AuditEntry } from 'src/providers/audit-log/audit-log.types';
+import { ErrorException } from 'src/common/exceptions/error.exception';
+import { ErrorCode } from 'src/common/types/error-code';
+import { findLatestDrugRun, RUNNING_STATUSES } from '../drug/drug-sync-run.service';
 import { DRUG_FIELD_LABELS } from './drug-conflict.constants';
 import { DrugConflictQuery } from './dtos/drug-conflict.query';
 import { type ConflictChoice, ResolveDrugConflictsRequest } from './dtos/resolve-drug-conflicts.request';
@@ -53,9 +56,12 @@ export class DrugConflictService {
     }
 
     const { page, limit } = query;
-    const { hits, total } = await this.repository.findPage(where, (page - 1) * limit, limit);
+    const { hits, total } = query.runId
+      ? await this.repository.findRunPage(query.runId, where, (page - 1) * limit, limit)
+      : await this.repository.findPage(where, (page - 1) * limit, limit);
     return {
       hits: hits.map((row) => ({
+        isNew: (row as { runSnapshots?: { isNew: boolean }[] }).runSnapshots?.[0]?.isNew ?? null,
         id: row.id,
         drugId: row.drugId,
         drug: row.drug,
@@ -92,10 +98,22 @@ export class DrugConflictService {
     return this.prisma.$transaction(async (tx) => {
       // Khoá thuốc trước khi đọc trạng thái: `drug-conflict:<id>` trùng khoá bước ghi conflict của đồng bộ,
       // `drug:<id>` tránh đụng sửa hàng hoá cùng thuốc.
-      await lockAdvisoryKeys(tx, [
-        ...drugIds.map((id) => `drug-conflict:${id}`),
-        ...drugIds.map((id) => `drug:${id}`),
-      ]);
+      // Chặn đua với tạo đợt mới / tiếp tục đợt: chỉ duyệt khi đợt thuốc mới nhất không chạy và đúng là đợt đang xem.
+      await lockAdvisoryKeys(tx, ['drug-sync-run:create']);
+      const latest = await findLatestDrugRun(tx);
+      if (latest && RUNNING_STATUSES.includes(latest.status)) {
+        throw new ErrorException({
+          code: ErrorCode.DRUG_CONFLICT_SYNC_RUNNING,
+          message: 'Không thể xử lý xung đột khi đồng bộ đang diễn ra',
+        });
+      }
+      if (!latest || dto.runId !== latest.id) {
+        throw new ErrorException({
+          code: ErrorCode.DRUG_CONFLICT_RUN_LOCKED,
+          message: 'Chỉ xử lý xung đột ở đợt đồng bộ mới nhất',
+        });
+      }
+      await lockAdvisoryKeys(tx, [...drugIds.map((id) => `drug-conflict:${id}`), ...drugIds.map((id) => `drug:${id}`)]);
       const rows = await this.repository.findPendingByIds(tx, ids);
       const now = new Date();
       const entries: AuditEntry[] = [];

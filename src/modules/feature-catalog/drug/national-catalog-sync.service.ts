@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { NationalCatalogKind } from '@prisma/client';
+import { DrugSyncItemAction, NationalCatalogKind } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
@@ -20,6 +20,28 @@ export interface UnitSeedCount {
   created: number;
   /** Số đơn vị nội bộ sẵn có (trùng tên) được ghép mã. */
   linked: number;
+}
+
+/** Số liệu đợt đơn vị tính: so với `national_units` trước khi upsert. */
+export interface UnitSyncStats {
+  total: number;
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  deactivated: number;
+}
+
+export interface UnitSyncItem {
+  code: string;
+  action: DrugSyncItemAction;
+}
+
+/** Kết quả `syncAll`: danh mục phụ + số liệu / danh sách đơn vị + số đơn vị nội bộ tự ghép / tự tạo. */
+export interface NationalSyncOutcome {
+  catalogs: NationalCatalogSyncResult;
+  units: UnitSyncStats;
+  unitItems: UnitSyncItem[];
+  seeded: UnitSeedCount;
 }
 
 /** Kết quả theo từng danh mục (`units`, `drug-groups`, `countries`, `routes`). */
@@ -58,15 +80,26 @@ export class NationalCatalogSyncService {
   ) {}
 
   /** Tải đủ 4 danh mục rồi upsert, sau đó nạp đơn vị quốc gia thành `units`. Dòng vắng trong nguồn → `isActive = false`. */
-  async syncAll(): Promise<NationalCatalogSyncResult> {
+  async syncAll(): Promise<NationalSyncOutcome> {
     const accountId = await this.requireChainAccountId();
-    const units = await this.syncUnits(accountId);
+    const unitSync = await this.syncUnits(accountId);
     const seeded = await this.seedUnits();
     this.logger.log(`Nạp đơn vị quốc gia: tạo ${seeded.created}, ghép mã ${seeded.linked} đơn vị nội bộ`);
     const [drugGroups, countries, routes] = await Promise.all(
       CATALOGS.map((c) => this.syncCatalog(accountId, c.api, c.kind)),
     );
-    return { units, 'drug-groups': drugGroups, countries, routes };
+    const { items: unitItems, ...units } = unitSync;
+    return {
+      catalogs: {
+        units: { total: units.total, deactivated: units.deactivated },
+        'drug-groups': drugGroups,
+        countries,
+        routes,
+      },
+      units,
+      unitItems,
+      seeded,
+    };
   }
 
   /** Map id → tên cho nhóm thuốc/quốc gia/đường dùng và tập mã đơn vị hợp lệ, đọc từ bảng đã đồng bộ. */
@@ -111,17 +144,45 @@ export class NationalCatalogSyncService {
     return { codes: [...unique.keys()], names: [...unique.values()] };
   }
 
-  private async syncUnits(accountId: string): Promise<CatalogSyncCount> {
+  private async syncUnits(accountId: string): Promise<UnitSyncStats & { items: UnitSyncItem[] }> {
     const { codes, names } = await this.fetchNonEmpty(accountId, 'units', UNIT_NAME_MAX);
     return this.prisma.$transaction(async (tx) => {
+      // Đọc bản hiện có (~14 dòng) trước khi upsert để biết từng mã là mới / đổi / không đổi / vắng nguồn.
+      const existing = new Map(
+        (await tx.nationalUnit.findMany({ select: { code: true, name: true, isActive: true } })).map((u) => [
+          u.code,
+          u,
+        ]),
+      );
+      const items: UnitSyncItem[] = [];
+      const stats = { inserted: 0, updated: 0, unchanged: 0, deactivated: 0 };
+      const inSource = new Set(codes);
+      codes.forEach((code, i) => {
+        const old = existing.get(code);
+        const action: DrugSyncItemAction = !old
+          ? 'INSERTED'
+          : old.name !== names[i] || !old.isActive
+            ? 'UPDATED'
+            : 'UNCHANGED';
+        items.push({ code, action });
+        if (action === 'INSERTED') stats.inserted++;
+        else if (action === 'UPDATED') stats.updated++;
+        else stats.unchanged++;
+      });
+      for (const [code, old] of existing) {
+        if (old.isActive && !inSource.has(code)) {
+          items.push({ code, action: 'DEACTIVATED' });
+          stats.deactivated++;
+        }
+      }
       await tx.$executeRaw`
         INSERT INTO "national_units" ("code", "name", "syncedAt", "isActive")
         SELECT c, n, now(), true FROM unnest(${codes}::text[], ${names}::text[]) AS t(c, n)
         ON CONFLICT ("code") DO UPDATE
           SET "name" = EXCLUDED."name", "syncedAt" = EXCLUDED."syncedAt", "isActive" = true`;
-      const deactivated = await tx.$executeRaw`
+      await tx.$executeRaw`
         UPDATE "national_units" SET "isActive" = false WHERE "isActive" AND "code" <> ALL(${codes}::text[])`;
-      return { total: codes.length, deactivated };
+      return { total: codes.length, ...stats, items };
     });
   }
 
@@ -170,7 +231,10 @@ export class NationalCatalogSyncService {
         const folded = foldVn(item.name);
         const same = internal.filter((u) => !u.isDeleted && !u.nationalUnitCode && foldVn(u.name) === folded);
         if (same.length) {
-          await tx.unit.updateMany({ where: { id: { in: same.map((u) => u.id) } }, data: { nationalUnitCode: item.code } });
+          await tx.unit.updateMany({
+            where: { id: { in: same.map((u) => u.id) } },
+            data: { nationalUnitCode: item.code },
+          });
           result.linked += same.length;
           continue;
         }

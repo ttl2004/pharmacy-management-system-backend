@@ -1,7 +1,7 @@
-/** Run bị huỷ (status chuyển CANCELLED từ ngoài): worker dừng, không coi là lỗi. */
-export class RunCancelledError extends Error {
+/** Run bị huỷ hoặc tạm dừng (status đổi từ ngoài): worker dừng, không coi là lỗi. Trạng thái thật đọc lại ở worker. */
+export class RunInterruptedError extends Error {
   constructor() {
-    super('Lần đồng bộ đã bị huỷ');
+    super('Lần đồng bộ đã bị huỷ hoặc tạm dừng');
   }
 }
 

@@ -11,11 +11,18 @@ export class ResolveConflictItem {
   id: string;
 
   @IsIn(CONFLICT_CHOICES)
-  @ApiProperty({ enum: CONFLICT_CHOICES, description: 'KEEP_LOCAL = giữ giá trị hiện tại; TAKE_SOURCE = lấy giá trị nguồn' })
+  @ApiProperty({
+    enum: CONFLICT_CHOICES,
+    description: 'KEEP_LOCAL = giữ giá trị hiện tại; TAKE_SOURCE = lấy giá trị nguồn',
+  })
   choice: ConflictChoice;
 }
 
 export class ResolveDrugConflictsRequest {
+  @IsUUID()
+  @ApiProperty({ description: 'Đợt đồng bộ đang xem; chỉ duyệt được ở đợt thuốc mới nhất' })
+  runId: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(200)

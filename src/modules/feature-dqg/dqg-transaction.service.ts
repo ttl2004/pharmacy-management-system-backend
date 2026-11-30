@@ -286,8 +286,8 @@ export class DqgTransactionService {
   /**
    * Link mở chứng từ gốc cho các phiếu: gom `refId` theo `refType`, mỗi loại 1 câu (không N+1). Phiếu tồn đầu
    * (`OPENING_STOCK` / không `refId`) hoặc chứng từ gốc không còn thì không có link.
-   * Cột ngày theo bộ lọc from/to của từng màn: đơn hàng `createdAt` (order.service), phiếu nhập `createdAt` (mặc định
-   * `dateBy`, FE không đổi), chuyển hàng `createdAt` (transfer.service), phiếu điều chỉnh `documentDate`
+   * Cột ngày theo bộ lọc from/to của từng màn: đơn hàng `createdAt` (order.service), phiếu nhập `receivedAt` (FE gửi `dateBy:
+   * 'receivedAt'` khi có from/to; BE lọc `receivedAt`, null thì lùi về `createdAt`), chuyển hàng `createdAt` (transfer.service), phiếu điều chỉnh `documentDate`
    * (adjustment-list-filters).
    */
   private async docLinksOf(rows: Pick<DqgSubmission, 'id' | 'refType' | 'refId'>[]): Promise<Map<string, DqgDocLink>> {
@@ -308,7 +308,7 @@ export class DqgTransactionService {
       receiptIds.length
         ? this.prisma.goodsReceipt.findMany({
             where: { id: { in: receiptIds } },
-            select: { ...select, createdAt: true },
+            select: { ...select, createdAt: true, receivedAt: true },
           })
         : [],
       adjustmentIds.length
@@ -329,7 +329,7 @@ export class DqgTransactionService {
     const add = (refType: StockRefType, screen: DqgDocScreen, doc: { id: string; code: string }, date: Date) =>
       keyed.set(`${refType}:${doc.id}`, { screen, id: doc.id, code: doc.code, date: todayInVietnam(date) });
     for (const o of orders) add('ORDER', 'sales_order', o, o.createdAt);
-    for (const r of receipts) add('GOODS_RECEIPT', 'goods_receipt', r, r.createdAt);
+    for (const r of receipts) add('GOODS_RECEIPT', 'goods_receipt', r, r.receivedAt ?? r.createdAt);
     for (const a of adjustments) add('STOCK_ADJUSTMENT', SCREEN_OF_ADJUSTMENT[a.type], a, a.documentDate);
     for (const t of transfers) add('STOCK_TRANSFER', 'stock_transfer', t, t.createdAt);
     const result = new Map<string, DqgDocLink>();

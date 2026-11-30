@@ -9,7 +9,7 @@ const DELETE_CHUNK = 5000;
 
 /**
  * Dọn danh sách chi tiết (thuốc/đơn vị và xung đột chốt) của các đợt đã kết thúc quá `dqg.sync_history_retention_days`
- * ngày. Không bao giờ dọn đợt thuốc mới nhất; không xoá dòng lịch sử, con số hay `drug_field_conflicts`.
+ * ngày. Không bao giờ dọn đợt thuốc mới nhất và các đợt con của nó; không xoá dòng lịch sử, con số hay `drug_field_conflicts`.
  */
 @Injectable()
 export class DrugSyncRetentionService {
@@ -40,7 +40,8 @@ export class DrugSyncRetentionService {
       where: {
         status: { in: ['SUCCEEDED', 'FAILED', 'CANCELLED'] },
         finishedAt: { lt: cutoff },
-        ...(latestId ? { id: { not: latestId } } : {}),
+        // Chừa đợt thuốc mới nhất và các đợt con của nó (đơn vị tính).
+        ...(latestId ? { id: { not: latestId }, OR: [{ parentRunId: null }, { parentRunId: { not: latestId } }] } : {}),
       },
       select: { id: true },
     });

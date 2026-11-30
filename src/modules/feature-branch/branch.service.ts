@@ -59,13 +59,16 @@ export class BranchService extends AbstractBaseService<Branch> {
     if (scope.kind === 'BRANCH') filter.id = scope.branchId;
     if (query.status) filter.status = query.status;
 
-    return this.branchRepository.findManyWithPagination(filter, {
+    const page = await this.branchRepository.findManyWithPagination(filter, {
       page: query.page,
       limit: query.limit,
       sort: query.sort,
       search: query.search,
       searchFields: ['code', 'name', 'phone'],
     });
+    // Chỉ cờ đã/chưa kết nối CSDL Dược (không lộ tài khoản/mã cơ sở) để ô chọn chi nhánh cảnh báo người bán.
+    const connected = await this.branchRepository.findDqgConnectedIds(page.hits.map((b) => b.id));
+    return { ...page, hits: page.hits.map((b) => ({ ...b, dqgConnected: connected.has(b.id) })) };
   }
 
   async getDetail(id: string, caller: JwtUser): Promise<Branch> {

@@ -16,7 +16,7 @@ ON CONFLICT ("key") DO NOTHING;
 
 -- Chụp mọi xung đột PENDING vào đợt thuốc mới nhất (kể cả PENDING gắn đợt cũ), isNew = tạo ở chính đợt này.
 INSERT INTO "drug_sync_run_conflicts" ("runId", "conflictId", "isNew")
-SELECT r."id", c."id", (c."syncRunId" = r."id")
+SELECT r."id", c."id", COALESCE(c."syncRunId" = r."id", false)
 FROM "drug_field_conflicts" c
 CROSS JOIN (
   SELECT "id" FROM "drug_sync_runs"

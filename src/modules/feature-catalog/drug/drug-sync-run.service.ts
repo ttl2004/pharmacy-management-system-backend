@@ -33,7 +33,9 @@ export function findLatestDrugRun(client: Client): Promise<DrugSyncRun | null> {
 }
 
 /** `DrugSyncRun` theo hợp đồng API: bỏ cột nội bộ, `warnings` là mảng chuỗi. */
-export type DrugSyncRunView = Omit<DrugSyncRun, 'warnings' | 'heartbeatAt' | 'applyCursor' | 'donePages'> & { warnings: string[] };
+export type DrugSyncRunView = Omit<DrugSyncRun, 'warnings' | 'heartbeatAt' | 'applyCursor' | 'donePages'> & {
+  warnings: string[];
+};
 
 export function toRunView(run: DrugSyncRun): DrugSyncRunView {
   const view: Partial<DrugSyncRun> = { ...run };

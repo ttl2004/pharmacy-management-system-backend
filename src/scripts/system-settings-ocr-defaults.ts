@@ -118,6 +118,15 @@ export function buildDqgSystemSettingDefaults(): SystemSettingSeed[] {
       metadata: { description: 'Số request tối đa mỗi giây tới CSDL Dược (1-50)', unit: 'req/s' },
     },
     {
+      key: 'dqg.sync_history_retention_days',
+      value: 30,
+      type: 'integer',
+      metadata: {
+        description: 'Số ngày giữ danh sách thuốc/đơn vị chi tiết của mỗi đợt đồng bộ (7-365)',
+        unit: 'ngày',
+      },
+    },
+    {
       key: 'dqg.sync_cron_enabled',
       value: false,
       type: 'boolean',

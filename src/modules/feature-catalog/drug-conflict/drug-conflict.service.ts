@@ -57,7 +57,12 @@ export class DrugConflictService {
 
     const { page, limit } = query;
     const { hits, total } = query.runId
-      ? await this.repository.findRunPage(query.runId, where, (page - 1) * limit, limit)
+      ? await this.repository.findRunPage(
+          query.runId,
+          { status: query.status, field: query.field, search },
+          (page - 1) * limit,
+          limit,
+        )
       : await this.repository.findPage(where, (page - 1) * limit, limit);
     return {
       hits: hits.map((row) => ({
@@ -114,7 +119,7 @@ export class DrugConflictService {
         });
       }
       await lockAdvisoryKeys(tx, [...drugIds.map((id) => `drug-conflict:${id}`), ...drugIds.map((id) => `drug:${id}`)]);
-      const rows = await this.repository.findPendingByIds(tx, ids);
+      const rows = await this.repository.findPendingByIds(tx, ids, dto.runId);
       const now = new Date();
       const entries: AuditEntry[] = [];
       let resolved = 0;

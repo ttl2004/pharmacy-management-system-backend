@@ -640,7 +640,7 @@ export class DrugSyncApplyService {
       ON CONFLICT DO NOTHING`;
     const rows = await tx.$queryRaw<{ fresh: bigint; carried: bigint; auto: bigint }[]>`
       SELECT
-        count(*) FILTER (WHERE s."isNew") AS "fresh",
+        count(*) FILTER (WHERE s."isNew" AND NOT (c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since})) AS "fresh",
         count(*) FILTER (WHERE NOT s."isNew" AND NOT (c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since})) AS "carried",
         count(*) FILTER (WHERE c."status" = 'SUPERSEDED' AND c."resolvedAt" >= ${since}) AS "auto"
       FROM "drug_sync_run_conflicts" s JOIN "drug_field_conflicts" c ON c."id" = s."conflictId"

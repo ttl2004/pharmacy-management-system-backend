@@ -56,6 +56,12 @@ describe('DrugConflictService.resolve()', () => {
     expect(repository.markResolved).toHaveBeenCalledTimes(1);
   });
 
+  it('chỉ lấy xung đột thuộc bảng chụp của đợt đang duyệt (truyền runId vào truy vấn)', async () => {
+    const { service, repository } = makeService({ id: 'run-latest', status: 'SUCCEEDED' });
+    await service.resolve({ runId: 'run-latest', items: [{ id: 'c-1', choice: 'KEEP_LOCAL' }] }, actor);
+    expect(repository.findPendingByIds).toHaveBeenCalledWith(expect.anything(), ['c-1'], 'run-latest');
+  });
+
   it('ErrorException giữ đúng mã lỗi khi chặn', async () => {
     const { service } = makeService(null);
     await expect(

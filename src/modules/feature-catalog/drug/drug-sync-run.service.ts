@@ -130,7 +130,7 @@ export class DrugSyncRunService {
     const run = await this.findOrThrow(id);
     const isDrugRun = run.kind !== 'UNITS';
     const finished = FINISHED_STATUSES.includes(run.status);
-    const [latest, children, pendingConflicts, itemCount, retention, unmappedUnits] = await Promise.all([
+    const [latest, children, pendingConflicts, itemCount, snapshotCount, retention, unmappedUnits] = await Promise.all([
       isDrugRun && !run.parentRunId ? findLatestDrugRun(this.prisma) : Promise.resolve(null),
       this.prisma.drugSyncRun.findMany({
         where: { parentRunId: id },
@@ -141,6 +141,7 @@ export class DrugSyncRunService {
         ? this.prisma.drugSyncRunConflict.count({ where: { runId: id, conflict: { status: 'PENDING' } } })
         : Promise.resolve(0),
       finished ? this.prisma.drugSyncRunItem.count({ where: { runId: id } }) : Promise.resolve(1),
+      isDrugRun ? this.prisma.drugSyncRunConflict.count({ where: { runId: id } }) : Promise.resolve(1),
       this.dqgSettings.get(),
       run.kind === 'UNITS' ? this.countUnmappedUnits() : Promise.resolve(null),
     ]);
@@ -162,7 +163,9 @@ export class DrugSyncRunService {
       conflictLockReason,
       pendingConflicts,
       children,
-      itemsPurged: finished && itemCount === 0 && expired,
+      // Đợt thuốc mới nhất không bao giờ coi là đã dọn (còn duyệt xung đột, lỗi sớm cũng có thể 0 dòng).
+      itemsPurged: !isLatestDrugRun && finished && itemCount === 0 && expired,
+      conflictsPurged: isDrugRun && !isLatestDrugRun && snapshotCount === 0 && expired,
       unmappedUnits,
     };
   }

@@ -1,5 +1,5 @@
 import { DrugSyncWorker, mergeDonePages } from './drug-sync.worker';
-import { WarningSink } from './drug-sync.shared';
+import { RunInterruptedError, WarningSink } from './drug-sync.shared';
 
 jest.mock('src/common/databases/advisory-lock', () => ({ lockAdvisoryKeys: jest.fn().mockResolvedValue(undefined) }));
 
@@ -163,5 +163,34 @@ describe('DrugSyncWorker.recordUnits()', () => {
       ['B', 'CREATED'],
       ['C', null],
     ]);
+  });
+
+  it('có tx ngoài: ghi trong tx đó, không mở transaction mới; run không còn FETCHING thì ném RunInterruptedError', async () => {
+    const tx = {
+      drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      drugSyncRunItem: { deleteMany: jest.fn(), createMany: jest.fn() },
+    };
+    const prisma = { $transaction: jest.fn() };
+    const worker = new DrugSyncWorker(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const outcome = {
+      units: { total: 0, inserted: 0, updated: 0, unchanged: 0, deactivated: 0 },
+      seeded: { linked: 0, created: 0, linkedCodes: [], createdCodes: [] },
+      unitItems: [],
+    };
+    const call = (
+      worker as never as { recordUnits: (id: string, o: unknown, t: unknown) => Promise<void> }
+    ).recordUnits('r1', outcome, tx);
+    await expect(call).rejects.toBeInstanceOf(RunInterruptedError);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.drugSyncRunItem.createMany).not.toHaveBeenCalled();
   });
 });

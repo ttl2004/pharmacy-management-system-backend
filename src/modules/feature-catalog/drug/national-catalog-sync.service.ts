@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DrugSyncItemAction, DrugSyncUnitMapping, NationalCatalogKind } from '@prisma/client';
+import { DrugSyncItemAction, DrugSyncUnitMapping, NationalCatalogKind, Prisma } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
@@ -85,23 +85,21 @@ export class NationalCatalogSyncService {
     private readonly catalog: CsdlDuocCatalogClient,
   ) {}
 
-  /** Tải đủ 4 danh mục rồi upsert, sau đó nạp đơn vị quốc gia thành `units`. Dòng vắng trong nguồn → `isActive = false`. */
-  async syncAll(): Promise<NationalSyncOutcome> {
+  /**
+   * Tải đủ 4 danh mục rồi upsert, sau đó nạp đơn vị quốc gia thành `units`. Dòng vắng trong nguồn → `isActive = false`.
+   * Việc tạo/ghép đơn vị nội bộ chạy sau cùng, cùng transaction với `record` (ghi lịch sử đợt): lỗi hay huỷ ở
+   * `record` thì đơn vị nội bộ cũng không được tạo/ghép, lần sau vẫn ghép lại và ghi đủ nguồn ghép.
+   */
+  async syncAll(
+    record?: (tx: Prisma.TransactionClient, outcome: NationalSyncOutcome) => Promise<void>,
+  ): Promise<NationalSyncOutcome> {
     const accountId = await this.requireChainAccountId();
     const unitSync = await this.syncUnits(accountId);
-    const seeded = await this.seedUnits();
-    this.logger.log(`Nạp đơn vị quốc gia: tạo ${seeded.created}, ghép mã ${seeded.linked} đơn vị nội bộ`);
     const [drugGroups, countries, routes] = await Promise.all(
       CATALOGS.map((c) => this.syncCatalog(accountId, c.api, c.kind)),
     );
     const { items: unitItems, ...units } = unitSync;
-    const linkedSet = new Set(seeded.linkedCodes);
-    const createdSet = new Set(seeded.createdCodes);
-    for (const item of unitItems) {
-      if (linkedSet.has(item.code)) item.unitMapping = 'LINKED';
-      else if (createdSet.has(item.code)) item.unitMapping = 'CREATED';
-    }
-    return {
+    const outcome: NationalSyncOutcome = {
       catalogs: {
         units: { total: units.total, deactivated: units.deactivated },
         'drug-groups': drugGroups,
@@ -110,8 +108,22 @@ export class NationalCatalogSyncService {
       },
       units,
       unitItems,
-      seeded,
+      seeded: { created: 0, linked: 0, linkedCodes: [], createdCodes: [] },
     };
+    outcome.seeded = await this.seedUnits(async (tx, seeded) => {
+      const linkedSet = new Set(seeded.linkedCodes);
+      const createdSet = new Set(seeded.createdCodes);
+      for (const item of unitItems) {
+        if (linkedSet.has(item.code)) item.unitMapping = 'LINKED';
+        else if (createdSet.has(item.code)) item.unitMapping = 'CREATED';
+      }
+      outcome.seeded = seeded;
+      await record?.(tx, outcome);
+    });
+    this.logger.log(
+      `Nạp đơn vị quốc gia: tạo ${outcome.seeded.created}, ghép mã ${outcome.seeded.linked} đơn vị nội bộ`,
+    );
+    return outcome;
   }
 
   /** Map id → tên cho nhóm thuốc/quốc gia/đường dùng và tập mã đơn vị hợp lệ, đọc từ bảng đã đồng bộ. */
@@ -219,9 +231,12 @@ export class NationalCatalogSyncService {
 
   /**
    * Nạp đơn vị quốc gia đang dùng thành `units` đã ghép mã. Mã chưa có đơn vị nội bộ nào mang: ghép vào đơn vị nội bộ
-   * trùng tên (bỏ dấu) chưa có mã, không có thì tạo mới. Không bao giờ ghi đè mã đã ghép.
+   * trùng tên (bỏ dấu) chưa có mã, không có thì tạo mới. Không bao giờ ghi đè mã đã ghép (kể cả mã vừa ghép ở vòng
+   * trước của chính đợt này). `afterSeed` chạy trong cùng transaction để ghi lịch sử cùng lúc.
    */
-  private async seedUnits(): Promise<UnitSeedCount> {
+  private async seedUnits(
+    afterSeed: (tx: Prisma.TransactionClient, seeded: UnitSeedCount) => Promise<void>,
+  ): Promise<UnitSeedCount> {
     return this.prisma.$transaction(async (tx) => {
       await lockAdvisoryKeys(tx, ['national-unit-seed']);
       const national = await tx.nationalUnit.findMany({
@@ -247,6 +262,8 @@ export class NationalCatalogSyncService {
             where: { id: { in: same.map((u) => u.id) } },
             data: { nationalUnitCode: item.code },
           });
+          // Đánh dấu đã ghép để mã quốc gia sau (trùng tên sau bỏ dấu) không ghi đè.
+          for (const u of same) u.nationalUnitCode = item.code;
           result.linked += same.length;
           result.linkedCodes.push(item.code);
           continue;
@@ -259,6 +276,7 @@ export class NationalCatalogSyncService {
         result.created++;
         result.createdCodes.push(item.code);
       }
+      await afterSeed(tx, result);
       return result;
     });
   }

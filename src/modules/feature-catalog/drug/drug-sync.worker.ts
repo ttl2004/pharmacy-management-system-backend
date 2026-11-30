@@ -172,9 +172,8 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       };
 
       if (initial.kind === 'UNITS') {
-        const outcome = await this.national.syncAll();
-        await this.assertRunning(runId);
-        await this.recordUnits(runId, outcome);
+        // recordUnits chạy trong transaction nạp đơn vị: huỷ/lỗi thì không tạo/ghép đơn vị nào.
+        const outcome = await this.national.syncAll((tx, o) => this.recordUnits(runId, o, tx));
         this.addUnitWarnings(outcome, warnings);
       } else {
         // Đồng bộ đơn vị tính chạy trước, ghi thành một dòng lịch sử con. Tiếp tục sau tạm dừng thì bỏ qua nếu đã xong.
@@ -259,9 +258,13 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       warnings.add(`Danh mục phụ có dòng không còn trong nguồn (đã đặt INACTIVE) — ${removed.join(', ')}`);
   }
 
-  /** Ghi số liệu + danh sách đơn vị vào run UNITS (đứng riêng hoặc con) trong một transaction; run không còn FETCHING thì dừng. */
-  private async recordUnits(runId: string, outcome: NationalSyncOutcome): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  /** Ghi số liệu + danh sách đơn vị vào run UNITS (đứng riêng hoặc con) trong transaction `outer` (cùng nạp đơn vị); run không còn FETCHING thì dừng. */
+  private async recordUnits(
+    runId: string,
+    outcome: NationalSyncOutcome,
+    outer?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const run = async (tx: Prisma.TransactionClient) => {
       const { count } = await tx.drugSyncRun.updateMany({
         where: { id: runId, status: 'FETCHING' },
         data: {
@@ -288,7 +291,9 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
           })),
         });
       }
-    });
+    };
+    if (outer) await run(outer);
+    else await this.prisma.$transaction(run);
   }
 
   /**
@@ -317,8 +322,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     });
     const warnings = new WarningSink();
     try {
-      const outcome = await this.national.syncAll();
-      await this.recordUnits(child.id, outcome);
+      const outcome = await this.national.syncAll((tx, o) => this.recordUnits(child.id, o, tx));
       this.addUnitWarnings(outcome, warnings);
       await this.apply.finalize({
         run: child,

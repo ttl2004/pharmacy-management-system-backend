@@ -474,6 +474,7 @@ model Drug {
   products      Product[]
   leafletDrafts DrugLeafletDraft[]
   conflicts     DrugFieldConflict[]
+  syncRunItems  DrugSyncRunItem[]
   packagings    DrugPackaging[]
 
   @@index([name])
@@ -1686,6 +1687,20 @@ enum DrugSyncStatus {
   SUCCEEDED
   FAILED
   CANCELLED
+  PAUSED
+}
+
+enum DrugSyncItemEntity {
+  DRUG
+  UNIT
+}
+
+enum DrugSyncItemAction {
+  INSERTED
+  UPDATED
+  PROMOTED
+  UNCHANGED
+  DEACTIVATED
 }
 
 enum NationalCatalogKind {
@@ -1737,6 +1752,8 @@ model DrugFieldConflict {
   drug    Drug         @relation(fields: [drugId], references: [id], onDelete: Cascade)
   syncRun DrugSyncRun? @relation(fields: [syncRunId], references: [id], onDelete: SetNull)
 
+  runSnapshots DrugSyncRunConflict[]
+
   @@index([drugId, field, status])
   @@index([status, detectedAt])
   @@index([syncRunId])
@@ -1771,12 +1788,70 @@ model DrugSyncRun {
   createdAt   DateTime       @default(now()) @db.Timestamptz(3)
   createdBy   String?        @db.Uuid
 
-  items           DrugSyncItem[]
-  conflictRecords DrugFieldConflict[]
+  /// Đợt đơn vị tính chạy kèm đợt thuốc trỏ về đợt thuốc.
+  parentRunId         String?         @db.Uuid
+  /// Lúc tạm dừng đang ở bước nào (QUEUED/FETCHING/APPLYING) để tiếp tục đúng chỗ.
+  resumeStatus        DrugSyncStatus?
+  pausedAt            DateTime?       @db.Timestamptz(3)
+  /// Mã thuốc cuối cùng đã ghi xong, để tiếp tục không ghi lại từ đầu.
+  applyCursor         String?         @db.VarChar(50)
+  /// Đợt đơn vị tính: số đơn vị tự ghép theo tên / tự tạo đơn vị nội bộ.
+  unitsLinked         Int             @default(0)
+  unitsCreated        Int             @default(0)
+  /// Xung đột chốt của đợt: mới phát hiện / còn từ đợt trước / tự hết.
+  conflictsNew        Int             @default(0)
+  conflictsCarried    Int             @default(0)
+  conflictsAutoClosed Int             @default(0)
+
+  parent DrugSyncRun?  @relation("DrugSyncRunParent", fields: [parentRunId], references: [id], onDelete: Cascade)
+  children DrugSyncRun[] @relation("DrugSyncRunParent")
+
+  items             DrugSyncItem[]
+  conflictRecords   DrugFieldConflict[]
+  runItems          DrugSyncRunItem[]
+  conflictSnapshots DrugSyncRunConflict[]
 
   @@index([status])
   @@index([createdAt])
+  @@index([parentRunId])
   @@map("drug_sync_runs")
+}
+
+/// Danh sách thuốc/đơn vị của từng đợt đồng bộ (dọn sau N ngày theo cấu hình dqg.sync_history_retention_days).
+model DrugSyncRunItem {
+  id            BigInt             @id @default(autoincrement())
+  runId         String             @db.Uuid
+  entity        DrugSyncItemEntity
+  action        DrugSyncItemAction
+  /// Mã thuốc DQG hoặc mã đơn vị quốc gia.
+  code          String             @db.VarChar(50)
+  drugId        String?            @db.Uuid
+  /// Cột nguồn đổi (chỉ UPDATED/PROMOTED).
+  changedFields String[]           @default([])
+  conflictCount Int                @default(0)
+  createdAt     DateTime           @default(now()) @db.Timestamptz(3)
+
+  run  DrugSyncRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  drug Drug?       @relation(fields: [drugId], references: [id], onDelete: SetNull)
+
+  @@index([runId, action, id])
+  @@index([runId, id])
+  @@map("drug_sync_run_items")
+}
+
+/// Danh sách xung đột chốt của một đợt đồng bộ thuốc (dọn cùng danh sách chi tiết, trừ đợt mới nhất).
+model DrugSyncRunConflict {
+  runId      String  @db.Uuid
+  conflictId String  @db.Uuid
+  /// true = xung đột được tạo ở chính đợt này; false = còn từ đợt trước.
+  isNew      Boolean @default(false)
+
+  run      DrugSyncRun       @relation(fields: [runId], references: [id], onDelete: Cascade)
+  conflict DrugFieldConflict @relation(fields: [conflictId], references: [id], onDelete: Cascade)
+
+  @@id([runId, conflictId])
+  @@index([conflictId])
+  @@map("drug_sync_run_conflicts")
 }
 
 /// Bảng tạm theo run: thuốc nguồn đã tải, chờ ghi.

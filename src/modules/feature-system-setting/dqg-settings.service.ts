@@ -79,6 +79,7 @@ export class DqgSettingsService {
       sourceUrl: read<string>('dqg.source_url'),
       syncConcurrency: read<number>('dqg.sync_concurrency'),
       syncRps: read<number>('dqg.sync_rps'),
+      syncHistoryRetentionDays: read<number>('dqg.sync_history_retention_days'),
       syncCronEnabled: rows.get('dqg.sync_cron_enabled') === true,
       secretKeyConfigured: this.isSecretKeyConfigured(),
     };

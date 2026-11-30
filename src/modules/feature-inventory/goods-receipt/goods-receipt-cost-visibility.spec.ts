@@ -57,7 +57,13 @@ function build(granted: string[]) {
     {} as never,
     {} as never,
     permissions as never,
-    { assertNotSent: () => Promise.resolve() } as never,
+    {
+      assertNotSent: () => Promise.resolve(),
+      withFlags: (_t: unknown, rows: object[]) =>
+        Promise.resolve(rows.map((r) => ({ ...r, dqgStatus: null, dqgLocked: false, dqgSendState: null }))),
+      withFlag: (_t: unknown, row: object) =>
+        Promise.resolve({ ...row, dqgStatus: null, dqgLocked: false, dqgSendState: null }),
+    } as never,
   );
   return { service, receipts };
 }

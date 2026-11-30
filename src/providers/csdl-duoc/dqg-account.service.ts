@@ -104,6 +104,68 @@ export class DqgAccountService {
     return this.toView(account);
   }
 
+  /**
+   * Đổi tên đăng nhập + mật khẩu tài khoản chuỗi, cập nhật tại chỗ (giữ nguyên `id` nên các kết nối chi nhánh không phải
+   * sửa). Chặn khi còn phiếu SENDING/ACCEPTED của các chi nhánh dùng tài khoản. Race với người bấm Gửi đúng lúc đổi là
+   * hiếm (gửi do người bấm, không tự động) nên chấp nhận.
+   */
+  async changeChainUsername(
+    accountId: string,
+    username: string,
+    password: string,
+    actorId: string,
+  ): Promise<DqgAccountView> {
+    await this.verifyLogin(username, password);
+    const passwordEnc = this.crypto.encrypt(password);
+    const now = new Date();
+    const account = await this.prisma.$transaction(async (tx) => {
+      await lockAdvisoryKeys(tx, ['dqg-account']);
+      const duplicate = await tx.dqgAccount.findFirst({
+        where: { username, id: { not: accountId } },
+        select: { id: true },
+      });
+      if (duplicate) {
+        throw new ErrorException({
+          code: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
+          message: 'Tên đăng nhập này đã được dùng cho một kết nối khác',
+        });
+      }
+      const inFlight = await tx.dqgSubmission.count({
+        where: { status: { in: ['SENDING', 'ACCEPTED'] }, branch: { dqgConnection: { accountId } } },
+      });
+      if (inFlight > 0) {
+        throw new ErrorException({
+          code: ErrorCode.DQG_CHAIN_ACCOUNT_IN_FLIGHT,
+          message: `Còn ${inFlight} phiếu đã gửi nhưng chưa có kết quả từ CSDL Dược. Vào Nhật ký liên thông bấm "Kiểm tra tất cả phiếu đang chờ" rồi đổi lại.`,
+        });
+      }
+      return tx.dqgAccount.update({
+        where: { id: accountId },
+        data: {
+          username,
+          passwordEnc,
+          status: DqgAccountStatus.ACTIVE,
+          lastLoginAt: now,
+          lastLoginError: null,
+          updatedAt: now,
+          updatedBy: actorId,
+        },
+        select: VIEW_SELECT,
+      });
+    });
+    this.http.invalidateToken(accountId);
+    return this.toView(account);
+  }
+
+  /** Tên đăng nhập đầy đủ của tài khoản chuỗi, chỉ dùng nội bộ để so sánh (không đưa ra API). */
+  async getChainUsername(): Promise<string | null> {
+    const row = await this.prisma.dqgAccount.findFirst({
+      where: { kind: DqgAccountKind.CHAIN },
+      select: { username: true },
+    });
+    return row?.username ?? null;
+  }
+
   /** Tài khoản chuỗi (null nếu chưa có). */
   async getChainAccount(): Promise<DqgAccountView | null> {
     const account = await this.prisma.dqgAccount.findFirst({

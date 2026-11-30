@@ -12,6 +12,8 @@ const SCAN_PAGE = 2000;
 const SETTLE_MS = 30_000;
 const OVERLAP_MS = 2 * 60_000;
 const CURSOR_ID = 1;
+/** Con trỏ quét phiếu kiểm kho theo `updatedAt` (phiếu khớp hết không sinh movement nên sổ kho không thấy). */
+const TAKE_CURSOR_ID = 2;
 const SCAN_LOCK_KEY = 'dqg-scan';
 const SCAN_TX_TIMEOUT_MS = 10 * 60_000;
 
@@ -34,6 +36,13 @@ interface ScanRow {
   branchId: string;
   refType: StockRefType;
   refId: string;
+}
+
+interface TakeScanRow {
+  id: string;
+  updatedAt: Date | null;
+  branchId: string;
+  confirmedAt: Date | null;
 }
 
 export interface DqgScanResult {
@@ -82,9 +91,11 @@ export class DqgProducerService {
     await this.prisma.$transaction(
       async (tx) => {
         await lockAdvisoryKeys(tx, [SCAN_LOCK_KEY]);
-        const cursor = await tx.dqgCursor.upsert({ where: { id: CURSOR_ID }, create: {}, update: {} });
-        if (cursor.lastCreatedAt && cursor.lastCreatedAt > mark) {
-          await tx.dqgCursor.update({ where: { id: CURSOR_ID }, data: { lastCreatedAt: mark, lastId: null } });
+        for (const id of [CURSOR_ID, TAKE_CURSOR_ID]) {
+          const cursor = await tx.dqgCursor.upsert({ where: { id }, create: { id }, update: {} });
+          if (cursor.lastCreatedAt && cursor.lastCreatedAt > mark) {
+            await tx.dqgCursor.update({ where: { id }, data: { lastCreatedAt: mark, lastId: null } });
+          }
         }
       },
       { timeout: SCAN_TX_TIMEOUT_MS, maxWait: SCAN_TX_TIMEOUT_MS },
@@ -144,8 +155,67 @@ export class DqgProducerService {
       result.groups += groups.size;
       if (rows.length < SCAN_PAGE) break;
     }
+    await this.scanStockTakes(tx, branches, earliest, upper, result);
     if (result.groups) this.logger.log(`Quét sổ kho: ${result.movements} movement, ${result.groups} chứng từ`);
     return result;
+  }
+
+  /**
+   * Nguồn quét thứ hai: phiếu kiểm kho đã xác nhận theo `updatedAt` (con trỏ riêng id=2, cùng SETTLE_MS/OVERLAP_MS;
+   * giá trị `updatedAt` lưu trong cột `lastCreatedAt` của `dqg_cursor`). Phiếu mọi dòng khớp không có movement nào nên
+   * chỉ phát hiện được từ đây; phiếu có movement thì dựng lại giống nhau. Phiếu kiểm đã xác nhận không sửa/huỷ được.
+   * Giới hạn đã biết: phiếu kiểm chờ kết quả/bị chặn thứ tự trong sender như phiếu khác, không có cơ chế riêng.
+   */
+  private async scanStockTakes(
+    tx: Prisma.TransactionClient,
+    branches: Map<string, DqgBranch>,
+    earliest: number,
+    upper: Date,
+    result: DqgScanResult,
+  ): Promise<void> {
+    const cursor = await tx.dqgCursor.upsert({
+      where: { id: TAKE_CURSOR_ID },
+      create: { id: TAKE_CURSOR_ID },
+      update: {},
+    });
+    let stored = cursor.lastCreatedAt ? { at: cursor.lastCreatedAt, id: cursor.lastId } : null;
+    const from = new Date(Math.max(earliest, stored ? stored.at.getTime() - OVERLAP_MS : earliest));
+    let page: { at: Date; id: string } | null = null;
+
+    for (;;) {
+      const rows: TakeScanRow[] = await this.prisma.stockAdjustment.findMany({
+        where: {
+          branchId: { in: [...branches.keys()] },
+          type: 'STOCK_TAKE',
+          status: 'CONFIRMED',
+          confirmedAt: { not: null },
+          updatedAt: { gte: from, lt: upper },
+          ...(page ? { OR: [{ updatedAt: { gt: page.at } }, { updatedAt: page.at, id: { gt: page.id } }] } : {}),
+        },
+        orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
+        take: SCAN_PAGE,
+        select: { id: true, updatedAt: true, branchId: true, confirmedAt: true },
+      });
+      if (!rows.length) break;
+
+      for (const row of rows) {
+        const branch = branches.get(row.branchId)!;
+        // Mốc kết nối do builder xét (movement createdAt, hoặc confirmedAt nếu phiếu không có movement).
+        await this.refreshGroup(branch, 'STOCK_ADJUSTMENT', row.id);
+        result.groups++;
+      }
+
+      const tail = rows[rows.length - 1];
+      const at = tail.updatedAt!;
+      page = { at, id: tail.id };
+      const ahead =
+        !stored || at > stored.at || (at.getTime() === stored.at.getTime() && (!stored.id || tail.id > stored.id));
+      if (ahead) {
+        stored = { at, id: tail.id };
+        await tx.dqgCursor.update({ where: { id: TAKE_CURSOR_ID }, data: { lastCreatedAt: at, lastId: tail.id } });
+      }
+      if (rows.length < SCAN_PAGE) break;
+    }
   }
 
   /** Dựng lại các phiếu của một chứng từ gốc rồi đồng bộ vào hàng đợi. Idempotent (so sánh `payloadHash`). */
@@ -212,6 +282,12 @@ export class DqgProducerService {
         }
       }
 
+      // Phiếu kiểm kho đã xác nhận không sửa/huỷ được nên hash chỉ đổi khi builder đổi: phiếu đã COMPLETED thì không
+      // gửi lại (tránh gửi trùng). Đang gửi → dirty; bị từ chối/lỗi → dựng lại và gửi lại như phiếu khác.
+      if (build.kind === 'STOCK_TAKING' && existing.status === 'COMPLETED' && existing.payloadHash !== payloadHash) {
+        this.logger.warn(`Phiếu kiểm ${existing.referenceNumber} đã hoàn tất nhưng payload dựng lại khác, giữ nguyên`);
+        return;
+      }
       // Chứng từ đã gửi bị cấm sửa/huỷ (DqgDocumentGuard); gặp dữ liệu cũ ròng 0 thì chỉ cảnh báo, không tạo phiếu bù.
       if (!build.payload && !UNSENT.includes(existing.status) && !IN_FLIGHT.includes(existing.status)) {
         this.logger.warn(

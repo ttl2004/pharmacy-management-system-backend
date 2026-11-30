@@ -34,12 +34,19 @@ export class DrugRepository extends PrismaBaseRepository<Drug> {
   }
 
   /** Không xoá vì hàng hoá cũ vẫn trỏ tới. */
-  async deactivateStale(tx: Prisma.TransactionClient, syncedAt: Date, actorId: string): Promise<number> {
-    const { count } = await tx.drug.updateMany({
-      where: this.staleWhere(syncedAt),
+  async deactivateStale(
+    tx: Prisma.TransactionClient,
+    syncedAt: Date,
+    actorId: string,
+  ): Promise<{ id: string; code: string }[]> {
+    // Có rào 10% nên danh sách tối đa vài nghìn dòng; lấy trước rồi cập nhật theo id để biết chính xác thuốc nào bị đổi.
+    const stale = await tx.drug.findMany({ where: this.staleWhere(syncedAt), select: { id: true, code: true } });
+    if (!stale.length) return [];
+    await tx.drug.updateMany({
+      where: { id: { in: stale.map((d) => d.id) } },
       data: { status: RecordStatus.INACTIVE, updatedAt: syncedAt, updatedBy: actorId },
     });
-    return count;
+    return stale;
   }
 
   /**

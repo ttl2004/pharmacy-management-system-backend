@@ -6,6 +6,9 @@ import {
   DQG_SETTING_KEYS,
   DQG_SYNC_CONCURRENCY_MAX,
   DQG_SYNC_CONCURRENCY_MIN,
+  DQG_SYNC_RETENTION_DAYS_DEFAULT,
+  DQG_SYNC_RETENTION_DAYS_MAX,
+  DQG_SYNC_RETENTION_DAYS_MIN,
   DQG_SYNC_RPS_MAX,
   DQG_SYNC_RPS_MIN,
 } from './dqg-setting-fields';
@@ -15,6 +18,8 @@ export interface DqgRuntimeSettings {
   sourceUrl: string;
   syncConcurrency: number;
   syncRps: number;
+  /** Số ngày giữ danh sách chi tiết của mỗi đợt đồng bộ (7-365). */
+  syncHistoryRetentionDays: number;
   /** Bật lịch tự động đồng bộ thuốc (mặc định false). */
   syncCronEnabled: boolean;
 }
@@ -51,6 +56,7 @@ export class DqgRuntimeSettingsService {
       sourceUrl: DQG_DEFAULT_SOURCE_URL.replace(/\/+$/, ''),
       syncConcurrency: 3,
       syncRps: 5,
+      syncHistoryRetentionDays: DQG_SYNC_RETENTION_DAYS_DEFAULT,
       syncCronEnabled: false,
     };
   }
@@ -67,6 +73,7 @@ export class DqgRuntimeSettingsService {
       const url = byKey.get(DQG_SETTING_KEYS.sourceUrl);
       const concurrency = byKey.get(DQG_SETTING_KEYS.syncConcurrency);
       const rps = byKey.get(DQG_SETTING_KEYS.syncRps);
+      const retention = byKey.get(DQG_SETTING_KEYS.syncHistoryRetentionDays);
       const cronEnabled = byKey.get(DQG_SETTING_KEYS.syncCronEnabled);
       value = {
         sourceUrl:
@@ -81,6 +88,13 @@ export class DqgRuntimeSettingsService {
             ? concurrency
             : fallback.syncConcurrency,
         syncRps: typeof rps === 'number' && rps >= DQG_SYNC_RPS_MIN && rps <= DQG_SYNC_RPS_MAX ? rps : fallback.syncRps,
+        syncHistoryRetentionDays:
+          typeof retention === 'number' &&
+          Number.isInteger(retention) &&
+          retention >= DQG_SYNC_RETENTION_DAYS_MIN &&
+          retention <= DQG_SYNC_RETENTION_DAYS_MAX
+            ? retention
+            : fallback.syncHistoryRetentionDays,
         syncCronEnabled: cronEnabled === true,
       };
     } catch {

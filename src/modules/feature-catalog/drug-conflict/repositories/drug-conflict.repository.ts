@@ -10,11 +10,15 @@ const DRUG_BRIEF = {
 export class DrugConflictRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findPage(where: Prisma.DrugFieldConflictWhereInput, skip: number, take: number) {
+  /** `runId`: kèm cờ `isNew` của đợt; sắp PENDING trước, rồi mới phát hiện trước, rồi mới nhất. */
+  async findPage(where: Prisma.DrugFieldConflictWhereInput, skip: number, take: number, runId?: string) {
     const [hits, total] = await Promise.all([
       this.prisma.drugFieldConflict.findMany({
         where,
-        include: { drug: DRUG_BRIEF },
+        include: {
+          drug: DRUG_BRIEF,
+          ...(runId ? { runSnapshots: { where: { runId }, select: { isNew: true } } } : {}),
+        },
         orderBy: [{ detectedAt: 'desc' }, { id: 'asc' }],
         skip,
         take,
@@ -24,14 +28,60 @@ export class DrugConflictRepository {
     return { hits, total };
   }
 
+  /**
+   * Trang xung đột của một đợt theo thứ tự PENDING → isNew → detectedAt DESC (cần SQL vì sắp theo bảng chụp).
+   * JOIN bảng chụp + phân trang + đếm tổng ở DB, không nạp danh sách id về app.
+   */
+  async findRunPage(
+    runId: string,
+    filter: { status?: DrugConflictStatus; field?: string; search?: string },
+    skip: number,
+    take: number,
+  ) {
+    const conds = [Prisma.sql`s."runId" = ${runId}::uuid`];
+    if (filter.status) conds.push(Prisma.sql`c."status" = ${filter.status}::"DrugConflictStatus"`);
+    if (filter.field) conds.push(Prisma.sql`c."field" = ${filter.field}`);
+    if (filter.search) {
+      // Thoát ký tự đại diện của LIKE để khớp như `contains` của Prisma.
+      const like = `%${filter.search.replace(/[\\%_]/g, '\\$&')}%`;
+      conds.push(
+        Prisma.sql`(d."name" ILIKE ${like} OR d."code" ILIKE ${like} OR d."registrationNumber" ILIKE ${like})`,
+      );
+    }
+    const whereSql = Prisma.join(conds, ' AND ');
+    const [ordered, counted] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT c."id" FROM "drug_field_conflicts" c
+        JOIN "drug_sync_run_conflicts" s ON s."conflictId" = c."id"
+        JOIN "drugs" d ON d."id" = c."drugId"
+        WHERE ${whereSql}
+        ORDER BY (c."status" = 'PENDING') DESC, s."isNew" DESC, c."detectedAt" DESC, c."id" ASC
+        OFFSET ${skip} LIMIT ${take}`,
+      this.prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS "n" FROM "drug_field_conflicts" c
+        JOIN "drug_sync_run_conflicts" s ON s."conflictId" = c."id"
+        JOIN "drugs" d ON d."id" = c."drugId"
+        WHERE ${whereSql}`,
+    ]);
+    const total = Number(counted[0]?.n ?? 0);
+    const rows = ordered.length
+      ? await this.prisma.drugFieldConflict.findMany({
+          where: { id: { in: ordered.map((r) => r.id) } },
+          include: { drug: DRUG_BRIEF, runSnapshots: { where: { runId }, select: { isNew: true } } },
+        })
+      : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return { hits: ordered.map((r) => byId.get(r.id)!).filter(Boolean), total };
+  }
+
   countPending(): Promise<number> {
     return this.prisma.drugFieldConflict.count({ where: { status: DrugConflictStatus.PENDING } });
   }
 
-  /** Các dòng còn PENDING theo id (đọc trong transaction sau khi đã giữ khoá thuốc). */
-  findPendingByIds(tx: Prisma.TransactionClient, ids: string[]) {
+  /** Các dòng còn PENDING theo id và thuộc bảng chụp của đợt `runId` (đọc trong transaction sau khi đã giữ khoá thuốc). */
+  findPendingByIds(tx: Prisma.TransactionClient, ids: string[], runId: string) {
     return tx.drugFieldConflict.findMany({
-      where: { id: { in: ids }, status: DrugConflictStatus.PENDING },
+      where: { id: { in: ids }, status: DrugConflictStatus.PENDING, runSnapshots: { some: { runId } } },
       include: { drug: DRUG_BRIEF },
     });
   }

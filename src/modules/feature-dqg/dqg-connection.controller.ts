@@ -6,7 +6,7 @@ import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../feature-auth/permission/guards/permission.guard';
 import { DqgConnectionService } from './dqg-connection.service';
-import { ConnectDqgBranchRequest, UpdateDqgChainPasswordRequest } from './dtos/dqg-connection.request';
+import { ConnectDqgBranchRequest, UpdateDqgChainAccountRequest } from './dtos/dqg-connection.request';
 
 @Controller('integrations/dqg')
 @ApiTags('DQG')
@@ -35,9 +35,13 @@ export class DqgConnectionController {
   // Khai báo trước `connections/:branchId` cho rõ thứ tự (khác method nên không đụng nhau).
   @RequirePermissions('dqg:connect')
   @Put('connections/chain-account')
-  @ApiOperation({ description: 'Đổi mật khẩu tài khoản chuỗi: đăng nhập thử bằng mật khẩu mới rồi mới lưu.' })
-  async changeChainPassword(@Body() dto: UpdateDqgChainPasswordRequest, @CurrentActor() actor: RequestActor) {
-    await this.connections.updateChainPassword(dto.password, actor);
+  @ApiOperation({
+    description:
+      'Đổi tài khoản cơ sở chính (tên đăng nhập + mật khẩu). Đăng nhập thử lỗi → 1620. Khác tên đăng nhập mà còn phiếu ' +
+      'chờ kết quả → 1627. Trả `chainAccount` mới.',
+  })
+  changeChainAccount(@Body() dto: UpdateDqgChainAccountRequest, @CurrentActor() actor: RequestActor) {
+    return this.connections.updateChainAccount(dto, actor);
   }
 
   @RequirePermissions('dqg:connect')
@@ -45,7 +49,7 @@ export class DqgConnectionController {
   @HttpCode(200)
   @ApiOperation({
     description:
-      'Kết nối / sửa thiết lập / kết nối lại chi nhánh. Chỉ retail hoặc chain, số GCN bắt buộc. Đăng nhập thử lỗi → ' +
+      'Kết nối / sửa thiết lập / kết nối lại chi nhánh. Chỉ tạo mới kiểu chain (retail chỉ còn sửa được ở chi nhánh đã kết nối retail từ trước), số GCN bắt buộc. Đăng nhập thử lỗi → ' +
       '1620. Lần đầu có `pushOpeningBalance` tạo phiếu tồn đầu (kho trống → không tạo, `openingBalanceSkippedEmpty`); đã từng gửi tồn đầu → `openingBalanceAlreadySent`.',
   })
   connect(

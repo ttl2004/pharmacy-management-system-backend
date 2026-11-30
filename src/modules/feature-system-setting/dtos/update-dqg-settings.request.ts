@@ -5,6 +5,8 @@ import {
   DQG_SOURCE_URL_MAX_LENGTH,
   DQG_SYNC_CONCURRENCY_MAX,
   DQG_SYNC_CONCURRENCY_MIN,
+  DQG_SYNC_RETENTION_DAYS_MAX,
+  DQG_SYNC_RETENTION_DAYS_MIN,
   DQG_SYNC_RPS_MAX,
   DQG_SYNC_RPS_MIN,
 } from 'src/providers/csdl-duoc/dqg-setting-fields';
@@ -34,4 +36,11 @@ export class UpdateDqgSettingsRequest {
   @Max(DQG_SYNC_RPS_MAX)
   @ApiPropertyOptional({ example: 5 })
   syncRps?: number;
+
+  @Omittable()
+  @IsInt()
+  @Min(DQG_SYNC_RETENTION_DAYS_MIN)
+  @Max(DQG_SYNC_RETENTION_DAYS_MAX)
+  @ApiPropertyOptional({ example: 30, description: 'Số ngày giữ danh sách thuốc/đơn vị chi tiết của mỗi đợt đồng bộ' })
+  syncHistoryRetentionDays?: number;
 }

@@ -44,10 +44,19 @@ export class ConnectDqgBranchRequest {
   pushOpeningBalance!: boolean;
 }
 
-export class UpdateDqgChainPasswordRequest {
+export class UpdateDqgChainAccountRequest {
+  @Transform(emptyToUndefined)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  @ApiProperty({
+    description: 'Tên đăng nhập (mã số thuế) của tài khoản cơ sở chính. Trùng tên cũ = chỉ đổi mật khẩu.',
+  })
+  username!: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
-  @ApiProperty({ description: 'Mật khẩu mới của tài khoản chuỗi; đăng nhập thử thành công mới lưu.' })
+  @ApiProperty({ description: 'Mật khẩu; đăng nhập thử thành công mới lưu.' })
   password!: string;
 }

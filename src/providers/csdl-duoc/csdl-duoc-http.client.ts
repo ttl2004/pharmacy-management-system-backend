@@ -110,7 +110,10 @@ export class CsdlDuocHttpClient {
     const url = await this.buildUrl(path, query);
 
     for (let reauthed = false; ;) {
-      const token = await this.getToken(accountId);
+      const epoch = this.epochs.get(accountId) ?? 0;
+      let token = await this.getToken(accountId);
+      // Token bị huỷ trong lúc chờ đăng nhập (đổi tài khoản/mật khẩu): token vừa nhận là bản cũ, lấy lại đúng một lần.
+      if ((this.epochs.get(accountId) ?? 0) !== epoch) token = await this.getToken(accountId);
       // KHÔNG gửi `Accept: application/json`: sandbox CSDL Dược khi có header này trả 500 chung chung thay cho 400
       // kèm lý do, làm lỗi dữ liệu bị coi là lỗi tạm thời và gửi lại mãi.
       const headers: Record<string, string> = { Authorization: `Bearer ${token}` };

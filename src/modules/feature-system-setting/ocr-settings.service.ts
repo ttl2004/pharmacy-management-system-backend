@@ -6,9 +6,12 @@ import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
-import type { OcrSettingsResponse } from './dtos/ocr-settings.response';
+import type { OcrSettingsResponse, OcrUploadLimitsResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
-import { OCR_SETTING_FIELDS, OCR_SETTING_GROUP } from './ocr-setting-fields';
+import {
+  OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX, OCR_UPLOAD_IMAGE_MB_MAX,
+  OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
+} from './ocr-setting-fields';
 import {
   diffOcrUpdate,
   flattenOcrUpdate,
@@ -34,6 +37,28 @@ export class OcrSettingsService {
 
   async get(): Promise<OcrSettingsResponse> {
     return toOcrSettingsResponse(await this.readRows(this.prisma));
+  }
+
+  async getUploadLimits(): Promise<OcrUploadLimitsResponse> {
+    const rows = await this.prisma.systemSetting.findMany({
+      where: { group: OCR_SETTING_GROUP, key: { in: [OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY] } },
+      select: { key: true, value: true },
+    });
+    const values = new Map(rows.map(({ key, value }) => [key, value]));
+    const readLimit = (key: string, maximum: number): number => {
+      if (!values.has(key)) {
+        throw new ErrorException({ code: ErrorCode.SYSTEM_SETTINGS_NOT_SEEDED, message: 'Chưa có cấu hình giới hạn tải ảnh OCR' });
+      }
+      const value = values.get(key);
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > maximum) {
+        throw new ErrorException({ code: ErrorCode.OCR_SERVICE_UNAVAILABLE, message: 'Giới hạn tải ảnh OCR không hợp lệ' });
+      }
+      return value;
+    };
+    return {
+      maxImages: readLimit(OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_FILE_COUNT_MAX),
+      maxImageMb: readLimit(OCR_UPLOAD_MAX_IMAGE_MB_KEY, OCR_UPLOAD_IMAGE_MB_MAX),
+    };
   }
 
   async update(dto: UpdateOcrSettingsRequest, actor: RequestActor): Promise<OcrSettingsResponse> {

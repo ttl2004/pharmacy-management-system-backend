@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import type { AuditJson } from 'src/providers/audit-log/audit-log.types';
 import type { OcrSettingsResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
-import { OCR_SETTING_FIELDS, type OcrSettingField } from './ocr-setting-fields';
+import { OCR_SETTING_FIELDS, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY, type OcrSettingField } from './ocr-setting-fields';
 
 /** Giá trị của các dòng nhóm "ocr", theo key. */
 export type OcrSettingRows = Map<string, Prisma.JsonValue>;
@@ -26,6 +26,10 @@ export function toOcrSettingsResponse(rows: OcrSettingRows): OcrSettingsResponse
 
   return {
     engine: read<string>('ocr.engine'),
+    upload: {
+      maxImages: read<number>(OCR_UPLOAD_MAX_IMAGES_KEY),
+      maxImageMb: read<number>(OCR_UPLOAD_MAX_IMAGE_MB_KEY),
+    },
     vision: {
       apiKeyConfigured: configured('ocr.vision.api_key'),
       timeoutSeconds: read<number>('ocr.vision.timeout_seconds'),

@@ -11,5 +11,6 @@ import { SystemSettingController } from './system-setting.controller';
   imports: [PermissionModule, AuthzModule, AuditLogModule, CsdlDuocModule],
   controllers: [SystemSettingController],
   providers: [OcrSettingsService, DqgSettingsService],
+  exports: [OcrSettingsService],
 })
 export class SystemSettingModule {}

@@ -17,6 +17,12 @@ export const OCR_MIN_TIMEOUT_SECONDS = 5;
 export const OCR_MAX_TIMEOUT_SECONDS = 3600;
 /** Cạnh lớn nhất mà WebP mã hoá được. */
 export const OCR_MAX_IMAGE_SIDE = 16383;
+/** Starlette nhận tối đa 1000 file khi đọc form multipart của dịch vụ OCR. */
+export const OCR_UPLOAD_FILE_COUNT_MAX = 1000;
+export const BYTES_PER_MIB = 1024 * 1024;
+export const OCR_UPLOAD_IMAGE_MB_MAX = Math.floor(Number.MAX_SAFE_INTEGER / BYTES_PER_MIB);
+export const OCR_UPLOAD_MAX_IMAGES_KEY = 'ocr.upload.max_images';
+export const OCR_UPLOAD_MAX_IMAGE_MB_KEY = 'ocr.upload.max_image_mb';
 
 export type OcrSettingField = {
   key: string;
@@ -28,6 +34,8 @@ export type OcrSettingField = {
 
 export const OCR_SETTING_FIELDS: readonly OcrSettingField[] = [
   { key: 'ocr.engine', path: 'engine', secret: false },
+  { key: OCR_UPLOAD_MAX_IMAGES_KEY, path: 'upload.maxImages', secret: false },
+  { key: OCR_UPLOAD_MAX_IMAGE_MB_KEY, path: 'upload.maxImageMb', secret: false },
   { key: 'ocr.vision.api_key', path: 'vision.apiKey', secret: true },
   { key: 'ocr.vision.timeout_seconds', path: 'vision.timeoutSeconds', secret: false },
   { key: 'ocr.extraction.provider', path: 'extraction.provider', secret: false },

@@ -55,8 +55,7 @@ async function bootstrap() {
 
   await app.register(cookie);
 
-  // Tải ảnh tờ HDSD (POST /drug-leaflet-draft): tối đa 20 file x 5 MB. Multipart đọc theo luồng nên không chịu `bodyLimit`
-  // (4 MB) của adapter; tổng dung lượng bị chặn bởi `limits` này (<= 100 MB).
+  // Giới hạn chung cho multipart. Riêng ảnh tờ HDSD dùng cấu hình OCR khi đọc từng request.
   await app.register(multipart, { limits: { files: 20, fileSize: 5 * 1024 * 1024 } });
 
   // Ảnh sản phẩm, ảnh tờ HDSD ở `/uploads/` - không cần đăng nhập như ảnh công khai storefront.

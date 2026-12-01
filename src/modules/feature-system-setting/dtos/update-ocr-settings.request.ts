@@ -25,6 +25,8 @@ import {
   OCR_MAX_TIMEOUT_SECONDS,
   OCR_MIN_TIMEOUT_SECONDS,
   OCR_MODEL_MAX_LENGTH,
+  OCR_UPLOAD_FILE_COUNT_MAX,
+  OCR_UPLOAD_IMAGE_MB_MAX,
 } from '../ocr-setting-fields';
 
 /**
@@ -140,6 +142,22 @@ export class UpdateOcrFeedbackRequest {
   minorEditThreshold?: number;
 }
 
+export class UpdateOcrUploadRequest {
+  @Omittable()
+  @IsInt()
+  @Min(1)
+  @Max(OCR_UPLOAD_FILE_COUNT_MAX)
+  @ApiPropertyOptional({ minimum: 1, maximum: OCR_UPLOAD_FILE_COUNT_MAX, example: 20 })
+  maxImages?: number;
+
+  @Omittable()
+  @IsInt()
+  @Min(1)
+  @Max(OCR_UPLOAD_IMAGE_MB_MAX)
+  @ApiPropertyOptional({ minimum: 1, maximum: OCR_UPLOAD_IMAGE_MB_MAX, example: 5, description: 'MiB' })
+  maxImageMb?: number;
+}
+
 /** Body `PATCH /system-settings/ocr`: gửi trường nào cập nhật trường đó. */
 export class UpdateOcrSettingsRequest {
   @Omittable()
@@ -158,6 +176,9 @@ export class UpdateOcrSettingsRequest {
 
   @NestedGroup(UpdateOcrImageRequest)
   image?: UpdateOcrImageRequest;
+
+  @NestedGroup(UpdateOcrUploadRequest)
+  upload?: UpdateOcrUploadRequest;
 
   @NestedGroup(UpdateOcrFeedbackRequest)
   feedback?: UpdateOcrFeedbackRequest;

@@ -9,13 +9,15 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { AuthzGuard } from '../../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
+import { OcrUploadLimitsResponse } from '../../feature-system-setting/dtos/ocr-settings.response';
+import { OcrSettingsService } from '../../feature-system-setting/ocr-settings.service';
 import { DrugLeafletDraftService } from './drug-leaflet-draft.service';
 import { readLeafletImageParts } from './read-leaflet-image-parts';
 
@@ -34,7 +36,18 @@ import { readLeafletImageParts } from './read-leaflet-image-parts';
 })
 @UseGuards(AuthzGuard, PermissionGuard)
 export class DrugLeafletController {
-  constructor(private readonly draftService: DrugLeafletDraftService) {}
+  constructor(
+    private readonly draftService: DrugLeafletDraftService,
+    private readonly ocrSettings: OcrSettingsService,
+  ) {}
+
+  @RequirePermissions('product:create')
+  @Get('upload-limits')
+  @ApiOperation({ description: 'Giới hạn số ảnh tờ HDSD mỗi lần tải và dung lượng mỗi ảnh (MiB).' })
+  @ApiOkResponse({ type: OcrUploadLimitsResponse })
+  uploadLimits() {
+    return this.ocrSettings.getUploadLimits();
+  }
 
   @RequirePermissions('product:create')
   @Post()
@@ -43,16 +56,18 @@ export class DrugLeafletController {
     schema: {
       type: 'object',
       required: ['images'],
-      properties: { images: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', format: 'binary' } } },
+      properties: { images: { type: 'array', minItems: 1, items: { type: 'string', format: 'binary' } } },
     },
   })
   @ApiOperation({
     description:
-      'Tải 1-20 ảnh tờ HDSD (JPEG/PNG/WebP/HEIC, mỗi ảnh tối đa 5 MB; gửi nhiều file cùng tên trường `images`). ' +
+      'Tải ảnh tờ HDSD (JPEG/PNG/WebP/HEIC) qua trường `images`. Xem giới hạn hiện tại ở GET /drug-leaflet-draft/upload-limits. ' +
       'Chuyển sang OCR và tạo bản nháp PROCESSING.',
   })
-  create(@Req() request: FastifyRequest, @CurrentActor() actor: RequestActor) {
-    return readLeafletImageParts(request).then((files) => this.draftService.create(files, actor));
+  async create(@Req() request: FastifyRequest, @CurrentActor() actor: RequestActor) {
+    const limits = await this.ocrSettings.getUploadLimits();
+    const files = await readLeafletImageParts(request, limits);
+    return this.draftService.create(files, actor, limits);
   }
 
   @RequirePermissions('product:read')

@@ -263,6 +263,12 @@ export class GoodsReceiptService {
           throw invalidReference(`sản phẩm ${unit.product.code} hoặc đơn vị nhập đã ngừng kinh doanh`);
         }
         const expiry = toDateOnlyString(item.expiryDate);
+        // Nháp cũ (trước khi bắt buộc NSX) có thể thiếu ngày sản xuất: chặn hoàn thành, yêu cầu sửa nháp.
+        this.draftBuilder.assertManufacturingDate(
+          item.manufacturingDate ? toDateOnlyString(item.manufacturingDate) : null,
+          expiry,
+          `Dòng lô ${item.batchNumber}`,
+        );
         this.draftBuilder.checkExpiry(item.batchNumber, expiry, today, warnings);
 
         // K8: hệ số quy đổi lấy theo danh mục LÚC XÁC NHẬN; tiền dòng không đổi vì tính theo đơn vị nhập.

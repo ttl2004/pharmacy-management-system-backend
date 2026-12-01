@@ -110,6 +110,7 @@ describe('phiếu trả NCC — công nợ không âm (db)', () => {
             quantity: 100,
             importPrice: 700,
             batchNumber: 'LO-01',
+            manufacturingDate: addDaysToDateOnly(todayInVietnam(), -30),
             expiryDate: addDaysToDateOnly(todayInVietnam(), 400),
           },
         ],

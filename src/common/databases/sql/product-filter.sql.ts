@@ -92,7 +92,7 @@ function lotLike(text: string, lotBranchId: LotScope): Prisma.Sql {
 }
 
 /** Ô tìm nhanh theo trường đã chọn. Mặc định: dược sĩ hay tra bằng mã, tên, mã vạch, hoạt chất hoặc số đăng ký. */
-function quickSearch(q: string, field: ProductListFilter['searchField']): Prisma.Sql {
+export function quickSearch(q: string, field: ProductListFilter['searchField']): Prisma.Sql {
   switch (field) {
     case 'registration':
       return anyIlike([Prisma.sql`d."registrationNumber"`], q);

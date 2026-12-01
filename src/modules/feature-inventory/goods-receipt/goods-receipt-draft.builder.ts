@@ -78,9 +78,11 @@ export class GoodsReceiptDraftBuilder {
       ) {
         throw invalidReference(`dòng ${index + 1}: sản phẩm ${unit.product.code} hoặc đơn vị nhập đã ngừng kinh doanh`);
       }
-      if (item.manufacturingDate && item.manufacturingDate >= item.expiryDate) {
-        throw badRequest(`Dòng ${index + 1}: ngày sản xuất phải trước hạn dùng`);
-      }
+      this.assertManufacturingDate(
+        item.manufacturingDate,
+        item.expiryDate,
+        `Dòng ${index + 1} (lô ${item.batchNumber})`,
+      );
       const unitDiscount = item.unitDiscount ?? 0;
       if (unitDiscount > item.importPrice) {
         throw badRequest(`Dòng ${index + 1}: giảm giá mỗi đơn vị lớn hơn giá nhập`);
@@ -105,7 +107,7 @@ export class GoodsReceiptDraftBuilder {
         unitDiscount,
         totalPrice: amounts.totalPrice,
         batchNumber: item.batchNumber,
-        manufacturingDate: item.manufacturingDate ? parseDateOnly(item.manufacturingDate) : null,
+        manufacturingDate: parseDateOnly(item.manufacturingDate),
         expiryDate: parseDateOnly(item.expiryDate),
         note: item.note?.trim() || null,
       };
@@ -117,7 +119,8 @@ export class GoodsReceiptDraftBuilder {
     );
     if (totals === 'DISCOUNT_EXCEEDS_SUBTOTAL') throw badRequest('Chiết khấu lớn hơn tiền hàng');
     if (totals === 'DISCOUNT_BOTH_KINDS') throw badRequest('Chỉ gửi một trong discountAmount hoặc discountPercent');
-    if (totals === 'EXPENSE_VALUE_INVALID') throw badRequest('Giá trị chi phí không hợp lệ (VND phải nguyên, % tối đa 100)');
+    if (totals === 'EXPENSE_VALUE_INVALID')
+      throw badRequest('Giá trị chi phí không hợp lệ (VND phải nguyên, % tối đa 100)');
     if (totals === 'PAID_EXCEEDS_TOTAL') throw badRequest('Số đã trả lớn hơn tổng tiền phiếu');
 
     return {
@@ -144,6 +147,12 @@ export class GoodsReceiptDraftBuilder {
     if (daysLeft < NEAR_EXPIRY_WARNING_DAYS) {
       warnings.push(`Lô ${batchNumber} chỉ còn ${daysLeft} ngày sử dụng (hạn ${expiry})`);
     }
+  }
+
+  /** Mọi dòng phiếu nhập bắt buộc có ngày sản xuất (cùng số lô + hạn dùng); phải trước hạn dùng. `where` = "Dòng 2 (lô L1)". */
+  assertManufacturingDate(manufacturingDate: string | null | undefined, expiryDate: string, where: string): void {
+    if (!manufacturingDate) throw badRequest(`${where}: Thiếu ngày sản xuất`);
+    if (manufacturingDate >= expiryDate) throw badRequest(`${where}: ngày sản xuất phải trước hạn dùng`);
   }
 
   async assertBranchActive(tx: Prisma.TransactionClient, branchId: string): Promise<void> {

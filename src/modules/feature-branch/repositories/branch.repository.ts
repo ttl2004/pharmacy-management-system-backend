@@ -9,6 +9,16 @@ export class BranchRepository extends PrismaBaseRepository<Branch> {
     super(prisma, 'Branch');
   }
 
+  /** Trong số `branchIds`, những chi nhánh đang kết nối CSDL Dược (chưa huỷ kết nối). */
+  async findDqgConnectedIds(branchIds: string[]): Promise<Set<string>> {
+    if (branchIds.length === 0) return new Set();
+    const rows = await this.prisma.branchDqgConnection.findMany({
+      where: { branchId: { in: branchIds }, disconnectedAt: null },
+      select: { branchId: true },
+    });
+    return new Set(rows.map((r) => r.branchId));
+  }
+
   /**
    * Đếm người dùng còn trỏ tới chi nhánh, **kể cả** người dùng đã xoá mềm — cố ý không lọc
    * `isDeleted`, vì xoá mềm không giải phóng quan hệ và bản ghi đó vẫn có thể được khôi phục.

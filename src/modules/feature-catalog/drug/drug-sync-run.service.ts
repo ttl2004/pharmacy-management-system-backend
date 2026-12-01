@@ -185,12 +185,32 @@ export class DrugSyncRunService {
     return Number(rows[0]?.n ?? 0);
   }
 
+  /** Mã đơn vị quốc gia của đợt mà hiện đang hiệu lực và chưa ghép nội bộ (cùng định nghĩa `countUnmappedUnits`). */
+  private async unmappedCodesOfRun(runId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ code: string }[]>`
+      SELECT i."code" FROM "drug_sync_run_items" i
+      JOIN "national_units" n ON n."code" = i."code"
+      WHERE i."runId" = ${runId}::uuid AND i."entity" = 'UNIT' AND n."isActive" AND NOT EXISTS (
+        SELECT 1 FROM "units" u WHERE u."nationalUnitCode" = n."code" AND u."isDeleted" = false)`;
+    return rows.map((r) => r.code);
+  }
+
   /** Danh sách thuốc/đơn vị đã ghi của một đợt, mới ghi trước. Kèm số dòng theo từng kết quả cho tab lọc. */
   async items(id: string, query: DrugSyncRunItemsQuery) {
-    await this.findOrThrow(id);
+    const run = await this.findOrThrow(id);
+    const isUnitsRun = run.kind === 'UNITS';
     const { page, limit } = query;
     const where: Prisma.DrugSyncRunItemWhereInput = { runId: id };
     if (query.action) where.action = query.action;
+    // Nguồn ghép đơn vị chỉ có nghĩa với đợt đơn vị tính (đợt thuốc ~54k dòng, FE poll 3s: không tính).
+    const unmappedCodes = isUnitsRun ? await this.unmappedCodesOfRun(id) : [];
+    if (query.mapping === 'LINKED' || query.mapping === 'CREATED') {
+      where.entity = 'UNIT';
+      where.unitMapping = query.mapping;
+    } else if (query.mapping === 'UNMAPPED') {
+      where.entity = 'UNIT';
+      where.code = { in: unmappedCodes };
+    }
     const search = query.search?.trim();
     if (search) {
       const contains = { contains: search, mode: 'insensitive' as const };
@@ -204,7 +224,7 @@ export class DrugSyncRunService {
       ];
     }
 
-    const [rows, total, grouped] = await Promise.all([
+    const [rows, total, grouped, mappingGroups] = await Promise.all([
       this.prisma.drugSyncRunItem.findMany({
         where,
         orderBy: { id: 'desc' },
@@ -214,7 +234,23 @@ export class DrugSyncRunService {
       }),
       this.prisma.drugSyncRunItem.count({ where }),
       this.prisma.drugSyncRunItem.groupBy({ by: ['action'], where: { runId: id }, _count: { _all: true } }),
+      isUnitsRun
+        ? this.prisma.drugSyncRunItem.groupBy({
+            by: ['unitMapping'],
+            where: { runId: id, entity: 'UNIT', unitMapping: { not: null } },
+            _count: { _all: true },
+          })
+        : Promise.resolve([] as { unitMapping: 'LINKED' | 'CREATED' | null; _count: { _all: number } }[]),
     ]);
+    const mappingCount = (m: 'LINKED' | 'CREATED') => mappingGroups.find((g) => g.unitMapping === m)?._count._all ?? 0;
+    const unitMappingCounts = isUnitsRun
+      ? { LINKED: mappingCount('LINKED'), CREATED: mappingCount('CREATED'), UNMAPPED: unmappedCodes.length }
+      : null;
+    // Đợt cũ (trước khi lưu nguồn ghép) có ghép/tạo nhưng không item nào mang nguồn: danh sách lọc không có lịch sử.
+    const unitMappingTracked =
+      !unitMappingCounts ||
+      unitMappingCounts.LINKED + unitMappingCounts.CREATED > 0 ||
+      (run.unitsLinked ?? 0) + (run.unitsCreated ?? 0) === 0;
 
     const unitCodes = rows.filter((r) => r.entity === 'UNIT').map((r) => r.code);
     const [units, internal] = unitCodes.length
@@ -261,6 +297,8 @@ export class DrugSyncRunService {
       totalPages: Math.ceil(total / limit),
       limit,
       counts,
+      unitMappingCounts,
+      unitMappingTracked,
     };
   }
 

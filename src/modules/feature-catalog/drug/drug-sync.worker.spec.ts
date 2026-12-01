@@ -1,5 +1,5 @@
 import { DrugSyncWorker, mergeDonePages } from './drug-sync.worker';
-import { WarningSink } from './drug-sync.shared';
+import { RunInterruptedError, WarningSink } from './drug-sync.shared';
 
 jest.mock('src/common/databases/advisory-lock', () => ({ lockAdvisoryKeys: jest.fn().mockResolvedValue(undefined) }));
 
@@ -124,5 +124,76 @@ describe('mergeDonePages()', () => {
 
   it('cột chỉ có trang mới, bảng tạm có trang cũ → hợp đủ (T1 tạm dừng lần 2)', () => {
     expect(mergeDonePages([5, 6], [1, 2, 3, 4, 5, 6])).toEqual({ pages: [1, 2, 3, 4, 5, 6], derived: true });
+  });
+});
+
+describe('DrugSyncWorker.recordUnits()', () => {
+  it('ghi unitMapping của từng đơn vị vào run item', async () => {
+    const createMany = jest
+      .fn<Promise<{ count: number }>, [{ data: { code: string; unitMapping: string | null }[] }]>()
+      .mockResolvedValue({ count: 3 });
+    const tx = {
+      drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      drugSyncRunItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), createMany },
+    };
+    const worker = new DrugSyncWorker(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const outcome = {
+      units: { total: 3, inserted: 0, updated: 0, unchanged: 3, deactivated: 0 },
+      seeded: { linked: 1, created: 1, linkedCodes: ['A'], createdCodes: ['B'] },
+      unitItems: [
+        { code: 'A', action: 'UNCHANGED', unitMapping: 'LINKED' },
+        { code: 'B', action: 'UNCHANGED', unitMapping: 'CREATED' },
+        { code: 'C', action: 'UNCHANGED' },
+      ],
+    };
+    await (worker as never as { recordUnits: (id: string, o: unknown, t: unknown) => Promise<void> }).recordUnits(
+      'r1',
+      outcome,
+      tx,
+    );
+    const { data } = createMany.mock.calls[0][0];
+    expect(data.map((d) => [d.code, d.unitMapping])).toEqual([
+      ['A', 'LINKED'],
+      ['B', 'CREATED'],
+      ['C', null],
+    ]);
+  });
+
+  it('ghi trong tx truyền vào, không mở transaction mới; run không còn FETCHING thì ném RunInterruptedError', async () => {
+    const tx = {
+      drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      drugSyncRunItem: { deleteMany: jest.fn(), createMany: jest.fn() },
+    };
+    const prisma = { $transaction: jest.fn() };
+    const worker = new DrugSyncWorker(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const outcome = {
+      units: { total: 0, inserted: 0, updated: 0, unchanged: 0, deactivated: 0 },
+      seeded: { linked: 0, created: 0, linkedCodes: [], createdCodes: [] },
+      unitItems: [],
+    };
+    const call = (
+      worker as never as { recordUnits: (id: string, o: unknown, t: unknown) => Promise<void> }
+    ).recordUnits('r1', outcome, tx);
+    await expect(call).rejects.toBeInstanceOf(RunInterruptedError);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.drugSyncRunItem.createMany).not.toHaveBeenCalled();
   });
 });

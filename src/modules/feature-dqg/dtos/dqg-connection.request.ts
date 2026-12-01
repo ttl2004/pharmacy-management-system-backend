@@ -13,21 +13,6 @@ export class ConnectDqgBranchRequest {
   @IsOptional()
   @Transform(emptyToUndefined)
   @IsString()
-  @MaxLength(200)
-  @ApiPropertyOptional({
-    description: 'Bắt buộc cùng mật khẩu khi chưa có tài khoản dùng được (chuỗi: chưa có tài khoản chuỗi).',
-  })
-  username?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(200)
-  @ApiPropertyOptional({ description: 'Chỉ đi một chiều vào BE, đăng nhập thử rồi lưu mã hoá; không bao giờ trả ra.' })
-  password?: string;
-
-  @IsOptional()
-  @Transform(emptyToUndefined)
-  @IsString()
   @MaxLength(50)
   @ApiPropertyOptional({ description: 'Mã cơ sở trên cổng, chỉ lưu tham khảo (không gửi lên phiếu).' })
   storeId?: string;
@@ -44,7 +29,8 @@ export class ConnectDqgBranchRequest {
   pushOpeningBalance!: boolean;
 }
 
-export class UpdateDqgChainAccountRequest {
+/** Cặp tên đăng nhập + mật khẩu dùng chung cho đổi tài khoản và kiểm tra đăng nhập. */
+export class DqgCredentialsRequest {
   @Transform(emptyToUndefined)
   @IsString()
   @IsNotEmpty()
@@ -60,3 +46,16 @@ export class UpdateDqgChainAccountRequest {
   @ApiProperty({ description: 'Mật khẩu; đăng nhập thử thành công mới lưu.' })
   password!: string;
 }
+
+export class UpdateDqgChainAccountRequest extends DqgCredentialsRequest {
+  @IsIn(['password', 'switch'], { message: 'mode chỉ nhận password hoặc switch' })
+  @ApiProperty({
+    enum: ['password', 'switch'],
+    description:
+      '`password`: chỉ đổi mật khẩu (khác tên đăng nhập hiện tại → 1629). `switch`: đổi sang tài khoản khác (trùng tên hiện tại = đổi mật khẩu). Chưa có tài khoản thì bỏ qua.',
+  })
+  mode!: 'password' | 'switch';
+}
+
+/** Kiểm tra đăng nhập thử, không lưu, không cần `mode`. */
+export class TestDqgChainAccountRequest extends DqgCredentialsRequest {}

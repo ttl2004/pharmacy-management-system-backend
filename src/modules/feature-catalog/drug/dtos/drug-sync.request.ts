@@ -56,9 +56,21 @@ export class DrugSyncRunsQuery extends AbstractBaseQuery {
 }
 
 /** Danh sách thuốc/đơn vị của một đợt: lọc theo kết quả (`action`), tìm theo mã/tên/số đăng ký (`search`). */
+export const DRUG_SYNC_ITEM_MAPPINGS = ['LINKED', 'CREATED', 'UNMAPPED'] as const;
+export type DrugSyncItemMapping = (typeof DRUG_SYNC_ITEM_MAPPINGS)[number];
+
 export class DrugSyncRunItemsQuery extends AbstractBaseQuery {
   @IsOptional()
   @IsEnum(DrugSyncItemAction)
   @ApiPropertyOptional({ enum: DrugSyncItemAction, description: 'Bỏ trống = mọi kết quả' })
   action?: DrugSyncItemAction;
+
+  @IsOptional()
+  @IsIn(DRUG_SYNC_ITEM_MAPPINGS)
+  @ApiPropertyOptional({
+    enum: DRUG_SYNC_ITEM_MAPPINGS,
+    description:
+      'Chỉ đợt đơn vị tính: LINKED = tự ghép theo tên vào đơn vị nội bộ sẵn có, CREATED = tự tạo đơn vị nội bộ, UNMAPPED = đơn vị quốc gia hiện đang hiệu lực mà chưa ghép nội bộ. Bỏ trống = không lọc',
+  })
+  mapping?: DrugSyncItemMapping;
 }

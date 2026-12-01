@@ -202,7 +202,7 @@ describe('InteractionCatalogService (db)', () => {
     expect(hit.note).toMatchObject({ content: 'giữ', stale: false });
   });
 
-  it('ghi chú mồ côi: liệt kê đúng những dòng nguồn không còn, xoá được, không xoá nhầm ghi chú còn nguồn', async () => {
+  it('ghi chú không còn dòng gốc: liệt kê đúng những dòng nguồn không còn, xoá được, không xoá nhầm ghi chú còn nguồn', async () => {
     const save = (kind: 'DRUG' | 'PAIR' | 'DISEASE', refKey: string) =>
       service.saveNote({ kind, refKey, content: `n-${refKey}`, expectedVersion: 0 }, actor());
     await save('DRUG', 'DDInter1');

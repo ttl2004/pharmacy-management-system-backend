@@ -1,8 +1,10 @@
+import { resolve } from 'path';
 import {
   missingHeaders,
   parseCsv,
   rowToObject,
   describeTarget,
+  DEFAULT_DATA_DIR,
   parseArgs,
   toBool,
   toFloat,
@@ -84,7 +86,7 @@ describe('import-interaction-data: tham số và DB đích', () => {
     expect(parseArgs(['/data', '--yes'], {})).toEqual({ dir: '/data', confirmed: true });
     expect(parseArgs([], { INTERACTION_DATA_DIR: '/env' })).toEqual({ dir: '/env', confirmed: false });
     expect(parseArgs(['/data'], { INTERACTION_DATA_DIR: '/env' }).dir).toBe('/data');
-    expect(() => parseArgs(['--yes'], {})).toThrow(/Thiếu thư mục CSV/);
+    expect(parseArgs(['--yes'], {})).toEqual({ dir: resolve(DEFAULT_DATA_DIR), confirmed: true });
     expect(() => parseArgs(['/data', '--force'], {})).toThrow(/không hỗ trợ/);
     expect(() => parseArgs(['/a', '/b'], {})).toThrow(/một thư mục/);
   });

@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { AuthzModule } from '../feature-auth/authz/authz.module';
 import { PermissionModule } from '../feature-auth/permission/permission.module';
+import { InteractionCatalogController } from './interaction-catalog/interaction-catalog.controller';
+import { InteractionCatalogRepository } from './interaction-catalog/interaction-catalog.repository';
+import { InteractionCatalogService } from './interaction-catalog/interaction-catalog.service';
 import { InteractionApprovalService } from './interaction-approval.service';
 import { InteractionKnowledgeRepository } from './interaction-knowledge.repository';
 import { SafetyCheckService } from './safety-check.service';
@@ -13,8 +16,15 @@ import { SaleSafetyGate } from './sale-safety.gate';
  */
 @Module({
   imports: [AuthzModule, PermissionModule],
-  controllers: [SafetyController],
-  providers: [InteractionKnowledgeRepository, SafetyCheckService, InteractionApprovalService, SaleSafetyGate],
+  controllers: [SafetyController, InteractionCatalogController],
+  providers: [
+    InteractionKnowledgeRepository,
+    SafetyCheckService,
+    InteractionApprovalService,
+    SaleSafetyGate,
+    InteractionCatalogRepository,
+    InteractionCatalogService,
+  ],
   exports: [SaleSafetyGate],
 })
 export class SafetyModule {}

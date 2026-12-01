@@ -1582,10 +1582,20 @@ model SalesReconcileRun {
 
 // ============================================================
 //  DỮ LIỆU THAM CHIẾU TƯƠNG TÁC THUỐC (DDInter) - CHỈ ĐỌC
-//  - Nạp từ 4 file CSV bằng `npm run import:interaction-data` (mỗi bảng thay toàn bộ trong 1 transaction); app không ghi.
+//  - Nạp từ 5 file CSV trong `data/drug-interactions/` bằng `npm run import:interaction-data` (cả 5 bảng thay toàn bộ
+//    trong 1 transaction); app không ghi các bảng này. Ghi chú của quản trị nằm riêng ở `interaction_notes`, nạp lại
+//    không đụng tới.
 //  - Khoá theo mã DDInter (DDInterXXX) / số đăng ký thuốc; tên cột giữ ĐÚNG như header CSV (kể cả hoa/thường).
 //  - KHÔNG có khoá ngoại, cố ý: dữ liệu ngoài, nạp lại toàn bộ được, không ràng buộc với products/drugs.
 // ============================================================
+
+/// Danh sách hoạt chất DDInter (ID → tên). Chỉ để hiển thị danh mục; tra cứu khi bán vẫn dùng tên trong các bảng còn lại.
+model DdinterDrug {
+  ddinterId String @id @map("DDInterID") @db.VarChar(20)
+  name      String @map("Drug")
+
+  @@map("ddinter_drugs")
+}
 
 /// Cặp thuốc tương tác (DDInter). Level: Major | Moderate | Minor | Unknown.
 model DdinterInteraction {
@@ -1599,6 +1609,7 @@ model DdinterInteraction {
   management  String? @map("Management")
 
   @@index([ddinterIdA, ddinterIdB])
+  @@index([level, id])
   @@map("ddinter_interactions_final")
 }
 
@@ -1655,6 +1666,25 @@ model NationalDrugDdinterMapping {
 
   @@id([registrationNumber, ingredientOrder])
   @@map("national_drug_ddinter_mapping")
+}
+
+/// Ghi chú của quản trị cho một dòng danh mục tương tác. Tách khỏi 4 bảng nguồn để nạp lại CSV không làm mất.
+/// Khoá tự nhiên, KHÔNG dùng id tự tăng của bảng nguồn: kind DRUG → ddinterId; PAIR → "A|B" (đã sắp thứ tự);
+/// DISEASE/FOOD → "drugId|tên|n" (n = thứ tự trong nhóm trùng cùng thuốc + tên, theo id nguồn). `sourceHash` = băm nội
+/// dung nguồn lúc lưu; lệch với nội dung hiện tại thì FE nhắc xem lại ghi chú. `version` cho khoá lạc quan.
+model InteractionNote {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  kind          String   @db.VarChar(10)
+  refKey        String   @map("ref_key") @db.VarChar(300)
+  content       String   @db.VarChar(2000)
+  sourceHash    String   @map("source_hash") @db.VarChar(64)
+  version       Int      @default(1)
+  updatedById   String   @map("updated_by_id") @db.Uuid
+  updatedByName String   @map("updated_by_name") @db.VarChar(150)
+  updatedAt     DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([kind, refKey])
+  @@map("interaction_notes")
 }
 
 /// Cấu hình chung toàn hệ thống, nhóm theo `group` (đầu tiên: "ocr"). CHECK kiểu giá trị, view và role nằm trong migration SQL.

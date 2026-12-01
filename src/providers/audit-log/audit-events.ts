@@ -124,6 +124,7 @@ export const AUDIT_EVENTS = {
   'DQG_CONNECTION.DISCONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   'DQG_ACCOUNT.PASSWORD_CHANGED': { action: 'UPDATE', severity: 2, reasonRequired: false },
   'DQG_ACCOUNT.CHANGED': { action: 'UPDATE', severity: 2, reasonRequired: false },
+  'DQG_ACCOUNT.CREATED': { action: 'CREATE', severity: 2, reasonRequired: false },
   /** Sửa cấu hình toàn hệ thống (cấu hình OCR): ảnh hưởng mọi người và chi phí gọi API. */
   'SYSTEM_SETTING.UPDATED': { action: 'UPDATE', severity: 1, reasonRequired: false },
 } as const satisfies Record<string, AuditEventDef>;

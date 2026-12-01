@@ -13,7 +13,12 @@ import { UserRepository } from '../user/repositories/user.repository';
 import { userAuditBase, usernameOf } from '../user/user-audit';
 import { UserService } from '../user/user.service';
 import type { JwtUser } from '../authz/types/authz.types';
-import { PERMISSION_CATALOG, PERMISSION_CODES, PermissionCode } from './permission.constant';
+import {
+  PERMISSION_CATALOG,
+  PERMISSION_CODES,
+  PermissionCode,
+  SUPER_ADMIN_ONLY_PERMISSIONS,
+} from './permission.constant';
 import { DEFAULT_ROLE_GRANTS, ROLE_CATALOG, RoleCode } from './role.constant';
 import { permissionError } from './permission.error';
 import { branchScopeKindOf, isInBranchScope, resolveBranchScope } from './branch-scope';
@@ -66,12 +71,14 @@ export class PermissionService {
 
   async getCatalog() {
     const permissions = await this.permissions.findAllOrdered();
-    return permissions.map((permission) => ({
-      code: permission.code,
-      name: permission.name,
-      module: permission.module,
-      sortOrder: permission.sortOrder,
-    }));
+    return permissions
+      .filter((permission) => !SUPER_ADMIN_ONLY_PERMISSIONS.includes(permission.code))
+      .map((permission) => ({
+        code: permission.code,
+        name: permission.name,
+        module: permission.module,
+        sortOrder: permission.sortOrder,
+      }));
   }
 
   async getRoleMatrix(roleCode: string) {
@@ -289,6 +296,11 @@ export class PermissionService {
     if (unknown.length) {
       this.logger.warn(`Mã quyền không có trong danh mục: ${unknown.join(', ')}`);
       throw permissionError(ErrorCode.PERMISSION_NOT_FOUND);
+    }
+
+    // Quyền chỉ SUPER_ADMIN: không cấp mới cho vai trò nào (vai trò đã có sẵn thì vẫn bỏ đi được).
+    if (wanted.some((code) => SUPER_ADMIN_ONLY_PERMISSIONS.includes(code) && !current.has(code))) {
+      throw permissionError(ErrorCode.PERMISSION_NOT_GRANTABLE);
     }
 
     const callerCodes = caller.role === AuthRole.SUPER_ADMIN ? null : await this.getGrantedCodes(caller.role);

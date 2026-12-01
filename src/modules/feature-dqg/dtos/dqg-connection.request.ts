@@ -13,21 +13,6 @@ export class ConnectDqgBranchRequest {
   @IsOptional()
   @Transform(emptyToUndefined)
   @IsString()
-  @MaxLength(200)
-  @ApiPropertyOptional({
-    description: 'Bắt buộc cùng mật khẩu khi chưa có tài khoản dùng được (chuỗi: chưa có tài khoản chuỗi).',
-  })
-  username?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(200)
-  @ApiPropertyOptional({ description: 'Chỉ đi một chiều vào BE, đăng nhập thử rồi lưu mã hoá; không bao giờ trả ra.' })
-  password?: string;
-
-  @IsOptional()
-  @Transform(emptyToUndefined)
-  @IsString()
   @MaxLength(50)
   @ApiPropertyOptional({ description: 'Mã cơ sở trên cổng, chỉ lưu tham khảo (không gửi lên phiếu).' })
   storeId?: string;
@@ -60,3 +45,6 @@ export class UpdateDqgChainAccountRequest {
   @ApiProperty({ description: 'Mật khẩu; đăng nhập thử thành công mới lưu.' })
   password!: string;
 }
+
+/** Kiểm tra đăng nhập thử, không lưu (cùng ràng buộc với đổi tài khoản chuỗi). */
+export class TestDqgChainAccountRequest extends UpdateDqgChainAccountRequest {}

@@ -122,7 +122,7 @@ export const DEFAULT_ROLE_GRANTS: Partial<Record<RoleCode, readonly PermissionCo
     'report:reconcile',
     'dqg:read',
     'dqg:write',
-    'dqg:connect',
+    // `dqg:connect` chỉ SUPER_ADMIN (chặn cứng theo vai trò ở DqgConnectionService), cố ý không cấp cho ADMIN.
   ],
   [AuthRole.PHARMACY_MANAGER]: [
     'branch:read',

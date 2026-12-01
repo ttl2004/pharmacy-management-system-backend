@@ -6,7 +6,11 @@ import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../feature-auth/permission/guards/permission.guard';
 import { DqgConnectionService } from './dqg-connection.service';
-import { ConnectDqgBranchRequest, UpdateDqgChainAccountRequest } from './dtos/dqg-connection.request';
+import {
+  ConnectDqgBranchRequest,
+  TestDqgChainAccountRequest,
+  UpdateDqgChainAccountRequest,
+} from './dtos/dqg-connection.request';
 
 @Controller('integrations/dqg')
 @ApiTags('DQG')
@@ -15,7 +19,8 @@ import { ConnectDqgBranchRequest, UpdateDqgChainAccountRequest } from './dtos/dq
   status: 400,
   description:
     'Mã lỗi: HTTP_BAD_REQUEST (1002), RECORD_NOT_FOUND (1600), BRANCH_ACCESS_DENIED (1506), ' +
-    'DQG_LOGIN_FAILED (1620), DQG_CHAIN_ACCOUNT_EXISTS (1621), DRUG_SOURCE_UNAVAILABLE',
+    'DQG_LOGIN_FAILED (1620), DQG_CHAIN_ACCOUNT_EXISTS (1621), DQG_CHAIN_ACCOUNT_IN_FLIGHT (1627), DQG_CHAIN_ACCOUNT_MISSING (1628), ' +
+    'PERMISSION_DENIED (1500, thao tác ghi kết nối chỉ SUPER_ADMIN), DRUG_SOURCE_UNAVAILABLE',
 })
 @UseGuards(AuthzGuard, PermissionGuard)
 export class DqgConnectionController {
@@ -26,7 +31,8 @@ export class DqgConnectionController {
   @ApiOperation({
     description:
       'Kết nối CSDL Dược của mọi chi nhánh chưa xoá (vai trò theo chi nhánh chỉ thấy chi nhánh mình), tài khoản chuỗi ' +
-      '(chỉ vai trò toàn chuỗi) và số hàng thuốc chưa ghép mã. Không bao giờ trả mật khẩu.',
+      '(chỉ vai trò toàn chuỗi) và số hàng thuốc chưa ghép mã. `canManage` = người gọi là SUPER_ADMIN (được kết nối / sửa). `chainAccount` null khi chưa có tài khoản chuỗi. ' +
+      'Không bao giờ trả mật khẩu.',
   })
   list(@CurrentActor() actor: RequestActor) {
     return this.connections.list(actor);
@@ -37,7 +43,7 @@ export class DqgConnectionController {
   @Put('connections/chain-account')
   @ApiOperation({
     description:
-      'Đổi tài khoản cơ sở chính (tên đăng nhập + mật khẩu). Đăng nhập thử lỗi → 1620. Khác tên đăng nhập mà còn phiếu ' +
+      'Đặt / đổi tài khoản cơ sở chính (chỉ SUPER_ADMIN): chưa có thì tạo mới; đã có thì đổi mật khẩu (cùng tên) hoặc đổi tài khoản. Đăng nhập thử lỗi → 1620. Khác tên đăng nhập mà còn phiếu ' +
       'chờ kết quả → 1627. Trả `chainAccount` mới.',
   })
   changeChainAccount(@Body() dto: UpdateDqgChainAccountRequest, @CurrentActor() actor: RequestActor) {
@@ -45,12 +51,23 @@ export class DqgConnectionController {
   }
 
   @RequirePermissions('dqg:connect')
+  @Post('connections/chain-account/test')
+  @HttpCode(200)
+  @ApiOperation({
+    description:
+      'Kiểm tra đăng nhập CSDL Dược bằng tên đăng nhập + mật khẩu (chỉ SUPER_ADMIN), không lưu, không cần số GCN. ' +
+      'Thành công → `{ ok: true }`; sai thông tin → 1620; CSDL Dược lỗi/không kết nối được → DRUG_SOURCE_UNAVAILABLE.',
+  })
+  testChainAccount(@Body() dto: TestDqgChainAccountRequest, @CurrentActor() actor: RequestActor) {
+    return this.connections.testChainAccount(dto, actor);
+  }
+
+  @RequirePermissions('dqg:connect')
   @Post('connections/:branchId')
   @HttpCode(200)
   @ApiOperation({
     description:
-      'Kết nối / sửa thiết lập / kết nối lại chi nhánh. Chỉ tạo mới kiểu chain (retail chỉ còn sửa được ở chi nhánh đã kết nối retail từ trước), số GCN bắt buộc. Đăng nhập thử lỗi → ' +
-      '1620. Lần đầu có `pushOpeningBalance` tạo phiếu tồn đầu (kho trống → không tạo, `openingBalanceSkippedEmpty`); đã từng gửi tồn đầu → `openingBalanceAlreadySent`.',
+      'Kết nối / sửa thiết lập / kết nối lại chi nhánh. Chỉ tạo mới kiểu chain (retail chỉ còn sửa được ở chi nhánh đã kết nối retail từ trước), số GCN bắt buộc. Chỉ SUPER_ADMIN; không nhận tài khoản (dùng tài khoản chuỗi ở Cài đặt, chưa có → 1628). Lần đầu có `pushOpeningBalance` tạo phiếu tồn đầu (kho trống → không tạo, `openingBalanceSkippedEmpty`); đã từng gửi tồn đầu → `openingBalanceAlreadySent`.',
   })
   connect(
     @Param('branchId', new ParseUUIDPipe()) branchId: string,

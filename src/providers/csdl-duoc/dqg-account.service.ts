@@ -190,7 +190,7 @@ export class DqgAccountService {
   }
 
   /** Đăng nhập thử; sai tài khoản/mật khẩu thành `DQG_LOGIN_FAILED`, lỗi tạm thời giữ nguyên (`DRUG_SOURCE_UNAVAILABLE`). */
-  private async verifyLogin(username: string, password: string): Promise<void> {
+  async verifyLogin(username: string, password: string): Promise<void> {
     try {
       await this.http.testLogin(username, password);
     } catch (error) {

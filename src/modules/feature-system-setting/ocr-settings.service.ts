@@ -9,8 +9,8 @@ import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { OcrSettingsResponse, OcrUploadLimitsResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
 import {
-  OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX, OCR_UPLOAD_IMAGE_MB_MAX,
-  OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
+  OCR_SETTING_AUDIT_ENTITY_ID, OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX,
+  OCR_UPLOAD_IMAGE_MB_MAX, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
 } from './ocr-setting-fields';
 import {
   diffOcrUpdate,
@@ -78,7 +78,7 @@ export class OcrSettingsService {
         {
           event: 'SYSTEM_SETTING.UPDATED',
           entityType: 'system_setting',
-          entityId: OCR_SETTING_GROUP,
+          entityId: OCR_SETTING_AUDIT_ENTITY_ID,
           entityLabel: 'Cấu hình OCR',
           branchIds: [],
           before: Object.keys(before).length ? before : null,

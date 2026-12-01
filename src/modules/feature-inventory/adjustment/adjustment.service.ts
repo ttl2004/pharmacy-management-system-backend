@@ -22,6 +22,7 @@ import { branchWhere, resolveWriteBranch } from '../core/inventory-scope';
 import { InventoryTransactions, type InventoryTxContext } from '../core/inventory-transactions';
 import { StockIntakeService } from '../core/stock-intake.service';
 import { AUDIT_ENTITY, DOCUMENT_CODE_FORMATS, MAX_DOCUMENT_LINES } from '../core/inventory.constants';
+import { daysBetweenDateOnly, todayInVietnam, toDateOnlyString } from 'src/common/utils/date-only.util';
 import { parseDocumentDate } from '../core/document-date';
 import { LedgerEntry, StockLedgerService } from '../core/stock-ledger.service';
 import {
@@ -471,9 +472,23 @@ export class AdjustmentService {
       const locked = await this.ledger.lockBatches(ctx, batchIds);
       const batchById = new Map(locked.map((batch) => [batch.id, batch]));
 
+      const today = todayInVietnam(now);
       const finalized = items.map((item) => {
         const batch = batchById.get(item.batchId);
         if (!batch) throw new Error(`Lô ${item.batchId} của phiếu điều chỉnh không còn tồn tại`);
+        // Xuất dùng nội bộ (OTHER, dòng trừ tồn) không được lấy lô đã hết hạn; xuất huỷ/trả NCC thì được (chính là
+        // đường xử lý hàng hết hạn). Hạn = hôm nay đã là hết hạn (cùng luật `expiryDate <= hôm nay` của tồn kho/bán hàng).
+        // Hạn 9999 ("không hạn") luôn còn hạn.
+        if (
+          head.type === AdjustmentType.OTHER &&
+          item.quantity < 0 &&
+          daysBetweenDateOnly(today, toDateOnlyString(batch.expiryDate)) <= 0
+        ) {
+          throw new ErrorException({
+            code: ErrorCode.LOT_EXPIRED,
+            message: `Lô ${batch.batchNumber} đã hết hạn, không xuất dùng được`,
+          });
+        }
         // Kiểm kê: ghi luôn tồn lô lúc xác nhận (trước khi cộng chênh lệch) để gửi CSDL Dược đúng số thực tế.
         const bookQuantity = head.type === AdjustmentType.STOCK_TAKE ? batch.quantityOnHand : null;
         return { ...item, unitCost: batch.importPrice, bookQuantity };

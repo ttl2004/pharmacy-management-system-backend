@@ -119,6 +119,7 @@ async function toReceiptItems(
       quantity: line.quantity,
       importPrice: line.importPrice,
       batchNumber: line.batchNumber,
+      manufacturingDate: addDaysToDateOnly(today, -365),
       expiryDate: addDaysToDateOnly(today, line.expiresInDays),
     });
   }

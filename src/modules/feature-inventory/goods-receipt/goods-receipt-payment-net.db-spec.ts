@@ -105,6 +105,7 @@ describe('thanh toán phiếu nhập — nợ thật sau trả hàng (db)', () =
             quantity: 100,
             importPrice: 5000,
             batchNumber: 'LO-01',
+            manufacturingDate: addDaysToDateOnly(todayInVietnam(), -30),
             expiryDate: addDaysToDateOnly(todayInVietnam(), 400),
           },
         ],

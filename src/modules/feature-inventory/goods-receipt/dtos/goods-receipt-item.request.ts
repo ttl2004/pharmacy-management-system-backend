@@ -37,7 +37,10 @@ export class GoodsReceiptItemRequest {
   @IsInt()
   @Min(0)
   @Max(MAX_UNIT_PRICE)
-  @ApiPropertyOptional({ default: 0, description: 'Giảm giá trên MỖI đơn vị nhập, đồng. Không vượt importPrice (1002).' })
+  @ApiPropertyOptional({
+    default: 0,
+    description: 'Giảm giá trên MỖI đơn vị nhập, đồng. Không vượt importPrice (1002).',
+  })
   unitDiscount?: number;
 
   @Transform(trimUpperCase)
@@ -47,10 +50,12 @@ export class GoodsReceiptItemRequest {
   @ApiProperty({ example: 'LO2026A' })
   batchNumber: string;
 
-  @IsOptional()
   @IsDateOnly()
-  @ApiPropertyOptional({ example: '2026-01-15' })
-  manufacturingDate?: string;
+  @ApiProperty({
+    example: '2026-01-15',
+    description: 'Ngày sản xuất (YYYY-MM-DD), bắt buộc, phải trước hạn dùng (1002)',
+  })
+  manufacturingDate: string;
 
   @IsDateOnly()
   @ApiProperty({ example: '2028-01-15' })

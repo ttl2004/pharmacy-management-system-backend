@@ -100,6 +100,7 @@ export enum ErrorCode {
   RECEIPT_HAS_PAYMENTS = 1713,
   DEBT_EXCEEDED = 1714,
   DEBT_CHANGED = 1715,
+  LOT_EXPIRED = 1716,
 
   //- Bán hàng — dải 1800–1849, giai đoạn sau khai tiếp không tranh số
   PRESCRIPTION_REQUIRED = 1800,

@@ -28,6 +28,7 @@ const line = (overrides: Record<string, unknown> = {}) => ({
   quantity: 2,
   importPrice: 10_000,
   batchNumber: 'L1',
+  manufacturingDate: addDaysToDateOnly(todayInVietnam(), -30),
   expiryDate: FAR,
   ...overrides,
 });
@@ -178,6 +179,28 @@ describe('GoodsReceiptService — lập phiếu', () => {
     ).rejects.toMatchObject({ errorCode: ErrorCode.SUPPLIER_INACTIVE });
   });
 
+  it('thiếu ngày sản xuất → 1002 "Thiếu ngày sản xuất", không ghi phiếu', async () => {
+    const { service, repository } = makeService();
+    await expect(
+      service.create({ supplierId: 's1', items: [line({ manufacturingDate: undefined })] } as never, PM_A),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.HTTP_BAD_REQUEST,
+      message: expect.stringContaining('Thiếu ngày sản xuất') as string,
+    });
+    expect(repository.createItems).not.toHaveBeenCalled();
+  });
+
+  it('ngày sản xuất hợp lệ → tạo được và lưu đúng ngày', async () => {
+    const { service, repository } = makeService();
+    await service.create({ supplierId: 's1', items: [line()] } as never, PM_A);
+    expect(repository.createItems).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([
+        expect.objectContaining({ manufacturingDate: parseDateOnly(addDaysToDateOnly(todayInVietnam(), -30)) }),
+      ]),
+    );
+  });
+
   it('ngày sản xuất không trước hạn dùng → 1002', async () => {
     const { service } = makeService();
     await expect(
@@ -209,7 +232,7 @@ describe('GoodsReceiptService — xác nhận', () => {
     unitDiscount: 0,
     totalPrice: 20_000n,
     batchNumber: 'L1',
-    manufacturingDate: null,
+    manufacturingDate: parseDateOnly(addDaysToDateOnly(todayInVietnam(), -30)),
     expiryDate: parseDateOnly(FAR),
     productUnit: {
       conversionRate: 12,
@@ -319,6 +342,18 @@ describe('GoodsReceiptService — xác nhận', () => {
         .mockResolvedValue([{ ...confirmItem, expiryDate: parseDateOnly(todayInVietnam()) }]),
     });
     await expect(service.confirm('r1', PM_A)).rejects.toMatchObject({ errorCode: ErrorCode.BATCH_EXPIRED });
+    expect(intake.intake).not.toHaveBeenCalled();
+  });
+
+  it('nháp cũ thiếu ngày sản xuất → 1002 khi hoàn thành, không đưa hàng vào kho', async () => {
+    const { service, intake } = makeService({
+      findStatus: jest.fn().mockResolvedValue(head),
+      findItemsForConfirm: jest.fn().mockResolvedValue([{ ...confirmItem, manufacturingDate: null }]),
+    });
+    await expect(service.confirm('r1', PM_A)).rejects.toMatchObject({
+      errorCode: ErrorCode.HTTP_BAD_REQUEST,
+      message: expect.stringContaining('Thiếu ngày sản xuất') as string,
+    });
     expect(intake.intake).not.toHaveBeenCalled();
   });
 

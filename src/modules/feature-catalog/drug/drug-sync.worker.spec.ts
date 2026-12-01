@@ -136,9 +136,8 @@ describe('DrugSyncWorker.recordUnits()', () => {
       drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       drugSyncRunItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), createMany },
     };
-    const prisma = { $transaction: (fn: (t: typeof tx) => Promise<void>) => fn(tx) };
     const worker = new DrugSyncWorker(
-      prisma as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -156,7 +155,11 @@ describe('DrugSyncWorker.recordUnits()', () => {
         { code: 'C', action: 'UNCHANGED' },
       ],
     };
-    await (worker as never as { recordUnits: (id: string, o: unknown) => Promise<void> }).recordUnits('r1', outcome);
+    await (worker as never as { recordUnits: (id: string, o: unknown, t: unknown) => Promise<void> }).recordUnits(
+      'r1',
+      outcome,
+      tx,
+    );
     const { data } = createMany.mock.calls[0][0];
     expect(data.map((d) => [d.code, d.unitMapping])).toEqual([
       ['A', 'LINKED'],
@@ -165,7 +168,7 @@ describe('DrugSyncWorker.recordUnits()', () => {
     ]);
   });
 
-  it('có tx ngoài: ghi trong tx đó, không mở transaction mới; run không còn FETCHING thì ném RunInterruptedError', async () => {
+  it('ghi trong tx truyền vào, không mở transaction mới; run không còn FETCHING thì ném RunInterruptedError', async () => {
     const tx = {
       drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       drugSyncRunItem: { deleteMany: jest.fn(), createMany: jest.fn() },

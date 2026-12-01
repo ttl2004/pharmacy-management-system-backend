@@ -258,42 +258,34 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       warnings.add(`Danh mục phụ có dòng không còn trong nguồn (đã đặt INACTIVE) — ${removed.join(', ')}`);
   }
 
-  /** Ghi số liệu + danh sách đơn vị vào run UNITS (đứng riêng hoặc con) trong transaction `outer` (cùng nạp đơn vị); run không còn FETCHING thì dừng. */
-  private async recordUnits(
-    runId: string,
-    outcome: NationalSyncOutcome,
-    outer?: Prisma.TransactionClient,
-  ): Promise<void> {
-    const run = async (tx: Prisma.TransactionClient) => {
-      const { count } = await tx.drugSyncRun.updateMany({
-        where: { id: runId, status: 'FETCHING' },
-        data: {
-          total: outcome.units.total,
-          inserted: outcome.units.inserted,
-          updated: outcome.units.updated,
-          unchanged: outcome.units.unchanged,
-          deactivated: outcome.units.deactivated,
-          unitsLinked: outcome.seeded.linked,
-          unitsCreated: outcome.seeded.created,
-          heartbeatAt: new Date(),
-        },
+  /** Ghi số liệu + danh sách đơn vị vào run UNITS (đứng riêng hoặc con) trong transaction `tx` (cùng nạp đơn vị); run không còn FETCHING thì dừng. */
+  private async recordUnits(runId: string, outcome: NationalSyncOutcome, tx: Prisma.TransactionClient): Promise<void> {
+    const { count } = await tx.drugSyncRun.updateMany({
+      where: { id: runId, status: 'FETCHING' },
+      data: {
+        total: outcome.units.total,
+        inserted: outcome.units.inserted,
+        updated: outcome.units.updated,
+        unchanged: outcome.units.unchanged,
+        deactivated: outcome.units.deactivated,
+        unitsLinked: outcome.seeded.linked,
+        unitsCreated: outcome.seeded.created,
+        heartbeatAt: new Date(),
+      },
+    });
+    if (!count) throw new RunInterruptedError();
+    await tx.drugSyncRunItem.deleteMany({ where: { runId } });
+    if (outcome.unitItems.length) {
+      await tx.drugSyncRunItem.createMany({
+        data: outcome.unitItems.map((item) => ({
+          runId,
+          entity: 'UNIT' as const,
+          action: item.action,
+          code: item.code,
+          unitMapping: item.unitMapping ?? null,
+        })),
       });
-      if (!count) throw new RunInterruptedError();
-      await tx.drugSyncRunItem.deleteMany({ where: { runId } });
-      if (outcome.unitItems.length) {
-        await tx.drugSyncRunItem.createMany({
-          data: outcome.unitItems.map((item) => ({
-            runId,
-            entity: 'UNIT' as const,
-            action: item.action,
-            code: item.code,
-            unitMapping: item.unitMapping ?? null,
-          })),
-        });
-      }
-    };
-    if (outer) await run(outer);
-    else await this.prisma.$transaction(run);
+    }
   }
 
   /**

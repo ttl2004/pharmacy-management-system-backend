@@ -81,7 +81,7 @@ export class InteractionCatalogController {
   @RequirePermissions('interaction-note:update')
   @Get('orphan-notes')
   @ApiOperation({
-    description: 'Ghi chú không còn dòng gốc: dòng nguồn không còn sau khi nạp lại CSV. Chỉ người có quyền sửa ghi chú.',
+    description: 'Ghi chú mất liên kết: dòng nguồn không còn sau khi nạp lại CSV. Chỉ người có quyền sửa ghi chú.',
   })
   orphanNotes(@Query() query: InteractionCatalogQuery) {
     return this.catalog.listOrphanNotes(query);
@@ -92,7 +92,7 @@ export class InteractionCatalogController {
   @HttpCode(200)
   @ApiResponse({ status: 400, description: 'RECORD_NOT_FOUND (1600), INTERACTION_NOTE_CONFLICT (1807)' })
   @ApiOperation({
-    description: 'Xoá một ghi chú không còn dòng gốc; `expectedVersion` là phiên bản đang xem. Ghi chú còn dòng nguồn → 1002.',
+    description: 'Xoá một ghi chú mất liên kết; `expectedVersion` là phiên bản đang xem. Ghi chú còn dòng nguồn → 1002.',
   })
   async deleteOrphan(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: DeleteOrphanNoteQuery) {
     await this.catalog.deleteOrphanNote(id, query.expectedVersion);

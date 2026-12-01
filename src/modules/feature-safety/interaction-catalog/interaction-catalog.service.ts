@@ -155,7 +155,7 @@ export class InteractionCatalogService {
   }
 
   /**
-   * Ghi chú không còn dòng gốc: dòng nguồn không còn (CSV mới bỏ dòng, đổi tên bệnh/thức ăn, đổi mã). Ghi chú không bị xoá khi nạp
+   * Ghi chú mất liên kết: dòng nguồn không còn (CSV mới bỏ dòng, đổi tên bệnh/thức ăn, đổi mã). Ghi chú không bị xoá khi nạp
    * lại nên nằm lại ở đây để quản trị xem và xoá. Số ghi chú nhỏ nên đọc hết, kiểm tồn tại theo lô rồi phân trang.
    */
   async listOrphanNotes(query: InteractionCatalogQuery) {
@@ -180,7 +180,7 @@ export class InteractionCatalogService {
     };
   }
 
-  /** Xoá một ghi chú không còn dòng gốc (khoá lạc quan theo `version`). Ghi chú còn dòng nguồn thì không xoá ở đây. */
+  /** Xoá một ghi chú mất liên kết (khoá lạc quan theo `version`). Ghi chú còn dòng nguồn thì không xoá ở đây. */
   async deleteOrphanNote(id: string, expectedVersion: number): Promise<void> {
     const note = await this.prisma.interactionNote.findUnique({ where: { id } });
     if (!note) throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Ghi chú không tồn tại' });

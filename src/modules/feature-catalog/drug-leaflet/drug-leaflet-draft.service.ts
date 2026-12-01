@@ -3,6 +3,8 @@ import { DrugLeafletDraft, DrugLeafletDraftStatus } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
+import type { OcrUploadLimitsResponse } from '../../feature-system-setting/dtos/ocr-settings.response';
+import { BYTES_PER_MIB } from '../../feature-system-setting/ocr-setting-fields';
 import {
   DrugLeafletDraftDetail,
   DrugLeafletDraftSummary,
@@ -12,7 +14,6 @@ import { OcrExtraction, OcrInvalidStateError, OcrServiceClient } from './ocr-ser
 import { toLeafletDraftForm } from './ocr-field-mapping';
 import { DrugLeafletDraftRepository, OPEN_DRAFT_STATUSES } from './repositories/drug-leaflet-draft.repository';
 
-export const MAX_LEAFLET_IMAGES = 20;
 /** Timeout hỏi OCR khi làm mới trạng thái ở danh sách: ngắn để OCR chậm/tắt không treo request. */
 const LIST_REFRESH_TIMEOUT_MS = 3_000;
 const DETAIL_REFRESH_TIMEOUT_MS = 5_000;
@@ -31,12 +32,15 @@ export class DrugLeafletDraftService {
   ) {}
 
   /** Gửi ảnh sang OCR rồi tạo bản nháp PROCESSING. Số ảnh được kiểm trước khi gọi OCR. */
-  async create(files: LeafletImageFile[], actor: RequestActor): Promise<DrugLeafletDraftSummary> {
-    if (files.length < 1 || files.length > MAX_LEAFLET_IMAGES) {
+  async create(files: LeafletImageFile[], actor: RequestActor, limits: OcrUploadLimitsResponse): Promise<DrugLeafletDraftSummary> {
+    if (files.length < 1 || files.length > limits.maxImages) {
       throw new ErrorException({
         code: ErrorCode.DRUG_LEAFLET_IMAGE_REJECTED,
-        message: `Cần tải từ 1 đến ${MAX_LEAFLET_IMAGES} ảnh`,
+        message: `Cần tải từ 1 đến ${limits.maxImages} ảnh`,
       });
+    }
+    if (files.some(({ buffer }) => buffer.length > limits.maxImageMb * BYTES_PER_MIB)) {
+      throw new ErrorException({ code: ErrorCode.DRUG_LEAFLET_IMAGE_REJECTED, message: `Mỗi ảnh tối đa ${limits.maxImageMb} MiB` });
     }
     const { id: extractionId } = await this.ocr.createExtraction(files);
     const draft = await this.repository.create({

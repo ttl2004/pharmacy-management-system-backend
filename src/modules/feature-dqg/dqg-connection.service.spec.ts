@@ -44,7 +44,9 @@ function build(opts: { chain?: typeof chainView | null } = {}) {
   const accounts = {
     getChainAccount: jest.fn().mockResolvedValue(chain),
     getChainUsername: jest.fn().mockResolvedValue(chain?.username ?? null),
-    upsert: jest.fn().mockResolvedValue(chainView),
+    upsert: jest.fn().mockResolvedValue({ account: chainView, created: true }),
+    // getChainAccount dùng cho audit của test đăng nhập
+
     changePassword: jest.fn().mockResolvedValue(chainView),
     changeChainUsername: jest.fn().mockResolvedValue(chainView),
     verifyLogin: jest.fn().mockResolvedValue(undefined),
@@ -62,13 +64,18 @@ function build(opts: { chain?: typeof chainView | null } = {}) {
   return { service, prisma, accounts, audit };
 }
 
+/** Entry đầu tiên của lần ghi nhật ký đầu tiên. */
+const firstEntry = (record: jest.Mock): { event: string; after?: unknown } =>
+  (record.mock.calls as [unknown, unknown, { event: string; after?: unknown }[]][])[0][2][0];
+
 const connectDto = { connectionType: 'chain', practiceLicenseCode: 'GCN-1', pushOpeningBalance: false } as never;
 
 describe('DqgConnectionService: chỉ SUPER_ADMIN được ghi kết nối', () => {
   it.each([
     [
       'PUT chain-account',
-      (s: DqgConnectionService) => s.updateChainAccount({ username: 'a', password: 'b' }, actorOf(AuthRole.ADMIN)),
+      (s: DqgConnectionService) =>
+        s.updateChainAccount({ username: 'a', password: 'b', mode: 'password' }, actorOf(AuthRole.ADMIN)),
     ],
     [
       'POST chain-account/test',
@@ -88,7 +95,7 @@ describe('DqgConnectionService.updateChainAccount()', () => {
   it('chưa có tài khoản chuỗi → tạo mới (upsert CHAIN) và ghi nhật ký', async () => {
     const { service, accounts, audit } = build({ chain: null });
     const result = await service.updateChainAccount(
-      { username: '0865701903', password: 'pw' },
+      { username: '0865701903', password: 'pw', mode: 'password' },
       actorOf(AuthRole.SUPER_ADMIN),
     );
     expect(accounts.upsert).toHaveBeenCalledWith('CHAIN', '0865701903', 'pw', 'u1');
@@ -99,15 +106,62 @@ describe('DqgConnectionService.updateChainAccount()', () => {
 
   it('đã có, cùng username → chỉ đổi mật khẩu', async () => {
     const { service, accounts } = build();
-    await service.updateChainAccount({ username: '0865701903', password: 'pw2' }, actorOf(AuthRole.SUPER_ADMIN));
+    await service.updateChainAccount(
+      { username: '0865701903', password: 'pw2', mode: 'password' },
+      actorOf(AuthRole.SUPER_ADMIN),
+    );
     expect(accounts.changePassword).toHaveBeenCalledWith('acc-1', 'pw2', 'u1');
     expect(accounts.upsert).not.toHaveBeenCalled();
   });
 
   it('đã có, khác username → đổi tài khoản', async () => {
     const { service, accounts } = build();
-    await service.updateChainAccount({ username: '0999999999', password: 'pw' }, actorOf(AuthRole.SUPER_ADMIN));
+    await service.updateChainAccount(
+      { username: '0999999999', password: 'pw', mode: 'switch' },
+      actorOf(AuthRole.SUPER_ADMIN),
+    );
     expect(accounts.changeChainUsername).toHaveBeenCalledWith('acc-1', '0999999999', 'pw', 'u1');
+  });
+});
+
+describe('DqgConnectionService.updateChainAccount() mode / username đầy đủ / P2002', () => {
+  const sa = actorOf(AuthRole.SUPER_ADMIN);
+
+  it('mode password + khác tên → 1629, không đăng nhập thử, không ghi', async () => {
+    const { service, accounts, audit } = build();
+    await expect(
+      service.updateChainAccount({ username: '0999999999', password: 'pw', mode: 'password' }, sa),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.DQG_CHAIN_USERNAME_MISMATCH });
+    expect(accounts.changePassword).not.toHaveBeenCalled();
+    expect(accounts.changeChainUsername).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('mode switch + trùng tên → coi như đổi mật khẩu', async () => {
+    const { service, accounts } = build();
+    await service.updateChainAccount({ username: '0865701903', password: 'pw2', mode: 'switch' }, sa);
+    expect(accounts.changePassword).toHaveBeenCalledWith('acc-1', 'pw2', 'u1');
+    expect(accounts.changeChainUsername).not.toHaveBeenCalled();
+  });
+
+  it('response PUT có username đầy đủ; audit chỉ ghi usernameMasked', async () => {
+    const { service, audit } = build();
+    const result = await service.updateChainAccount({ username: '0865701903', password: 'pw', mode: 'password' }, sa);
+    expect(result).toMatchObject({ username: '0865701903', usernameMasked: '08******03' });
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('0865701903');
+  });
+
+  it('request đồng thời cùng tên (upsert thấy đã có) → ghi PASSWORD_CHANGED, không CREATED lần hai', async () => {
+    const { service, accounts, audit } = build({ chain: null });
+    accounts.upsert.mockResolvedValue({ account: chainView, created: false });
+    await service.updateChainAccount({ username: '0865701903', password: 'pw', mode: 'password' }, sa);
+    expect(firstEntry(audit.record).event).toBe('DQG_ACCOUNT.PASSWORD_CHANGED');
+  });
+
+  it('tạo mới → ghi CREATED', async () => {
+    const { service, audit } = build({ chain: null });
+    await service.updateChainAccount({ username: '0865701903', password: 'pw', mode: 'password' }, sa);
+    expect(firstEntry(audit.record).event).toBe('DQG_ACCOUNT.CREATED');
   });
 });
 
@@ -122,7 +176,9 @@ describe('DqgConnectionService.testChainAccount()', () => {
 
   it('sai thông tin → DQG_LOGIN_FAILED (qua DqgAccountService thật), không lưu gì', async () => {
     const http = { testLogin: jest.fn().mockRejectedValue(new CsdlDuocLoginError('sai')), invalidateToken: jest.fn() };
-    const prisma = { dqgAccount: { create: jest.fn(), update: jest.fn() } };
+    const prisma = {
+      dqgAccount: { create: jest.fn(), update: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
+    };
     const real = new DqgAccountService(prisma as never, http as never, {} as never);
     const { service } = build();
     (service as unknown as { accounts: unknown }).accounts = real;
@@ -133,6 +189,27 @@ describe('DqgConnectionService.testChainAccount()', () => {
     });
     expect(prisma.dqgAccount.create).not.toHaveBeenCalled();
     expect(http.invalidateToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('DqgConnectionService.testChainAccount() audit', () => {
+  it('thành công và thất bại đều ghi LOGIN_TESTED chỉ với usernameMasked', async () => {
+    const ok = build();
+    await ok.service.testChainAccount({ username: '0865701903', password: 'secret' }, actorOf(AuthRole.SUPER_ADMIN));
+    const entry = firstEntry(ok.audit.record);
+    expect(entry).toMatchObject({
+      event: 'DQG_ACCOUNT.LOGIN_TESTED',
+      after: { usernameMasked: '08******03', result: 'ok' },
+    });
+    expect(JSON.stringify(ok.audit.record.mock.calls)).not.toContain('secret');
+    expect(JSON.stringify(ok.audit.record.mock.calls)).not.toContain('0865701903');
+
+    const bad = build();
+    bad.accounts.verifyLogin.mockRejectedValue(new Error('x'));
+    await expect(
+      bad.service.testChainAccount({ username: '0865701903', password: 'secret' }, actorOf(AuthRole.SUPER_ADMIN)),
+    ).rejects.toThrow('x');
+    expect(firstEntry(bad.audit.record).after).toMatchObject({ result: 'fail' });
   });
 });
 
@@ -162,5 +239,17 @@ describe('DqgConnectionService.list() canManage', () => {
     expect(sa.chainAccount).toBeNull();
     const admin = await service.list({ user: { userId: 'u2', role: AuthRole.ADMIN, branchId: null } } as never);
     expect(admin.canManage).toBe(false);
+  });
+});
+
+describe('DqgConnectionService.list() username đầy đủ', () => {
+  it('chỉ SUPER_ADMIN có chainAccount.username; vai trò khác chỉ có usernameMasked', async () => {
+    const { service } = build();
+    const sa = await service.list(actorOf(AuthRole.SUPER_ADMIN));
+    expect(sa.chainAccount).toMatchObject({ username: '0865701903', usernameMasked: '08******03' });
+    const admin = await service.list({ user: { userId: 'u2', role: AuthRole.ADMIN, branchId: null } } as never);
+    expect(admin.chainAccount).toMatchObject({ usernameMasked: '08******03' });
+    expect(admin.chainAccount).not.toHaveProperty('username');
+    expect(JSON.stringify(admin)).not.toContain('0865701903');
   });
 });

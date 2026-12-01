@@ -28,6 +28,17 @@ export interface DqgAccountView extends AccountRow {
 
 const ERROR_MAX = 500;
 
+/** Trùng tên đăng nhập với tài khoản khác (kể cả retail cũ) → 1621 thay vì 500. */
+function rethrowUsernameTaken(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    throw new ErrorException({
+      code: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
+      message: 'Tên đăng nhập này đã được dùng cho một kết nối khác',
+    });
+  }
+  throw error;
+}
+
 /** Che phần giữa tên đăng nhập: `0865701903` -> `08******03`. */
 export function maskUsername(username: string): string {
   if (username.length <= 4) return '*'.repeat(username.length);
@@ -47,38 +58,47 @@ export class DqgAccountService {
    * Tạo hoặc cập nhật tài khoản sau khi đăng nhập thử thành công. CHAIN tối đa 1 tài khoản (khác tên đăng nhập → lỗi,
    * cùng tên → cập nhật mật khẩu); RETAIL khớp theo tên đăng nhập.
    */
-  async upsert(kind: DqgAccountKind, username: string, password: string, actorId: string): Promise<DqgAccountView> {
+  async upsert(
+    kind: DqgAccountKind,
+    username: string,
+    password: string,
+    actorId: string,
+  ): Promise<{ account: DqgAccountView; created: boolean }> {
     await this.verifyLogin(username, password);
     const passwordEnc = this.crypto.encrypt(password);
     const now = new Date();
     const loginOk = { status: DqgAccountStatus.ACTIVE, lastLoginAt: now, lastLoginError: null };
 
-    const account = await this.prisma.$transaction(async (tx) => {
-      await lockAdvisoryKeys(tx, ['dqg-account']);
-      const existing =
-        kind === DqgAccountKind.CHAIN
-          ? await tx.dqgAccount.findFirst({ where: { kind }, select: { id: true, username: true } })
-          : await tx.dqgAccount.findUnique({ where: { username }, select: { id: true, username: true } });
-      if (existing && existing.username !== username) {
-        throw new ErrorException({
-          code: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
-          message: 'Đã có tài khoản chuỗi, chỉ đổi được mật khẩu',
-        });
-      }
-      if (!existing) {
-        return tx.dqgAccount.create({
-          data: { kind, username, passwordEnc, ...loginOk, createdBy: actorId },
+    let created = false;
+    const account = await this.prisma
+      .$transaction(async (tx) => {
+        await lockAdvisoryKeys(tx, ['dqg-account']);
+        const existing =
+          kind === DqgAccountKind.CHAIN
+            ? await tx.dqgAccount.findFirst({ where: { kind }, select: { id: true, username: true } })
+            : await tx.dqgAccount.findUnique({ where: { username }, select: { id: true, username: true } });
+        if (existing && existing.username !== username) {
+          throw new ErrorException({
+            code: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
+            message: 'Đã có tài khoản chuỗi, chỉ đổi được mật khẩu',
+          });
+        }
+        if (!existing) {
+          created = true;
+          return tx.dqgAccount.create({
+            data: { kind, username, passwordEnc, ...loginOk, createdBy: actorId },
+            select: VIEW_SELECT,
+          });
+        }
+        return tx.dqgAccount.update({
+          where: { id: existing.id },
+          data: { passwordEnc, ...loginOk, updatedAt: now, updatedBy: actorId },
           select: VIEW_SELECT,
         });
-      }
-      return tx.dqgAccount.update({
-        where: { id: existing.id },
-        data: { passwordEnc, ...loginOk, updatedAt: now, updatedBy: actorId },
-        select: VIEW_SELECT,
-      });
-    });
+      })
+      .catch(rethrowUsernameTaken);
     this.http.invalidateToken(account.id);
-    return this.toView(account);
+    return { account: this.toView(account), created };
   }
 
   /** Đổi mật khẩu: đăng nhập thử bằng mật khẩu mới rồi mới lưu; đưa tài khoản về `ACTIVE`. */
@@ -118,41 +138,43 @@ export class DqgAccountService {
     await this.verifyLogin(username, password);
     const passwordEnc = this.crypto.encrypt(password);
     const now = new Date();
-    const account = await this.prisma.$transaction(async (tx) => {
-      await lockAdvisoryKeys(tx, ['dqg-account']);
-      const duplicate = await tx.dqgAccount.findFirst({
-        where: { username, id: { not: accountId } },
-        select: { id: true },
-      });
-      if (duplicate) {
-        throw new ErrorException({
-          code: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
-          message: 'Tên đăng nhập này đã được dùng cho một kết nối khác',
+    const account = await this.prisma
+      .$transaction(async (tx) => {
+        await lockAdvisoryKeys(tx, ['dqg-account']);
+        const duplicate = await tx.dqgAccount.findFirst({
+          where: { username, id: { not: accountId } },
+          select: { id: true },
         });
-      }
-      const inFlight = await tx.dqgSubmission.count({
-        where: { status: { in: ['SENDING', 'ACCEPTED'] }, branch: { dqgConnection: { accountId } } },
-      });
-      if (inFlight > 0) {
-        throw new ErrorException({
-          code: ErrorCode.DQG_CHAIN_ACCOUNT_IN_FLIGHT,
-          message: `Còn ${inFlight} phiếu đã gửi nhưng chưa có kết quả từ CSDL Dược. Vào Nhật ký liên thông bấm "Kiểm tra tất cả phiếu đang chờ" rồi đổi lại.`,
+        if (duplicate) {
+          throw new ErrorException({
+            code: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
+            message: 'Tên đăng nhập này đã được dùng cho một kết nối khác',
+          });
+        }
+        const inFlight = await tx.dqgSubmission.count({
+          where: { status: { in: ['SENDING', 'ACCEPTED'] }, branch: { dqgConnection: { accountId } } },
         });
-      }
-      return tx.dqgAccount.update({
-        where: { id: accountId },
-        data: {
-          username,
-          passwordEnc,
-          status: DqgAccountStatus.ACTIVE,
-          lastLoginAt: now,
-          lastLoginError: null,
-          updatedAt: now,
-          updatedBy: actorId,
-        },
-        select: VIEW_SELECT,
-      });
-    });
+        if (inFlight > 0) {
+          throw new ErrorException({
+            code: ErrorCode.DQG_CHAIN_ACCOUNT_IN_FLIGHT,
+            message: `Còn ${inFlight} phiếu đã gửi nhưng chưa có kết quả từ CSDL Dược. Vào Nhật ký liên thông bấm "Kiểm tra tất cả phiếu đang chờ" rồi đổi lại.`,
+          });
+        }
+        return tx.dqgAccount.update({
+          where: { id: accountId },
+          data: {
+            username,
+            passwordEnc,
+            status: DqgAccountStatus.ACTIVE,
+            lastLoginAt: now,
+            lastLoginError: null,
+            updatedAt: now,
+            updatedBy: actorId,
+          },
+          select: VIEW_SELECT,
+        });
+      })
+      .catch(rethrowUsernameTaken);
     this.http.invalidateToken(accountId);
     return this.toView(account);
   }

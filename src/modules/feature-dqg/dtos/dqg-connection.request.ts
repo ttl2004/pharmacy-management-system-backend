@@ -29,7 +29,8 @@ export class ConnectDqgBranchRequest {
   pushOpeningBalance!: boolean;
 }
 
-export class UpdateDqgChainAccountRequest {
+/** Cặp tên đăng nhập + mật khẩu dùng chung cho đổi tài khoản và kiểm tra đăng nhập. */
+export class DqgCredentialsRequest {
   @Transform(emptyToUndefined)
   @IsString()
   @IsNotEmpty()
@@ -46,5 +47,15 @@ export class UpdateDqgChainAccountRequest {
   password!: string;
 }
 
-/** Kiểm tra đăng nhập thử, không lưu (cùng ràng buộc với đổi tài khoản chuỗi). */
-export class TestDqgChainAccountRequest extends UpdateDqgChainAccountRequest {}
+export class UpdateDqgChainAccountRequest extends DqgCredentialsRequest {
+  @IsIn(['password', 'switch'], { message: 'mode chỉ nhận password hoặc switch' })
+  @ApiProperty({
+    enum: ['password', 'switch'],
+    description:
+      '`password`: chỉ đổi mật khẩu (khác tên đăng nhập hiện tại → 1629). `switch`: đổi sang tài khoản khác (trùng tên hiện tại = đổi mật khẩu). Chưa có tài khoản thì bỏ qua.',
+  })
+  mode!: 'password' | 'switch';
+}
+
+/** Kiểm tra đăng nhập thử, không lưu, không cần `mode`. */
+export class TestDqgChainAccountRequest extends DqgCredentialsRequest {}

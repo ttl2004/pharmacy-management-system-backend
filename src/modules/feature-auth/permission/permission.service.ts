@@ -300,7 +300,10 @@ export class PermissionService {
 
     // Quyền chỉ SUPER_ADMIN: không cấp mới cho vai trò nào (vai trò đã có sẵn thì vẫn bỏ đi được).
     if (wanted.some((code) => SUPER_ADMIN_ONLY_PERMISSIONS.includes(code) && !current.has(code))) {
-      throw permissionError(ErrorCode.PERMISSION_NOT_GRANTABLE);
+      throw permissionError(
+        ErrorCode.PERMISSION_NOT_GRANTABLE,
+        'Quyền này chỉ dành cho Quản trị toàn hệ thống, không cấp được cho vai trò',
+      );
     }
 
     const callerCodes = caller.role === AuthRole.SUPER_ADMIN ? null : await this.getGrantedCodes(caller.role);

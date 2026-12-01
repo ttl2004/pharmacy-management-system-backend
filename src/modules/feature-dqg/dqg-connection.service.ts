@@ -70,18 +70,20 @@ export class DqgConnectionService {
       scope.kind === 'ALL' ? this.accounts.getChainAccount() : null,
     ]);
     // Trạng thái needs_mapping phụ thuộc số thuốc chưa ghép (chung toàn chuỗi).
-    const chainAccount = chain && (await this.chainAccountView(chain));
+    const isSuperAdmin = actor.user.role === AuthRole.SUPER_ADMIN;
+    const chainAccount = chain && (await this.chainAccountView(chain, isSuperAdmin));
     return {
       items: items.map((item) => ({ ...item, status: this.withMapping(item.status, unmappedDrugCount) })),
       chainAccount,
       unmappedDrugCount,
-      canManage: actor.user.role === AuthRole.SUPER_ADMIN,
+      canManage: isSuperAdmin,
     };
   }
 
-  /** Dạng `chainAccount` trả cho FE (kèm số chi nhánh đang dùng). */
-  private async chainAccountView(chain: DqgAccountView) {
+  /** Dạng `chainAccount` trả cho FE (kèm số chi nhánh đang dùng); `username` đầy đủ chỉ khi `withUsername` (SUPER_ADMIN). */
+  private async chainAccountView(chain: DqgAccountView, withUsername = false) {
     return {
+      ...(withUsername ? { username: chain.username } : {}),
       usernameMasked: chain.usernameMasked,
       connectedAt: chain.createdAt.toISOString(),
       branchCount: await this.prisma.branchDqgConnection.count({
@@ -285,23 +287,44 @@ export class DqgConnectionService {
     const currentUsername = await this.accounts.getChainUsername();
     if (!chain || !currentUsername) {
       // Đăng nhập thử rồi mới lưu; không ghi tên đăng nhập đầy đủ vào nhật ký.
-      const created = await this.accounts.upsert(DqgAccountKind.CHAIN, dto.username, dto.password, actor.user.userId);
+      const { account: created, created: isNew } = await this.accounts.upsert(
+        DqgAccountKind.CHAIN,
+        dto.username,
+        dto.password,
+        actor.user.userId,
+      );
+      // Request đồng thời cùng tên: request sau thấy tài khoản đã có → coi là đổi mật khẩu, không ghi CREATED lần hai.
       await this.prisma.$transaction((tx) =>
         this.audit.record(tx, auditActorOf(actor), [
-          {
-            event: 'DQG_ACCOUNT.CREATED',
-            entityType: 'dqg_accounts',
-            entityId: created.id,
-            entityLabel: created.usernameMasked,
-            branchIds: [],
-            after: { usernameMasked: created.usernameMasked },
-          },
+          isNew
+            ? {
+                event: 'DQG_ACCOUNT.CREATED',
+                entityType: 'dqg_accounts',
+                entityId: created.id,
+                entityLabel: created.usernameMasked,
+                branchIds: [],
+                after: { usernameMasked: created.usernameMasked },
+              }
+            : {
+                event: 'DQG_ACCOUNT.PASSWORD_CHANGED',
+                entityType: 'dqg_accounts',
+                entityId: created.id,
+                entityLabel: created.usernameMasked,
+                branchIds: [],
+              },
         ]),
       );
-      return this.chainAccountView(created);
+      return this.chainAccountView(created, true);
     }
     const actorId = actor.user.userId;
     const sameUser = dto.username === currentUsername;
+    // Chặn đổi tài khoản ngầm: chế độ đổi mật khẩu mà tên khác tài khoản hiện tại.
+    if (dto.mode === 'password' && !sameUser) {
+      throw new ErrorException({
+        code: ErrorCode.DQG_CHAIN_USERNAME_MISMATCH,
+        message: 'Tên đăng nhập khác tài khoản hiện tại. Chọn đổi sang tài khoản khác nếu muốn đổi tài khoản.',
+      });
+    }
     const updated = sameUser
       ? await this.accounts.changePassword(chain.id, dto.password, actorId)
       : await this.accounts.changeChainUsername(chain.id, dto.username, dto.password, actorId);
@@ -336,13 +359,33 @@ export class DqgConnectionService {
             },
       ]),
     );
-    return this.chainAccountView(updated);
+    return this.chainAccountView(updated, true);
   }
 
   /** Đăng nhập thử, không lưu, không cache token. Sai thông tin → 1620; lỗi mạng/5xx → lỗi kết nối CSDL Dược. */
   async testChainAccount(dto: TestDqgChainAccountRequest, actor: RequestActor): Promise<{ ok: true }> {
     assertSuperAdmin(actor);
-    await this.accounts.verifyLogin(dto.username, dto.password);
+    let ok = false;
+    try {
+      await this.accounts.verifyLogin(dto.username, dto.password);
+      ok = true;
+    } finally {
+      // Ghi cả khi thất bại; chỉ tên che, không ghi mật khẩu. entityId là UUID bắt buộc: dùng id tài khoản chuỗi, chưa có thì id người gọi.
+      const chain = await this.accounts.getChainAccount();
+      const usernameMasked = maskUsername(dto.username);
+      await this.prisma.$transaction((tx) =>
+        this.audit.record(tx, auditActorOf(actor), [
+          {
+            event: 'DQG_ACCOUNT.LOGIN_TESTED',
+            entityType: chain ? 'dqg_accounts' : 'users',
+            entityId: chain?.id ?? actor.user.userId,
+            entityLabel: usernameMasked,
+            branchIds: [],
+            after: { usernameMasked, result: ok ? 'ok' : 'fail' },
+          },
+        ]),
+      );
+    }
     return { ok: true };
   }
 

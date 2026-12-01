@@ -201,4 +201,34 @@ describe('InteractionCatalogService (db)', () => {
     expect(hit.id).toBe(501);
     expect(hit.note).toMatchObject({ content: 'giữ', stale: false });
   });
+
+  it('ghi chú mồ côi: liệt kê đúng những dòng nguồn không còn, xoá được, không xoá nhầm ghi chú còn nguồn', async () => {
+    const save = (kind: 'DRUG' | 'PAIR' | 'DISEASE', refKey: string) =>
+      service.saveNote({ kind, refKey, content: `n-${refKey}`, expectedVersion: 0 }, actor());
+    await save('DRUG', 'DDInter1');
+    await save('PAIR', 'DDInter1|DDInter2');
+    await save('DISEASE', 'DDInter1|Bệnh gan|1');
+    await save('DISEASE', 'DDInter1|Bệnh gan|2');
+    expect((await service.listOrphanNotes(query())).total).toBe(0);
+
+    // Nạp lại nguồn: bỏ cặp, bỏ dòng thứ 2 của nhóm trùng, bỏ hoạt chất.
+    await prisma.ddinterInteraction.delete({ where: { id: 1 } });
+    await prisma.drugDiseaseInteraction.delete({ where: { id: 11 } });
+    await prisma.ddinterDrug.delete({ where: { ddinterId: 'DDInter1' } });
+
+    const orphans = await service.listOrphanNotes(query());
+    expect(orphans.hits.map((h) => h.refKey).sort()).toEqual(['DDInter1', 'DDInter1|Bệnh gan|2', 'DDInter1|DDInter2']);
+    expect((await service.listOrphanNotes(query({ page: 2, limit: 2 }))).hits).toHaveLength(1);
+
+    const target = orphans.hits[0];
+    expect(await code(service.deleteOrphanNote(target.id, target.version + 1))).toBe(
+      ErrorCode.INTERACTION_NOTE_CONFLICT,
+    );
+    await service.deleteOrphanNote(target.id, target.version);
+    expect((await service.listOrphanNotes(query())).total).toBe(2);
+    expect(await code(service.deleteOrphanNote(target.id, 1))).toBe(ErrorCode.RECORD_NOT_FOUND);
+
+    const alive = await prisma.interactionNote.findFirstOrThrow({ where: { refKey: 'DDInter1|Bệnh gan|1' } });
+    expect(await code(service.deleteOrphanNote(alive.id, alive.version))).toBe(ErrorCode.HTTP_BAD_REQUEST);
+  });
 });

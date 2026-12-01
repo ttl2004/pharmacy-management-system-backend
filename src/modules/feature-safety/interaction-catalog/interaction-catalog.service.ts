@@ -154,6 +154,78 @@ export class InteractionCatalogService {
     return toView(saved, hash);
   }
 
+  /**
+   * Ghi chú mồ côi: dòng nguồn không còn (CSV mới bỏ dòng, đổi tên bệnh/thức ăn, đổi mã). Ghi chú không bị xoá khi nạp
+   * lại nên nằm lại ở đây để quản trị xem và xoá. Số ghi chú nhỏ nên đọc hết, kiểm tồn tại theo lô rồi phân trang.
+   */
+  async listOrphanNotes(query: InteractionCatalogQuery) {
+    const notes = await this.prisma.interactionNote.findMany({ orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }] });
+    const alive = await this.aliveKeys(notes);
+    const orphans = notes.filter((n) => !alive.has(`${n.kind}\u0000${n.refKey}`));
+    const start = (query.page - 1) * query.limit;
+    return {
+      hits: orphans.slice(start, start + query.limit).map((n) => ({
+        id: n.id,
+        kind: n.kind,
+        refKey: n.refKey,
+        content: n.content,
+        version: n.version,
+        updatedByName: n.updatedByName,
+        updatedAt: n.updatedAt,
+      })),
+      total: orphans.length,
+      page: query.page,
+      totalPages: Math.ceil(orphans.length / query.limit),
+      limit: query.limit,
+    };
+  }
+
+  /** Xoá một ghi chú mồ côi (khoá lạc quan theo `version`). Ghi chú còn dòng nguồn thì không xoá ở đây. */
+  async deleteOrphanNote(id: string, expectedVersion: number): Promise<void> {
+    const note = await this.prisma.interactionNote.findUnique({ where: { id } });
+    if (!note) throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Ghi chú không tồn tại' });
+    if (note.version !== expectedVersion) throw this.conflict(note);
+    if ((await this.currentHash(note.kind as NoteKind, note.refKey)) !== null) {
+      throw new ErrorException({
+        code: ErrorCode.HTTP_BAD_REQUEST,
+        message: 'Dòng nguồn của ghi chú này vẫn còn, hãy xoá ghi chú ngay trên danh mục',
+      });
+    }
+    const { count } = await this.prisma.interactionNote.deleteMany({ where: { id, version: expectedVersion } });
+    if (count === 0) throw this.conflict(await this.prisma.interactionNote.findUnique({ where: { id } }));
+  }
+
+  /** Tập `kind\0refKey` của các ghi chú còn dòng nguồn. Mỗi loại một truy vấn theo lô, không N+1. */
+  private async aliveKeys(notes: { kind: string; refKey: string }[]): Promise<Set<string>> {
+    const of = (kind: NoteKind) => notes.filter((n) => n.kind === kind).map((n) => n.refKey);
+    const out = new Set<string>();
+    const add = (kind: NoteKind, keys: Iterable<string>) => {
+      for (const k of keys) out.add(`${kind}\u0000${k}`);
+    };
+
+    const drugs = of('DRUG');
+    add(
+      'DRUG',
+      [...(await this.repo.existingDrugIds(drugs))].filter((k) => drugKey(k) === k),
+    );
+
+    const pairKeys = of('PAIR');
+    const pairs = pairKeys.flatMap((k) => {
+      const ids = parsePairKey(k);
+      return ids && pairKey(ids[0], ids[1]) === k ? [ids] : [];
+    });
+    add('PAIR', await this.repo.existingPairKeys(pairs));
+
+    for (const [kind, table] of [
+      ['DISEASE', 'drug_disease_interactions'],
+      ['FOOD', 'drug_food_interactions'],
+    ] as const) {
+      const drugIds = [...new Set(of(kind).flatMap((k) => parseItemKey(k)?.drugId ?? []))];
+      add(kind, await this.repo.existingItemKeys(table, drugIds));
+    }
+    return out;
+  }
+
   private paging(query: InteractionCatalogQuery, levels?: readonly string[]) {
     const level = query.level?.trim();
     // Không có tập mức độ (danh sách hoạt chất) hoặc giá trị lạ thì bỏ qua bộ lọc thay vì trả rỗng ngầm.

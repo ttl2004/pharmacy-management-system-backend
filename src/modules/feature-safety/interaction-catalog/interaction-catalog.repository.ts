@@ -152,6 +152,44 @@ export class InteractionCatalogRepository {
     return rows[0] ? { texts: textCols.map((c) => rows[0][c]), severity: rows[0].severity ?? '' } : null;
   }
 
+  /** Trong các mã này, mã nào còn ở danh sách hoạt chất. */
+  async existingDrugIds(ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const rows = await this.prisma.ddinterDrug.findMany({
+      where: { ddinterId: { in: ids } },
+      select: { ddinterId: true },
+    });
+    return new Set(rows.map((r) => r.ddinterId));
+  }
+
+  /** Trong các cặp (A,B) này, cặp nào còn ở bảng tương tác (khớp cả hai chiều). Trả về khoá `A|B` đã sắp. */
+  async existingPairKeys(pairs: [string, string][]): Promise<Set<string>> {
+    if (!pairs.length) return new Set();
+    const as = pairs.map(([a]) => a);
+    const bs = pairs.map(([, b]) => b);
+    const rows = await this.prisma.$queryRaw<{ a: string; b: string }[]>(Prisma.sql`
+      SELECT x."DDInterID_A" AS a, x."DDInterID_B" AS b
+      FROM unnest(${as}::text[], ${bs}::text[]) AS t(a, b)
+      JOIN ddinter_interactions_final x ON x."DDInterID_A" = t.a AND x."DDInterID_B" = t.b
+      UNION ALL
+      SELECT x."DDInterID_A", x."DDInterID_B"
+      FROM unnest(${as}::text[], ${bs}::text[]) AS t(a, b)
+      JOIN ddinter_interactions_final x ON x."DDInterID_A" = t.b AND x."DDInterID_B" = t.a`);
+    return new Set(rows.map((r) => [r.a, r.b].sort().join('|')));
+  }
+
+  /** Các bộ (thuốc, tên, thứ tự trong nhóm trùng) còn tồn tại, dạng `drugId|tên|n`. Chỉ đọc nhóm của những thuốc cần xét. */
+  async existingItemKeys(table: ItemTable, drugIds: string[]): Promise<Set<string>> {
+    if (!drugIds.length) return new Set();
+    const nameCol = Prisma.raw(table === 'drug_disease_interactions' ? 'disease_name' : 'food_name');
+    const rows = await this.prisma.$queryRaw<{ drug_id: string; name: string; dup: number }[]>(Prisma.sql`
+      SELECT drug_id, ${nameCol} AS name,
+             row_number() OVER (PARTITION BY drug_id, ${nameCol} ORDER BY id)::int AS dup
+      FROM ${Prisma.raw(table)}
+      WHERE drug_id = ANY(${drugIds}::text[])`);
+    return new Set(rows.map((r) => [r.drug_id.trim(), r.name, r.dup].join('|')));
+  }
+
   findDrug(ddinterId: string): Promise<DrugItem | null> {
     return this.prisma.ddinterDrug.findUnique({ where: { ddinterId } });
   }

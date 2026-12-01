@@ -42,3 +42,12 @@ export class SaveInteractionNoteRequest {
   @Max(1_000_000)
   expectedVersion!: number;
 }
+
+export class DeleteOrphanNoteQuery {
+  @ApiProperty({ description: 'Phiên bản ghi chú đang xem; lệch → 1807.' })
+  @Transform(({ value }) => Number(value))
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  expectedVersion!: number;
+}

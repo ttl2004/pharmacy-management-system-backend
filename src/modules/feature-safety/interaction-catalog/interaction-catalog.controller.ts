@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -8,7 +8,11 @@ import {
   RequirePermissions,
 } from '../../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
-import { InteractionCatalogQuery, SaveInteractionNoteRequest } from './dtos/interaction-catalog.dto';
+import {
+  DeleteOrphanNoteQuery,
+  InteractionCatalogQuery,
+  SaveInteractionNoteRequest,
+} from './dtos/interaction-catalog.dto';
 import { InteractionCatalogService } from './interaction-catalog.service';
 
 /**
@@ -72,5 +76,25 @@ export class InteractionCatalogController {
   })
   saveNote(@Body() dto: SaveInteractionNoteRequest, @CurrentActor() actor: RequestActor) {
     return this.catalog.saveNote(dto, actor);
+  }
+
+  @RequirePermissions('interaction-note:update')
+  @Get('orphan-notes')
+  @ApiOperation({
+    description: 'Ghi chú mồ côi: dòng nguồn không còn sau khi nạp lại CSV. Chỉ người có quyền sửa ghi chú.',
+  })
+  orphanNotes(@Query() query: InteractionCatalogQuery) {
+    return this.catalog.listOrphanNotes(query);
+  }
+
+  @RequirePermissions('interaction-note:update')
+  @Delete('orphan-notes/:id')
+  @HttpCode(200)
+  @ApiResponse({ status: 400, description: 'RECORD_NOT_FOUND (1600), INTERACTION_NOTE_CONFLICT (1807)' })
+  @ApiOperation({
+    description: 'Xoá một ghi chú mồ côi; `expectedVersion` là phiên bản đang xem. Ghi chú còn dòng nguồn → 1002.',
+  })
+  async deleteOrphan(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: DeleteOrphanNoteQuery) {
+    await this.catalog.deleteOrphanNote(id, query.expectedVersion);
   }
 }

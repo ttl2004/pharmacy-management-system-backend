@@ -53,6 +53,7 @@ const searchQuery = (over: Record<string, unknown> = {}) => ({ scope: 'chain' as
 describe('normalizeCodes', () => {
   it('cắt khoảng trắng, bỏ trống, bỏ trùng không phân biệt hoa thường, giữ thứ tự', () => {
     expect(normalizeCodes([' SP1 ', '', '  ', 'sp1', 'SP2', 'SP1'])).toEqual(['SP1', 'SP2']);
+    expect(normalizeCodes(['SP  1', 'sp 1', ' SP\t1 '])).toEqual(['SP 1']);
   });
 });
 

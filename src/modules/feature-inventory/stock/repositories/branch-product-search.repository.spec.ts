@@ -21,6 +21,14 @@ describe('BranchProductSearchRepository.search', () => {
     expect(sql.values).toContain(21);
   });
 
+  it('xếp hạng 0 gồm mã vạch của đơn vị bán (product_units), không chỉ mã vạch hàng', async () => {
+    const { repo, queryRaw } = make();
+    await repo.search({ q: '8936000000011', branchId: B, scope: 'chain', limit: 5 });
+    const sql = sqlOf(queryRaw);
+    expect(sql.sql).toMatch(/CASE\s+WHEN[\s\S]*"product_units" pu[\s\S]*pu\."barcode" = [\s\S]*THEN 0/);
+    expect(sql.values.filter((v) => v === '8936000000011').length).toBeGreaterThanOrEqual(3);
+  });
+
   it('chain không lọc lô; branch-known lọc có lô; branch-in-stock lọc tồn > 0', async () => {
     const chain = make();
     await chain.repo.search({ q: 'a', branchId: B, scope: 'chain', limit: 5 });

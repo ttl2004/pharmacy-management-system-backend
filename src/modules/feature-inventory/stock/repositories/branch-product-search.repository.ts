@@ -91,7 +91,7 @@ const toHit = (r: RawHit): ProductHitRow => ({
 export class BranchProductSearchRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Tối đa `limit` hàng ĐANG KINH DOANH, khớp từ khoá + phạm vi; mã/mã vạch trùng khít xếp trước, rồi tiền tố, rồi tên. */
+  /** Tối đa `limit` hàng ĐANG KINH DOANH, khớp từ khoá + phạm vi; mã/mã vạch (hàng và đơn vị bán) trùng khít xếp trước, rồi tiền tố, rồi tên. */
   async search(f: {
     q: string;
     branchId: string | null;
@@ -105,7 +105,9 @@ export class BranchProductSearchRepository {
     const prefix = `${escapeLike(f.q)}%`;
     const rank = f.q
       ? Prisma.sql`CASE
-          WHEN lower(p."code") = lower(${f.q}) OR p."barcode" = ${f.q} THEN 0
+          WHEN lower(p."code") = lower(${f.q}) OR p."barcode" = ${f.q}
+            OR EXISTS (SELECT 1 FROM "product_units" pu
+                       WHERE pu."productId" = p."id" AND pu."isDeleted" = false AND pu."barcode" = ${f.q}) THEN 0
           WHEN p."code" ILIKE ${prefix} THEN 1
           WHEN f_unaccent(p."name") ILIKE f_unaccent(${prefix}) THEN 2
           ELSE 3 END`

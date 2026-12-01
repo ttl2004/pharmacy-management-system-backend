@@ -29,12 +29,12 @@ export interface ResolveItem {
   drug?: ProductHit;
 }
 
-/** Bỏ khoảng trắng đầu/cuối, bỏ dòng trống, bỏ trùng KHÔNG phân biệt hoa thường (giữ lần xuất hiện đầu). */
+/** Chuẩn hoá mã: bỏ khoảng trắng đầu/cuối VÀ gộp khoảng trắng bên trong thành một dấu cách (FE `cleanCode` làm y hệt), bỏ dòng trống, bỏ trùng KHÔNG phân biệt hoa thường (giữ lần xuất hiện đầu). */
 export function normalizeCodes(codes: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of codes) {
-    const code = raw.trim();
+    const code = raw.trim().replace(/\s+/g, ' ');
     const key = code.toLowerCase();
     if (!code || seen.has(key)) continue;
     seen.add(key);

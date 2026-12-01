@@ -557,3 +557,28 @@ describe('PermissionService — assignRole đọc lại vai trò trong tx (race)
     expect(audit.record).not.toHaveBeenCalled();
   });
 });
+
+describe('PermissionService — quyền chỉ dành SUPER_ADMIN', () => {
+  const catalogRows = [
+    { id: 'i1', code: 'dqg:read', name: 'Xem', module: 'dqg', sortOrder: 1 },
+    { id: 'i2', code: 'dqg:connect', name: 'Kết nối', module: 'dqg', sortOrder: 2 },
+  ];
+
+  it('getCatalog không trả dqg:connect', async () => {
+    const service = makeService({ permissions: { findAllOrdered: jest.fn().mockResolvedValue(catalogRows) } });
+    const catalog = await service.getCatalog();
+    expect(catalog.map((p) => p.code)).toEqual(['dqg:read']);
+  });
+
+  it('resolvePermissionIds chặn cấp mới dqg:connect (kể cả SUPER_ADMIN) bằng câu riêng, giữ mã 1509', async () => {
+    const service = makeService({ permissions: { findAllOrdered: jest.fn().mockResolvedValue(catalogRows) } });
+    await expect(
+      service.resolvePermissionIds(['dqg:read', 'dqg:connect'] as never, new Set(['dqg:read']), SUPER_ADMIN),
+    ).rejects.toMatchObject({
+      response: {
+        code: ErrorCode.PERMISSION_NOT_GRANTABLE,
+        message: 'Quyền này chỉ dành cho Quản trị toàn hệ thống, không cấp được cho vai trò',
+      },
+    });
+  });
+});

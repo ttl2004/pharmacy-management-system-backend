@@ -27,6 +27,7 @@ function makeService(repositoryOverrides: Record<string, jest.Mock> = {}) {
     countReferencingUsers: jest.fn().mockResolvedValue(0),
     hasOpenInventory: jest.fn().mockResolvedValue(false),
     findOutstandingSupplierDebts: jest.fn().mockResolvedValue([]),
+    findDqgConnectedIds: jest.fn().mockResolvedValue(new Set<string>()),
     ...repositoryOverrides,
   } as never;
   return new BranchService(repository, fakePrisma() as never, audit as never);
@@ -77,6 +78,28 @@ describe('BranchService — danh sách', () => {
     await service.list({ page: 1, limit: 10 }, admin);
 
     expect(findManyWithPagination).toHaveBeenCalledWith({}, expect.anything());
+  });
+});
+
+describe('BranchService — danh sách: dqgConnected', () => {
+  it('gắn dqgConnected theo tập chi nhánh đang kết nối', async () => {
+    const findManyWithPagination = jest.fn().mockResolvedValue({
+      hits: [{ id: 'a' }, { id: 'b' }],
+      total: 2,
+      page: 1,
+      totalPages: 1,
+      limit: 10,
+    });
+    const findDqgConnectedIds = jest.fn().mockResolvedValue(new Set(['a']));
+    const service = makeService({ findManyWithPagination, findDqgConnectedIds });
+
+    const result = await service.list({ page: 1, limit: 10 }, admin);
+
+    expect(findDqgConnectedIds).toHaveBeenCalledWith(['a', 'b']);
+    expect(result.hits.map((h) => [h.id, h.dqgConnected])).toEqual([
+      ['a', true],
+      ['b', false],
+    ]);
   });
 });
 

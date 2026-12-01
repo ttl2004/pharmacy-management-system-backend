@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DqgAccountKind, DqgAccountStatus, Prisma } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
@@ -8,11 +8,16 @@ import { ErrorCode } from 'src/common/types/error-code';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import { DqgAccountService, maskUsername, type DqgAccountView } from 'src/providers/csdl-duoc/dqg-account.service';
+import { AuthRole } from 'src/common/types/common.enum';
 import { assertBranchInScope, resolveBranchScope } from 'src/modules/feature-auth/permission/branch-scope';
 import { permissionError } from 'src/modules/feature-auth/permission/permission.error';
 import { DqgPayloadBuilder, hashPayload, OPENING_SLOT } from './dqg-payload.builder';
 import { DqgProducerService } from './dqg-producer.service';
-import { ConnectDqgBranchRequest, UpdateDqgChainAccountRequest } from './dtos/dqg-connection.request';
+import {
+  ConnectDqgBranchRequest,
+  TestDqgChainAccountRequest,
+  UpdateDqgChainAccountRequest,
+} from './dtos/dqg-connection.request';
 
 export type DqgConnectionStatus = 'not_connected' | 'needs_mapping' | 'sync_error' | 'connected';
 
@@ -36,9 +41,21 @@ export const DQG_FAILED_STATUSES = ['REJECTED', 'ERROR', 'FAILED'] as const;
 
 const ACCOUNT_SELECT = { id: true, kind: true, username: true, status: true, lastLoginError: true } as const;
 
+/** Chặn cứng theo vai trò: thao tác ghi kết nối CSDL Dược chỉ SUPER_ADMIN, không phụ thuộc quyền được tick. */
+function assertSuperAdmin(actor: RequestActor): void {
+  if (actor.user.role !== AuthRole.SUPER_ADMIN) {
+    throw permissionError(
+      ErrorCode.PERMISSION_DENIED,
+      'Chỉ Quản trị toàn hệ thống được kết nối / sửa kết nối CSDL Dược',
+    );
+  }
+}
+
 /** Kết nối chi nhánh với CSDL Dược: danh sách/trạng thái, kết nối (kèm tồn đầu), ngắt, đổi tài khoản cơ sở chính (chuỗi). */
 @Injectable()
 export class DqgConnectionService {
+  private readonly logger = new Logger(DqgConnectionService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly accounts: DqgAccountService,
@@ -55,17 +72,20 @@ export class DqgConnectionService {
       scope.kind === 'ALL' ? this.accounts.getChainAccount() : null,
     ]);
     // Trạng thái needs_mapping phụ thuộc số thuốc chưa ghép (chung toàn chuỗi).
-    const chainAccount = chain && (await this.chainAccountView(chain));
+    const isSuperAdmin = actor.user.role === AuthRole.SUPER_ADMIN;
+    const chainAccount = chain && (await this.chainAccountView(chain, isSuperAdmin));
     return {
       items: items.map((item) => ({ ...item, status: this.withMapping(item.status, unmappedDrugCount) })),
       chainAccount,
       unmappedDrugCount,
+      canManage: isSuperAdmin,
     };
   }
 
-  /** Dạng `chainAccount` trả cho FE (kèm số chi nhánh đang dùng). */
-  private async chainAccountView(chain: DqgAccountView) {
+  /** Dạng `chainAccount` trả cho FE (kèm số chi nhánh đang dùng); `username` đầy đủ chỉ khi `withUsername` (SUPER_ADMIN). */
+  private async chainAccountView(chain: DqgAccountView, withUsername = false) {
     return {
+      ...(withUsername ? { username: chain.username } : {}),
       usernameMasked: chain.usernameMasked,
       connectedAt: chain.createdAt.toISOString(),
       branchCount: await this.prisma.branchDqgConnection.count({
@@ -103,11 +123,12 @@ export class DqgConnectionService {
   }
 
   /**
-   * Kết nối (hoặc sửa thiết lập / kết nối lại) một chi nhánh. Tài khoản đăng nhập thử trước khi lưu (ngoài transaction);
+   * Kết nối (hoặc sửa thiết lập / kết nối lại) một chi nhánh. Tài khoản chuỗi lấy từ Cài đặt (chưa có → 1628), chi nhánh chỉ nhập GCN + mã cơ sở;
    * lần đầu có `pushOpeningBalance` thì chụp tồn đầu: khoá các lô của chi nhánh (transaction kho đang chạy phải xong
    * trước) rồi tạo phiếu `TONDAU-<mã CN>`. Đã từng gửi tồn đầu thì không tạo lại.
    */
   async connect(branchId: string, dto: ConnectDqgBranchRequest, actor: RequestActor) {
+    assertSuperAdmin(actor);
     assertBranchInScope(resolveBranchScope(actor.user), branchId);
     const branch = await this.prisma.branch.findFirst({
       where: { id: branchId, isDeleted: false },
@@ -126,7 +147,7 @@ export class DqgConnectionService {
         throw this.badRequest('Hệ thống chỉ hỗ trợ kết nối kiểu chuỗi nhà thuốc');
       }
     }
-    const account = await this.resolveAccount(kind, dto, branchId, actor.user.userId);
+    const account = await this.resolveAccount(kind, branchId);
 
     const outcome = await this.prisma.$transaction(
       async (tx) => {
@@ -227,6 +248,7 @@ export class DqgConnectionService {
 
   /** Ngắt kết nối: chỉ đặt `disconnectedAt` (giữ `openingSentAt`); phiếu đang chờ không được gửi nữa. */
   async disconnect(branchId: string, actor: RequestActor): Promise<void> {
+    assertSuperAdmin(actor);
     assertBranchInScope(resolveBranchScope(actor.user), branchId);
     await this.prisma.$transaction(async (tx) => {
       await lockAdvisoryKeys(tx, [`dqg-link:${branchId}`]);
@@ -259,17 +281,52 @@ export class DqgConnectionService {
 
   /**
    * Đổi tài khoản cơ sở chính. Cùng tên đăng nhập = chỉ đổi mật khẩu; khác tên = đổi tại chỗ (giữ id tài khoản), chặn
-   * khi còn phiếu chờ kết quả. Chỉ vai trò toàn chuỗi.
+   * khi còn phiếu chờ kết quả. Chưa có tài khoản chuỗi thì tạo mới. Chỉ SUPER_ADMIN.
    */
   async updateChainAccount(dto: UpdateDqgChainAccountRequest, actor: RequestActor) {
-    if (resolveBranchScope(actor.user).kind !== 'ALL') throw permissionError(ErrorCode.BRANCH_ACCESS_DENIED);
+    assertSuperAdmin(actor);
     const chain = await this.accounts.getChainAccount();
     const currentUsername = await this.accounts.getChainUsername();
     if (!chain || !currentUsername) {
-      throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Chưa có tài khoản chuỗi CSDL Dược' });
+      // Đăng nhập thử rồi mới lưu; không ghi tên đăng nhập đầy đủ vào nhật ký.
+      const { account: created, created: isNew } = await this.accounts.upsert(
+        DqgAccountKind.CHAIN,
+        dto.username,
+        dto.password,
+        actor.user.userId,
+      );
+      // Request đồng thời cùng tên: request sau thấy tài khoản đã có → coi là đổi mật khẩu, không ghi CREATED lần hai.
+      await this.prisma.$transaction((tx) =>
+        this.audit.record(tx, auditActorOf(actor), [
+          isNew
+            ? {
+                event: 'DQG_ACCOUNT.CREATED',
+                entityType: 'dqg_accounts',
+                entityId: created.id,
+                entityLabel: created.usernameMasked,
+                branchIds: [],
+                after: { usernameMasked: created.usernameMasked },
+              }
+            : {
+                event: 'DQG_ACCOUNT.PASSWORD_CHANGED',
+                entityType: 'dqg_accounts',
+                entityId: created.id,
+                entityLabel: created.usernameMasked,
+                branchIds: [],
+              },
+        ]),
+      );
+      return this.chainAccountView(created, true);
     }
     const actorId = actor.user.userId;
     const sameUser = dto.username === currentUsername;
+    // Chặn đổi tài khoản ngầm: chế độ đổi mật khẩu mà tên khác tài khoản hiện tại.
+    if (dto.mode === 'password' && !sameUser) {
+      throw new ErrorException({
+        code: ErrorCode.DQG_CHAIN_USERNAME_MISMATCH,
+        message: 'Tên đăng nhập khác tài khoản hiện tại. Chọn đổi sang tài khoản khác nếu muốn đổi tài khoản.',
+      });
+    }
     const updated = sameUser
       ? await this.accounts.changePassword(chain.id, dto.password, actorId)
       : await this.accounts.changeChainUsername(chain.id, dto.username, dto.password, actorId);
@@ -304,29 +361,61 @@ export class DqgConnectionService {
             },
       ]),
     );
-    return this.chainAccountView(updated);
+    return this.chainAccountView(updated, true);
+  }
+
+  /** Đăng nhập thử, không lưu, không cache token. Sai thông tin → 1620; lỗi mạng/5xx → lỗi kết nối CSDL Dược. */
+  async testChainAccount(dto: TestDqgChainAccountRequest, actor: RequestActor): Promise<{ ok: true }> {
+    assertSuperAdmin(actor);
+    let result: 'ok' | 'fail' | 'error' = 'ok';
+    try {
+      await this.accounts.verifyLogin(dto.username, dto.password);
+    } catch (error) {
+      // fail = sai thông tin (1620); error = lỗi mạng/5xx (DRUG_SOURCE_UNAVAILABLE) hoặc lỗi khác.
+      result = error instanceof ErrorException && error.errorCode === ErrorCode.DQG_LOGIN_FAILED ? 'fail' : 'error';
+      throw error;
+    } finally {
+      // Ghi cả khi thất bại; chỉ tên che, không ghi mật khẩu. Lỗi ghi nhật ký không được thay lỗi gốc của lần kiểm tra.
+      try {
+        // entityId là UUID bắt buộc: dùng id tài khoản chuỗi, chưa có thì id người gọi.
+        const chain = await this.accounts.getChainAccount();
+        const currentUsername = chain ? await this.accounts.getChainUsername() : null;
+        const usernameMasked = maskUsername(dto.username);
+        await this.prisma.$transaction((tx) =>
+          this.audit.record(tx, auditActorOf(actor), [
+            {
+              event: 'DQG_ACCOUNT.LOGIN_TESTED',
+              entityType: chain ? 'dqg_accounts' : 'users',
+              entityId: chain?.id ?? actor.user.userId,
+              entityLabel: usernameMasked,
+              branchIds: [],
+              after: {
+                usernameMasked,
+                result,
+                matchesCurrent: currentUsername !== null && dto.username === currentUsername,
+              },
+            },
+          ]),
+        );
+      } catch (auditError) {
+        this.logger.warn(`Không ghi được nhật ký kiểm tra đăng nhập CSDL Dược: ${(auditError as Error).message}`);
+      }
+    }
+    return { ok: true };
   }
 
   /**
-   * Tài khoản dùng cho chi nhánh. Chuỗi: dùng tài khoản chuỗi có sẵn, chưa có thì cần username + password. Retail:
-   * username + password riêng, trừ khi chi nhánh đang có tài khoản retail (sửa thiết lập). Có đủ username + password thì
-   * luôn đăng nhập thử và lưu.
+   * Tài khoản dùng cho chi nhánh. Chuỗi: tài khoản chuỗi có sẵn (nhập ở Cài đặt), chưa có → 1628. Retail (chỉ chi nhánh
+   * đã kết nối retail từ trước): giữ tài khoản retail đang có.
    */
-  private async resolveAccount(
-    kind: DqgAccountKind,
-    dto: ConnectDqgBranchRequest,
-    branchId: string,
-    actorId: string,
-  ): Promise<DqgAccountView> {
-    if (!!dto.username !== !!dto.password) {
-      throw this.badRequest('Cần nhập cả tên đăng nhập và mật khẩu CSDL Dược');
-    }
-    if (dto.username && dto.password) return this.accounts.upsert(kind, dto.username, dto.password, actorId);
-
+  private async resolveAccount(kind: DqgAccountKind, branchId: string): Promise<DqgAccountView> {
     if (kind === DqgAccountKind.CHAIN) {
       const chain = await this.accounts.getChainAccount();
       if (chain) return chain;
-      throw this.badRequest('Chưa có tài khoản chuỗi, cần nhập tên đăng nhập và mật khẩu CSDL Dược');
+      throw new ErrorException({
+        code: ErrorCode.DQG_CHAIN_ACCOUNT_MISSING,
+        message: 'Chưa có tài khoản CSDL Dược của chuỗi, vào Cài đặt → Liên thông CSDL Dược để nhập',
+      });
     }
     const current = await this.prisma.branchDqgConnection.findUnique({
       where: { branchId },
@@ -335,7 +424,7 @@ export class DqgConnectionService {
     const own =
       current?.connectionType === DqgAccountKind.RETAIL ? await this.accounts.getById(current.accountId) : null;
     if (own) return own;
-    throw this.badRequest('Cần nhập tên đăng nhập và mật khẩu CSDL Dược của cơ sở bán lẻ');
+    throw this.badRequest('Hệ thống chỉ hỗ trợ kết nối kiểu chuỗi nhà thuốc');
   }
 
   /** Mọi chi nhánh chưa xoá (hoặc đúng một chi nhánh) kèm trạng thái kết nối, chưa tính `needs_mapping`. */

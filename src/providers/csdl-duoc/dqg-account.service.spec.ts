@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { ErrorCode } from 'src/common/types/error-code';
 import { DqgAccountService } from './dqg-account.service';
 
@@ -39,5 +40,24 @@ describe('DqgAccountService.changeChainUsername()', () => {
     await service.changeChainUsername('acc-1', '0865701903', 'pw', 'u');
     expect(tx.dqgAccount.update).toHaveBeenCalled();
     expect(http.invalidateToken).toHaveBeenCalledWith('acc-1');
+  });
+});
+
+describe('DqgAccountService.upsert() P2002', () => {
+  it('tạo mới đụng unique username (retail cũ trùng tên) → 1621, không 500', async () => {
+    const tx = {
+      dqgAccount: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest
+          .fn()
+          .mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Unique', { code: 'P2002', clientVersion: 'x' })),
+      },
+    };
+    const prisma = { $transaction: jest.fn((cb: (t: typeof tx) => unknown) => Promise.resolve(cb(tx))) };
+    const http = { testLogin: jest.fn().mockResolvedValue(undefined), invalidateToken: jest.fn() };
+    const service = new DqgAccountService(prisma as never, http as never, { encrypt: () => 'enc' } as never);
+    await expect(service.upsert('CHAIN' as never, '0865701903', 'pw', 'u')).rejects.toMatchObject({
+      errorCode: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
+    });
   });
 });

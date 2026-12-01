@@ -3,6 +3,8 @@
  * pharmacy-ocr (runtime_config/parse_runtime_config_rows.py): backend chỉ sửa giá trị, không tạo hay đổi key.
  */
 export const OCR_SETTING_GROUP = 'ocr';
+/** `audit_logs.entityId` là uuid mà nhóm cấu hình không có id: dùng id cố định, đã có log thì không đổi. */
+export const OCR_SETTING_AUDIT_ENTITY_ID = '00000000-0000-4000-8000-000000000001';
 
 /** Engine được phép chọn. Image OCR production chỉ có Google Vision: thêm 'local' khi image có cài OCR local. */
 export const OCR_ENGINES = ['vision'] as const;

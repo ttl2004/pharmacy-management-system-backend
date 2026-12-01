@@ -6,7 +6,9 @@ import type { RequestActor } from 'src/common/decorators/current-actor.decorator
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { DqgRuntimeSettingsService } from 'src/providers/csdl-duoc/dqg-runtime-settings.service';
-import { DQG_SETTING_FIELDS, DQG_SETTING_GROUP } from 'src/providers/csdl-duoc/dqg-setting-fields';
+import {
+  DQG_SETTING_AUDIT_ENTITY_ID, DQG_SETTING_FIELDS, DQG_SETTING_GROUP,
+} from 'src/providers/csdl-duoc/dqg-setting-fields';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import type { AuditJson } from 'src/providers/audit-log/audit-log.types';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
@@ -57,7 +59,7 @@ export class DqgSettingsService {
         {
           event: 'SYSTEM_SETTING.UPDATED',
           entityType: 'system_setting',
-          entityId: DQG_SETTING_GROUP,
+          entityId: DQG_SETTING_AUDIT_ENTITY_ID,
           entityLabel: 'Cấu hình liên thông CSDL Dược',
           branchIds: [],
           before,

@@ -1,5 +1,7 @@
 /** Cấu hình liên thông CSDL Dược trong bảng `system_settings` (nhóm "dqg"). */
 export const DQG_SETTING_GROUP = 'dqg';
+/** `audit_logs.entityId` là uuid mà nhóm cấu hình không có id: dùng id cố định, đã có log thì không đổi. */
+export const DQG_SETTING_AUDIT_ENTITY_ID = '00000000-0000-4000-8000-000000000002';
 
 export const DQG_SYNC_CONCURRENCY_MIN = 1;
 export const DQG_SYNC_CONCURRENCY_MAX = 10;

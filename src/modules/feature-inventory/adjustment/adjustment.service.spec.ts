@@ -13,7 +13,7 @@ const PM_A: RequestActor = {
   requestId: null,
 };
 
-function makeService(overrides: Record<string, jest.Mock> = {}) {
+function makeService(overrides: Record<string, jest.Mock> = {}, expiryDate?: Date) {
   const repository = {
     findBranch: jest.fn().mockResolvedValue({ id: A, status: RecordStatus.ACTIVE }),
     findSupplier: jest.fn().mockResolvedValue({ id: 's1' }),
@@ -38,6 +38,7 @@ function makeService(overrides: Record<string, jest.Mock> = {}) {
         branchId: A,
         productId: 'p1',
         batchNumber: 'L1',
+        expiryDate: expiryDate ?? new Date('2999-01-01T00:00:00.000Z'),
         quantityOnHand: 50,
         reservedQuantity: 0,
         importPrice: 700,
@@ -525,5 +526,53 @@ describe('AdjustmentService — nhật ký theo loại phiếu', () => {
         after: { status: 'CANCELLED' },
       }),
     ]);
+  });
+});
+
+describe('AdjustmentService — chặn xuất dùng nội bộ lô hết hạn (LOT_EXPIRED)', () => {
+  const yesterday = new Date(Date.now() - 2 * 86_400_000);
+  const confirmWith = (type: AdjustmentType, expiryDate: Date, quantity = -5) => {
+    const made = makeService(
+      {
+        findHead: jest.fn().mockResolvedValue(head(type)),
+        findItems: jest
+          .fn()
+          .mockResolvedValue([{ id: 'i1', batchId: 'b1', actualQuantity: null, quantity, reason: 'x' }]),
+      },
+      expiryDate,
+    );
+    return { ...made, run: () => made.service.confirm('adj1', PM_A) };
+  };
+
+  it('xuất dùng lô đã hết hạn → LOT_EXPIRED kèm số lô, không ghi sổ', async () => {
+    const { run, ledger } = confirmWith(AdjustmentType.OTHER, yesterday);
+    await expect(run()).rejects.toMatchObject({
+      errorCode: ErrorCode.LOT_EXPIRED,
+      message: 'Lô L1 đã hết hạn, không xuất dùng được',
+    });
+    expect(ledger.apply).not.toHaveBeenCalled();
+  });
+
+  it('xuất dùng lô còn hạn → ghi sổ bình thường', async () => {
+    const { run, ledger } = confirmWith(AdjustmentType.OTHER, new Date(Date.now() + 30 * 86_400_000));
+    await run();
+    expect(ledger.apply).toHaveBeenCalled();
+  });
+
+  it('xuất dùng lô không hạn (9999) → được', async () => {
+    const { run, ledger } = confirmWith(AdjustmentType.OTHER, new Date('9999-12-31T00:00:00.000Z'));
+    await run();
+    expect(ledger.apply).toHaveBeenCalled();
+  });
+
+  it('xuất huỷ lô hết hạn vẫn được', async () => {
+    const { run, ledger } = confirmWith(AdjustmentType.DISPOSE, yesterday);
+    await run();
+    expect(ledger.apply).toHaveBeenCalled();
+  });
+
+  it('trả NCC lô hết hạn không bị chặn bởi LOT_EXPIRED', async () => {
+    const { run } = confirmWith(AdjustmentType.RETURN_TO_SUPPLIER, yesterday);
+    await expect(run()).resolves.toBeDefined();
   });
 });

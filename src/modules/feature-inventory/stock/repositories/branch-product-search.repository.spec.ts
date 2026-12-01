@@ -1,0 +1,52 @@
+import type { Prisma } from '@prisma/client';
+import { BranchProductSearchRepository } from './branch-product-search.repository';
+
+const B = '11111111-1111-4111-8111-111111111111';
+
+function make() {
+  const queryRaw = jest.fn().mockResolvedValue([]);
+  return { repo: new BranchProductSearchRepository({ $queryRaw: queryRaw } as never), queryRaw };
+}
+const sqlOf = (queryRaw: jest.Mock) => (queryRaw.mock.calls as Prisma.Sql[][])[0][0];
+
+describe('BranchProductSearchRepository.search', () => {
+  it('ký tự đơn "n": điều kiện chữ có mặt, tham số hoá (không nối chuỗi)', async () => {
+    const { repo, queryRaw } = make();
+    await repo.search({ q: 'n', branchId: B, scope: 'chain', limit: 21 });
+    const sql = sqlOf(queryRaw);
+    expect(sql.sql).toContain('"registrationNumber" ILIKE');
+    expect(sql.sql).toContain('"barcode" ILIKE');
+    expect(sql.values).toContain('%n%');
+    expect(sql.values).toContain(B);
+    expect(sql.values).toContain(21);
+  });
+
+  it('chain không lọc lô; branch-known lọc có lô; branch-in-stock lọc tồn > 0', async () => {
+    const chain = make();
+    await chain.repo.search({ q: 'a', branchId: B, scope: 'chain', limit: 5 });
+    expect(sqlOf(chain.queryRaw).sql).not.toContain('st."lots" > 0');
+    expect(sqlOf(chain.queryRaw).sql).not.toContain('st."onHand" > 0');
+
+    const known = make();
+    await known.repo.search({ q: 'a', branchId: B, scope: 'branch-known', limit: 5 });
+    expect(sqlOf(known.queryRaw).sql).toContain('st."lots" > 0');
+
+    const stock = make();
+    await stock.repo.search({ q: 'a', branchId: B, scope: 'branch-in-stock', limit: 5 });
+    expect(sqlOf(stock.queryRaw).sql).toContain('st."onHand" > 0');
+  });
+
+  it('toàn chuỗi (branchId null) không ràng buộc chi nhánh; q trống không lọc chữ', async () => {
+    const { repo, queryRaw } = make();
+    await repo.search({ q: '', branchId: null, scope: 'chain', limit: 5 });
+    const sql = sqlOf(queryRaw);
+    expect(sql.sql).not.toContain('b."branchId" =');
+    expect(sql.sql).not.toContain('ILIKE');
+  });
+
+  it('escape ký tự đặc biệt của LIKE trong từ khoá', async () => {
+    const { repo, queryRaw } = make();
+    await repo.search({ q: '50%_', branchId: B, scope: 'chain', limit: 5 });
+    expect(sqlOf(queryRaw).values).toContain('%50\\%\\_%');
+  });
+});

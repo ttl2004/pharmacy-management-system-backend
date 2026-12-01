@@ -16,6 +16,8 @@ import {
 } from './dtos/stock.query';
 import { StockQueryService } from './stock-query.service';
 import { BranchProductListService } from './branch-product-list.service';
+import { BranchProductSearchService } from './branch-product-search.service';
+import { BRANCH_PRODUCT_SEARCH_EXAMPLE, BranchProductSearchQuery } from './dtos/branch-product-search.dto';
 import { BranchProductListQuery } from './dtos/branch-product-list.query';
 import { BRANCH_PRODUCT_CHAIN_EXAMPLE, BRANCH_PRODUCT_LIST_EXAMPLE } from './dtos/branch-product-list.response';
 
@@ -29,6 +31,7 @@ export class StockController {
   constructor(
     private readonly stockQueryService: StockQueryService,
     private readonly branchProductList: BranchProductListService,
+    private readonly branchProductSearch: BranchProductSearchService,
   ) {}
 
   @Get('branch-products')
@@ -59,6 +62,26 @@ export class StockController {
   @ApiResponse({ status: 400, description: '1002/400 tham số không hợp lệ (enum, uuid, ngày YYYY-MM-DD, page/limit)' })
   branchProducts(@Query() query: BranchProductListQuery, @CurrentActor() actor: RequestActor) {
     return this.branchProductList.list(query, actor);
+  }
+
+  @Get('branch-products/search')
+  @RequirePermissions('stock:read', 'product:read')
+  @ApiOperation({
+    summary: 'Tìm hàng cho ô gợi ý ở màn soạn phiếu kho (lọc theo chi nhánh ở BE)',
+    description: [
+      'Khớp `q` với mã hàng, tên (không phân biệt hoa thường/dấu), mã vạch (hàng và đơn vị bán), số đăng ký; chỉ hàng ĐANG KINH DOANH.',
+      'Mã/mã vạch trùng khít xếp trước, rồi mã bắt đầu bằng `q`, rồi tên bắt đầu bằng `q`, rồi theo tên.',
+      '',
+      '`scope`: `chain` = cả danh mục (Nhập hàng) · `branch-known` = hàng đã có lô ở chi nhánh, kể cả tồn 0 (Kiểm kho) ·',
+      '`branch-in-stock` = hàng còn lô tồn > 0 ở chi nhánh, mọi trạng thái lô (Xuất huỷ, Xuất dùng nội bộ, Trả hàng NCC).',
+      'Mỗi hàng: `qtyOnHand`/`hasLot` của chi nhánh (cả chuỗi khi ADMIN không gửi `branchId`), `lastPurchaseCost`/`avgCost`',
+      '(đơn vị gốc; null nếu không được xem giá vốn), `unit` = đơn vị gốc, `image` = ảnh đầu. `hasMore` = còn kết quả sau `limit`.',
+    ].join('\n'),
+  })
+  @ApiOkResponse({ schema: { example: BRANCH_PRODUCT_SEARCH_EXAMPLE } as object })
+  @ApiResponse({ status: 400, description: '1002 tham số không hợp lệ (scope, uuid, limit)' })
+  searchBranchProducts(@Query() query: BranchProductSearchQuery, @CurrentActor() actor: RequestActor) {
+    return this.branchProductSearch.search(query, actor);
   }
 
   @Get('batches')

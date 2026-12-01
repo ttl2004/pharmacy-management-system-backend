@@ -50,3 +50,22 @@ describe('BranchProductSearchRepository.search', () => {
     expect(sqlOf(queryRaw).values).toContain('%50\\%\\_%');
   });
 });
+
+describe('BranchProductSearchRepository.resolve', () => {
+  it('không có mã → không truy vấn', async () => {
+    const { repo, queryRaw } = make();
+    expect(await repo.resolve([], B)).toEqual([]);
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('một câu SQL: mã hàng trước, mã vạch chỉ cho mã chưa khớp', async () => {
+    const { repo, queryRaw } = make();
+    await repo.resolve(['SP1', '893'], B);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = sqlOf(queryRaw).sql;
+    expect(sql).toContain('by_code');
+    expect(sql).toContain('by_barcode');
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM by_code');
+    expect(sql).toContain('"product_units"');
+  });
+});

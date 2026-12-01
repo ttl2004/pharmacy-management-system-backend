@@ -25,6 +25,12 @@ export interface ProductHitRow {
   avgCost: number | null;
 }
 
+export interface ResolveRow extends ProductHitRow {
+  /** Mã người dùng gửi (đã trim) khớp với hàng này. */
+  inputCode: string;
+  matchedBy: 'code' | 'barcode';
+}
+
 interface RawHit {
   id: string;
   code: string;
@@ -121,5 +127,42 @@ export class BranchProductSearchRepository {
       SELECT lp."productId", ROUND(lp."netBase")::float8 AS "cost"
       FROM (${lastPurchaseSql({ branchId: branchId ?? 'ALL', productIds })}) lp`);
     return new Map(rows.map((r) => [r.productId, r.cost]));
+  }
+
+  /**
+   * Khớp từng mã với hàng chưa xoá: MÃ HÀNG trước (không phân biệt hoa thường, trùng thì ưu tiên đúng hoa thường),
+   * mã nào chưa khớp mới thử MÃ VẠCH (hàng, rồi đơn vị bán). Mỗi mã nhiều nhất một hàng; mã không khớp không có dòng.
+   * Gồm cả hàng ngừng kinh doanh (service gắn trạng thái `inactive`).
+   */
+  async resolve(codes: string[], branchId: string | null): Promise<ResolveRow[]> {
+    if (!codes.length) return [];
+    const rows = await this.prisma.$queryRaw<(RawHit & { inputCode: string; matchedBy: 'code' | 'barcode' })[]>(
+      Prisma.sql`
+      WITH keys AS (SELECT k."code" FROM unnest(${codes}::text[]) AS k("code")),
+      by_code AS (
+        SELECT DISTINCT ON (k."code") k."code", p."id", 'code'::text AS "matchedBy"
+        FROM keys k JOIN "products" p ON lower(p."code") = lower(k."code") AND p."isDeleted" = false
+        ORDER BY k."code", (p."code" = k."code") DESC, p."id"),
+      by_barcode AS (
+        SELECT DISTINCT ON (x."code") x."code", x."id", 'barcode'::text AS "matchedBy"
+        FROM (
+          SELECT k."code", p."id", 0 AS "pri"
+          FROM keys k JOIN "products" p ON p."barcode" = k."code" AND p."isDeleted" = false
+          WHERE NOT EXISTS (SELECT 1 FROM by_code c WHERE c."code" = k."code")
+          UNION ALL
+          SELECT k."code", p."id", 1 AS "pri"
+          FROM keys k
+          JOIN "product_units" pu ON pu."barcode" = k."code" AND pu."isDeleted" = false
+          JOIN "products" p ON p."id" = pu."productId" AND p."isDeleted" = false
+          WHERE NOT EXISTS (SELECT 1 FROM by_code c WHERE c."code" = k."code")
+        ) x
+        ORDER BY x."code", x."pri", x."id"),
+      m AS (SELECT * FROM by_code UNION ALL SELECT * FROM by_barcode)
+      SELECT m."code" AS "inputCode", m."matchedBy", ${hitColumns}
+      FROM m
+      JOIN "products" p ON p."id" = m."id"
+      ${hitJoins(branchId)}`,
+    );
+    return rows.map((r) => ({ ...toHit(r), inputCode: r.inputCode, matchedBy: r.matchedBy }));
   }
 }

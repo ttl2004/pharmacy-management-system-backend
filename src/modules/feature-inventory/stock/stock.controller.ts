@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -17,7 +17,12 @@ import {
 import { StockQueryService } from './stock-query.service';
 import { BranchProductListService } from './branch-product-list.service';
 import { BranchProductSearchService } from './branch-product-search.service';
-import { BRANCH_PRODUCT_SEARCH_EXAMPLE, BranchProductSearchQuery } from './dtos/branch-product-search.dto';
+import {
+  BRANCH_PRODUCT_RESOLVE_EXAMPLE,
+  BRANCH_PRODUCT_SEARCH_EXAMPLE,
+  BranchProductSearchQuery,
+  ResolveBranchProductsBody,
+} from './dtos/branch-product-search.dto';
 import { BranchProductListQuery } from './dtos/branch-product-list.query';
 import { BRANCH_PRODUCT_CHAIN_EXAMPLE, BRANCH_PRODUCT_LIST_EXAMPLE } from './dtos/branch-product-list.response';
 
@@ -82,6 +87,26 @@ export class StockController {
   @ApiResponse({ status: 400, description: '1002 tham số không hợp lệ (scope, uuid, limit)' })
   searchBranchProducts(@Query() query: BranchProductSearchQuery, @CurrentActor() actor: RequestActor) {
     return this.branchProductSearch.search(query, actor);
+  }
+
+  @Post('branch-products/resolve')
+  @HttpCode(200)
+  @RequirePermissions('stock:read', 'product:read')
+  @ApiOperation({
+    summary: 'Tra nhiều mã hàng cùng lúc cho nhập Excel phiếu kho',
+    description: [
+      'Mỗi mã (đã cắt khoảng trắng, bỏ trống, bỏ trùng không phân biệt hoa thường) khớp MÃ HÀNG trước, không thấy thì MÃ VẠCH.',
+      '`status`: `found` hợp lệ theo `scope` · `not_found` không có hàng · `inactive` hàng ngừng kinh doanh ·',
+      '`not_in_branch` hàng có ở chuỗi nhưng chi nhánh chưa từng có lô (scope `branch-*`) ·',
+      '`out_of_stock` đã có lô nhưng tồn 0 (chỉ scope `branch-in-stock`). `chain` chỉ cho `found`/`not_found`/`inactive`.',
+      '`drug` có với mọi status trừ `not_found` (để FE quyết định thêm dòng ngoại lệ). `matchedBy` null khi `not_found`.',
+      'Tối đa 2000 mã khác nhau; vượt → 400 (1002).',
+    ].join('\n'),
+  })
+  @ApiOkResponse({ schema: { example: BRANCH_PRODUCT_RESOLVE_EXAMPLE } as object })
+  @ApiResponse({ status: 400, description: '1002 body không hợp lệ hoặc vượt 2000 mã' })
+  resolveBranchProducts(@Body() body: ResolveBranchProductsBody, @CurrentActor() actor: RequestActor) {
+    return this.branchProductSearch.resolve(body, actor);
   }
 
   @Get('batches')

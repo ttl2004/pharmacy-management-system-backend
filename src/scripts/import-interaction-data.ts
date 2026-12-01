@@ -4,14 +4,15 @@ import { createReadStream } from 'fs';
 import { join, resolve } from 'path';
 
 /*
- * import:interaction-data — nạp 4 file CSV tương tác thuốc (DDInter) vào 4 bảng CHỈ ĐỌC trong Postgres.
- * Dùng: npm run import:interaction-data -- <thư-mục-CSV> --yes   (hoặc env INTERACTION_DATA_DIR thay cho thư mục)
+ * import:interaction-data — nạp 5 file CSV tương tác thuốc (DDInter) vào 5 bảng CHỈ ĐỌC trong Postgres.
+ * Dùng: npm run import:interaction-data -- --yes   (mặc định đọc `data/drug-interactions/`; có thể truyền
+ * <thư-mục-CSV> hoặc env INTERACTION_DATA_DIR để đổi). Chạy tay, không tự chạy khi khởi động.
  * - Không có `--yes` thì chỉ in DB đích (host + tên DB) rồi dừng, không ghi gì.
- * - Cả 4 bảng được thay trong MỘT transaction (DELETE rồi createMany theo lô): lỗi giữa chừng thì cả 4 giữ nguyên
+ * - Cả 5 bảng được thay trong MỘT transaction (DELETE rồi createMany theo lô): lỗi giữa chừng thì cả 5 giữ nguyên
  *   bản cũ, người đọc không bao giờ thấy dữ liệu nạp dở hoặc lẫn hai phiên bản.
- * - Không dùng TRUNCATE (khoá độc quyền chặn người đọc). Chạy lại an toàn. Chỉ đụng đúng 4 bảng này.
- * - Sau khi commit chạy ANALYZE 4 bảng để planner có thống kê mới. DELETE để lại dòng chết: nạp lại nhiều lần thì
- *   nên `VACUUM (ANALYZE)` 4 bảng lúc vắng người (autovacuum cũng sẽ dọn dần).
+ * - Không dùng TRUNCATE (khoá độc quyền chặn người đọc). Chạy lại an toàn. Chỉ đụng đúng 5 bảng này; ghi chú quản trị (`interaction_notes`) KHÔNG bị đụng.
+ * - Sau khi commit chạy ANALYZE 5 bảng để planner có thống kê mới. DELETE để lại dòng chết: nạp lại nhiều lần thì
+ *   nên `VACUUM (ANALYZE)` 5 bảng lúc vắng người (autovacuum cũng sẽ dọn dần).
  */
 
 const TX_TIMEOUT_MS = 30 * 60 * 1000;
@@ -173,7 +174,7 @@ function required<T>(value: T | null, column: string): T {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Định nghĩa 4 bảng
+// Định nghĩa 5 bảng
 // ---------------------------------------------------------------------------------------------
 
 type Row = Record<string, string>;
@@ -190,6 +191,21 @@ interface TableSpec {
 }
 
 export const TABLES: TableSpec[] = [
+  {
+    file: 'ddinter_drug_list.csv',
+    table: 'ddinter_drugs',
+    headers: ['DDInterID', 'Drug'],
+    columnCount: 2,
+    clear: (tx) => tx.ddinterDrug.deleteMany(),
+    insert: async (tx, rows) => {
+      await tx.ddinterDrug.createMany({
+        data: rows.map((r) => ({
+          ddinterId: required(toKey(r.DDInterID), 'DDInterID'),
+          name: required(toText(r.Drug), 'Drug'),
+        })),
+      });
+    },
+  },
   {
     file: 'ddinter_interactions_final.csv',
     table: 'ddinter_interactions_final',
@@ -330,7 +346,7 @@ export function rowToObject(headers: string[], cells: string[], lineNo: number):
   return obj;
 }
 
-/** Đọc header (dòng đầu) của file và kiểm tra đủ cột bắt buộc — làm cho cả 4 file trước khi đụng DB. */
+/** Đọc header (dòng đầu) của file và kiểm tra đủ cột bắt buộc — làm cho cả 5 file trước khi đụng DB. */
 async function checkHeaders(path: string, spec: TableSpec): Promise<void> {
   let header: string[] | null = null;
   const stream = createReadStream(path, { encoding: 'utf8', highWaterMark: 64 * 1024 });
@@ -381,18 +397,16 @@ export interface ImportArgs {
   confirmed: boolean;
 }
 
-/** Thư mục CSV: tham số dòng lệnh hoặc INTERACTION_DATA_DIR (bắt buộc một trong hai). `--yes` mới được ghi. */
+/** Thư mục CSV mặc định (tính từ thư mục chạy lệnh = gốc repo BE). */
+export const DEFAULT_DATA_DIR = 'data/drug-interactions';
+
+/** Thư mục CSV: tham số dòng lệnh, hoặc INTERACTION_DATA_DIR, hoặc mặc định. `--yes` mới được ghi. */
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): ImportArgs {
   const positional = argv.filter((arg) => !arg.startsWith('--'));
   const unknown = argv.filter((arg) => arg.startsWith('--') && arg !== '--yes');
   if (unknown.length) throw new Error(`Tham số không hỗ trợ: ${unknown.join(' ')}`);
   if (positional.length > 1) throw new Error('Chỉ nhận một thư mục CSV');
-  const dir = positional[0] ?? env.INTERACTION_DATA_DIR;
-  if (!dir) {
-    throw new Error(
-      'Thiếu thư mục CSV: npm run import:interaction-data -- <thư-mục-CSV> --yes (hoặc đặt INTERACTION_DATA_DIR)',
-    );
-  }
+  const dir = positional[0] ?? env.INTERACTION_DATA_DIR ?? DEFAULT_DATA_DIR;
   return { dir: resolve(dir), confirmed: argv.includes('--yes') };
 }
 
@@ -419,7 +433,7 @@ async function main(): Promise<void> {
   const startedAll = Date.now();
   const prisma = new PrismaClient();
   try {
-    // MỘT transaction cho cả 4 bảng: lỗi dữ liệu ở bảng nào thì cả 4 cùng giữ bản cũ.
+    // MỘT transaction cho cả 5 bảng: lỗi dữ liệu ở bảng nào thì cả 5 cùng giữ bản cũ.
     await prisma.$transaction(
       async (tx) => {
         for (const spec of TABLES) {
@@ -433,10 +447,10 @@ async function main(): Promise<void> {
       },
       { timeout: TX_TIMEOUT_MS, maxWait: 60_000 },
     );
-    console.log('Đã commit cả 4 bảng.');
+    console.log('Đã commit cả 5 bảng.');
     // Tên bảng là hằng số trong TABLES, không phải dữ liệu nhập.
     for (const spec of TABLES) await prisma.$executeRawUnsafe(`ANALYZE "${spec.table}"`);
-    console.log('Đã ANALYZE 4 bảng. Nạp lại nhiều lần thì nên VACUUM (ANALYZE) 4 bảng này lúc vắng người.');
+    console.log('Đã ANALYZE 5 bảng. Nạp lại nhiều lần thì nên VACUUM (ANALYZE) 5 bảng này lúc vắng người.');
   } finally {
     await prisma.$disconnect();
   }

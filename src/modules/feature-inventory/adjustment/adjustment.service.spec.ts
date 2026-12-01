@@ -1,3 +1,4 @@
+import { addDaysToDateOnly, todayInVietnam } from 'src/common/utils/date-only.util';
 import { AdjustmentType, BatchStatus, ReceiptStatus, RecordStatus } from '@prisma/client';
 import { AuthRole } from 'src/common/types/common.enum';
 import { ErrorCode } from 'src/common/types/error-code';
@@ -551,6 +552,20 @@ describe('AdjustmentService — chặn xuất dùng nội bộ lô hết hạn (
       message: 'Lô L1 đã hết hạn, không xuất dùng được',
     });
     expect(ledger.apply).not.toHaveBeenCalled();
+  });
+
+  it('xuất dùng lô có HSD = hôm nay → LOT_EXPIRED (hạn hôm nay là hết hạn)', async () => {
+    const today = new Date(`${todayInVietnam(new Date())}T00:00:00.000Z`);
+    const { run, ledger } = confirmWith(AdjustmentType.OTHER, today);
+    await expect(run()).rejects.toMatchObject({ errorCode: ErrorCode.LOT_EXPIRED });
+    expect(ledger.apply).not.toHaveBeenCalled();
+  });
+
+  it('xuất dùng lô có HSD = ngày mai → được', async () => {
+    const tomorrow = new Date(`${addDaysToDateOnly(todayInVietnam(new Date()), 1)}T00:00:00.000Z`);
+    const { run, ledger } = confirmWith(AdjustmentType.OTHER, tomorrow);
+    await run();
+    expect(ledger.apply).toHaveBeenCalled();
   });
 
   it('xuất dùng lô còn hạn → ghi sổ bình thường', async () => {

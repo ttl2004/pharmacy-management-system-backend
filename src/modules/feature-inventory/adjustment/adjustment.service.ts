@@ -477,11 +477,12 @@ export class AdjustmentService {
         const batch = batchById.get(item.batchId);
         if (!batch) throw new Error(`Lô ${item.batchId} của phiếu điều chỉnh không còn tồn tại`);
         // Xuất dùng nội bộ (OTHER, dòng trừ tồn) không được lấy lô đã hết hạn; xuất huỷ/trả NCC thì được (chính là
-        // đường xử lý hàng hết hạn). Hạn 9999 ("không hạn") luôn còn hạn.
+        // đường xử lý hàng hết hạn). Hạn = hôm nay đã là hết hạn (cùng luật `expiryDate <= hôm nay` của tồn kho/bán hàng).
+        // Hạn 9999 ("không hạn") luôn còn hạn.
         if (
           head.type === AdjustmentType.OTHER &&
           item.quantity < 0 &&
-          daysBetweenDateOnly(today, toDateOnlyString(batch.expiryDate)) < 0
+          daysBetweenDateOnly(today, toDateOnlyString(batch.expiryDate)) <= 0
         ) {
           throw new ErrorException({
             code: ErrorCode.LOT_EXPIRED,

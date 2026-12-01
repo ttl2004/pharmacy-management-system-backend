@@ -14,6 +14,18 @@ export type SystemSettingSeed = {
  */
 export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
   {
+    key: 'ocr.upload.max_images',
+    value: 20,
+    type: 'integer',
+    metadata: { description: 'Số ảnh tờ HDSD tối đa mỗi lần tải' },
+  },
+  {
+    key: 'ocr.upload.max_image_mb',
+    value: 5,
+    type: 'integer',
+    metadata: { description: 'Dung lượng tối đa mỗi ảnh tờ HDSD', unit: 'MiB' },
+  },
+  {
     key: 'ocr.engine',
     value: 'vision',
     type: 'string',

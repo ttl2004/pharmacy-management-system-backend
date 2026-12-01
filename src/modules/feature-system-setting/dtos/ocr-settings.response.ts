@@ -45,6 +45,22 @@ export class OcrImageSettingsResponse {
   quality: number | null;
 }
 
+export class OcrUploadSettingsResponse {
+  @ApiProperty({ type: Number, nullable: true, example: 20 })
+  maxImages: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 5, description: 'Dung lượng mỗi ảnh (MiB)' })
+  maxImageMb: number | null;
+}
+
+export class OcrUploadLimitsResponse {
+  @ApiProperty({ type: Number, minimum: 1, example: 20 })
+  maxImages: number;
+
+  @ApiProperty({ type: Number, minimum: 1, example: 5, description: 'Dung lượng mỗi ảnh (MiB)' })
+  maxImageMb: number;
+}
+
 export class OcrFeedbackSettingsResponse {
   @ApiProperty({ type: Number, nullable: true, example: 0.9 })
   minorEditThreshold: number | null;
@@ -65,6 +81,9 @@ export class OcrSettingsResponse {
 
   @ApiProperty({ type: OcrImageSettingsResponse })
   image: OcrImageSettingsResponse;
+
+  @ApiProperty({ type: OcrUploadSettingsResponse })
+  upload: OcrUploadSettingsResponse;
 
   @ApiProperty({ type: OcrFeedbackSettingsResponse })
   feedback: OcrFeedbackSettingsResponse;

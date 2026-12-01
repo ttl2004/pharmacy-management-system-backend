@@ -1,0 +1,2 @@
+# File CSV lớn (hàng trăm MB) không đưa vào git; chép tay 5 file vào thư mục này rồi chạy `npm run import:interaction-data -- --yes`.
+*.csv

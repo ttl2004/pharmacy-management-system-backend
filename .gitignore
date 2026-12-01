@@ -80,7 +80,8 @@ yarn.lock
 
 # SQLite database (local dev)
 # Thư mục data/ do ứng dụng tự tạo lúc khởi động, không cần commit.
-/data/
+/data/*
+!/data/drug-interactions/
 /*.db
 /*.sqlite
 /*.sqlite3

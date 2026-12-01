@@ -1687,6 +1687,19 @@ model InteractionNote {
   @@map("interaction_notes")
 }
 
+/// Kênh hỗ trợ cho trang "Góp ý / Báo lỗi" (Zalo/Facebook kỹ thuật viên…). Chỉ lưu nhãn + link; FE tự vẽ mã QR từ link.
+/// Tối đa 6 dòng, link duy nhất; thứ tự hiển thị theo `sortOrder`.
+model SupportLink {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  label     String   @db.VarChar(50)
+  url       String   @unique @db.VarChar(2048)
+  sortOrder Int      @map("sort_order")
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@index([sortOrder])
+  @@map("support_links")
+}
+
 /// Cấu hình chung toàn hệ thống, nhóm theo `group` (đầu tiên: "ocr"). CHECK kiểu giá trị, view và role nằm trong migration SQL.
 model SystemSetting {
   key      String @id

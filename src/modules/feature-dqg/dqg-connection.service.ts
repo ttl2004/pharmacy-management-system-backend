@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DqgAccountKind, DqgAccountStatus, Prisma } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
@@ -54,6 +54,8 @@ function assertSuperAdmin(actor: RequestActor): void {
 /** Kết nối chi nhánh với CSDL Dược: danh sách/trạng thái, kết nối (kèm tồn đầu), ngắt, đổi tài khoản cơ sở chính (chuỗi). */
 @Injectable()
 export class DqgConnectionService {
+  private readonly logger = new Logger(DqgConnectionService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly accounts: DqgAccountService,
@@ -365,26 +367,39 @@ export class DqgConnectionService {
   /** Đăng nhập thử, không lưu, không cache token. Sai thông tin → 1620; lỗi mạng/5xx → lỗi kết nối CSDL Dược. */
   async testChainAccount(dto: TestDqgChainAccountRequest, actor: RequestActor): Promise<{ ok: true }> {
     assertSuperAdmin(actor);
-    let ok = false;
+    let result: 'ok' | 'fail' | 'error' = 'ok';
     try {
       await this.accounts.verifyLogin(dto.username, dto.password);
-      ok = true;
+    } catch (error) {
+      // fail = sai thông tin (1620); error = lỗi mạng/5xx (DRUG_SOURCE_UNAVAILABLE) hoặc lỗi khác.
+      result = error instanceof ErrorException && error.errorCode === ErrorCode.DQG_LOGIN_FAILED ? 'fail' : 'error';
+      throw error;
     } finally {
-      // Ghi cả khi thất bại; chỉ tên che, không ghi mật khẩu. entityId là UUID bắt buộc: dùng id tài khoản chuỗi, chưa có thì id người gọi.
-      const chain = await this.accounts.getChainAccount();
-      const usernameMasked = maskUsername(dto.username);
-      await this.prisma.$transaction((tx) =>
-        this.audit.record(tx, auditActorOf(actor), [
-          {
-            event: 'DQG_ACCOUNT.LOGIN_TESTED',
-            entityType: chain ? 'dqg_accounts' : 'users',
-            entityId: chain?.id ?? actor.user.userId,
-            entityLabel: usernameMasked,
-            branchIds: [],
-            after: { usernameMasked, result: ok ? 'ok' : 'fail' },
-          },
-        ]),
-      );
+      // Ghi cả khi thất bại; chỉ tên che, không ghi mật khẩu. Lỗi ghi nhật ký không được thay lỗi gốc của lần kiểm tra.
+      try {
+        // entityId là UUID bắt buộc: dùng id tài khoản chuỗi, chưa có thì id người gọi.
+        const chain = await this.accounts.getChainAccount();
+        const currentUsername = chain ? await this.accounts.getChainUsername() : null;
+        const usernameMasked = maskUsername(dto.username);
+        await this.prisma.$transaction((tx) =>
+          this.audit.record(tx, auditActorOf(actor), [
+            {
+              event: 'DQG_ACCOUNT.LOGIN_TESTED',
+              entityType: chain ? 'dqg_accounts' : 'users',
+              entityId: chain?.id ?? actor.user.userId,
+              entityLabel: usernameMasked,
+              branchIds: [],
+              after: {
+                usernameMasked,
+                result,
+                matchesCurrent: currentUsername !== null && dto.username === currentUsername,
+              },
+            },
+          ]),
+        );
+      } catch (auditError) {
+        this.logger.warn(`Không ghi được nhật ký kiểm tra đăng nhập CSDL Dược: ${(auditError as Error).message}`);
+      }
     }
     return { ok: true };
   }

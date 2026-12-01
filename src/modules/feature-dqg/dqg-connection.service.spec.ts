@@ -1,4 +1,5 @@
 import { AuthRole } from 'src/common/types/common.enum';
+import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { CsdlDuocLoginError } from 'src/providers/csdl-duoc/csdl-duoc-http.client';
 import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
@@ -209,7 +210,54 @@ describe('DqgConnectionService.testChainAccount() audit', () => {
     await expect(
       bad.service.testChainAccount({ username: '0865701903', password: 'secret' }, actorOf(AuthRole.SUPER_ADMIN)),
     ).rejects.toThrow('x');
-    expect(firstEntry(bad.audit.record).after).toMatchObject({ result: 'fail' });
+    expect(firstEntry(bad.audit.record).after).toMatchObject({ result: 'error' });
+  });
+
+  it('result: sai thông tin → fail; lỗi kết nối → error; không ghi tên đầy đủ', async () => {
+    const run = async (err: unknown) => {
+      const t = build();
+      t.accounts.verifyLogin.mockRejectedValue(err);
+      await expect(
+        t.service.testChainAccount({ username: '0865701903', password: 'p' }, actorOf(AuthRole.SUPER_ADMIN)),
+      ).rejects.toBe(err);
+      return firstEntry(t.audit.record).after;
+    };
+    expect(await run(new ErrorException({ code: ErrorCode.DQG_LOGIN_FAILED, message: 'sai' }))).toMatchObject({
+      result: 'fail',
+    });
+    expect(await run(new ErrorException({ code: ErrorCode.DRUG_SOURCE_UNAVAILABLE, message: 'mạng' }))).toMatchObject({
+      result: 'error',
+    });
+  });
+
+  it('matchesCurrent: trùng tài khoản chuỗi hiện tại → true; khác hoặc chưa có tài khoản → false', async () => {
+    const same = build();
+    await same.service.testChainAccount({ username: '0865701903', password: 'p' }, actorOf(AuthRole.SUPER_ADMIN));
+    expect(firstEntry(same.audit.record).after).toMatchObject({ matchesCurrent: true });
+
+    const other = build();
+    await other.service.testChainAccount({ username: '0900000000', password: 'p' }, actorOf(AuthRole.SUPER_ADMIN));
+    expect(firstEntry(other.audit.record).after).toMatchObject({ matchesCurrent: false });
+
+    const none = build({ chain: null });
+    await none.service.testChainAccount({ username: '0865701903', password: 'p' }, actorOf(AuthRole.SUPER_ADMIN));
+    expect(firstEntry(none.audit.record).after).toMatchObject({ matchesCurrent: false });
+    expect(JSON.stringify(same.audit.record.mock.calls)).not.toContain('0865701903');
+  });
+
+  it('ghi nhật ký lỗi không che lỗi gốc, cũng không làm thành công thành lỗi', async () => {
+    const bad = build();
+    bad.accounts.verifyLogin.mockRejectedValue(new Error('gốc'));
+    bad.audit.record.mockRejectedValue(new Error('audit hỏng'));
+    await expect(
+      bad.service.testChainAccount({ username: 'a', password: 'b' }, actorOf(AuthRole.SUPER_ADMIN)),
+    ).rejects.toThrow('gốc');
+
+    const ok = build();
+    ok.audit.record.mockRejectedValue(new Error('audit hỏng'));
+    await expect(
+      ok.service.testChainAccount({ username: 'a', password: 'b' }, actorOf(AuthRole.SUPER_ADMIN)),
+    ).resolves.toEqual({ ok: true });
   });
 });
 

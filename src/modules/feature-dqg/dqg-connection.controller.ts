@@ -43,6 +43,10 @@ export class DqgConnectionController {
   // Khai báo trước `connections/:branchId` cho rõ thứ tự (khác method nên không đụng nhau).
   @RequirePermissions('dqg:connect')
   @Put('connections/chain-account')
+  // Mỗi lần lưu gọi verifyLogin lên CSDL Dược: tối đa 10 lần/phút theo người dùng (guard đứng sau AuthzGuard của class).
+  @UseGuards(UserThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiResponse({ status: 429, description: 'Lưu tài khoản chuỗi quá 10 lần/phút' })
   @ApiOperation({
     description:
       'Đặt / đổi tài khoản cơ sở chính (chỉ SUPER_ADMIN): chưa có thì tạo mới; đã có thì theo `mode`: `password` (khác tên hiện tại → 1629) hoặc `switch` (trùng tên = đổi mật khẩu). Đăng nhập thử lỗi → 1620. Trùng tên tài khoản khác → 1621. Khác tên đăng nhập mà còn phiếu ' +

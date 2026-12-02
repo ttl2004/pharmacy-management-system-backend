@@ -2126,6 +2126,7 @@ model Customer {
   addresses            CustomerAddress[]
   orders               Order[]
   healthRecords        HealthRecord[]
+  healthSummary        CustomerHealthSummary?
 
   @@index([status])
   @@map("customers")
@@ -2202,6 +2203,21 @@ model HealthRecord {
   @@index([customerId, createdAt])
   @@index([orderId])
   @@map("health_records")
+}
+
+/// Bản tóm tắt sức khỏe do AI tạo cho khách (một dòng mỗi khách, dùng chung toàn chuỗi). Dữ liệu dẫn xuất: chỉ là cache.
+/// `sourceHash` là sha256 của tập bản bệnh sử + dòng đơn nguồn; đổi hash thì tạo lại. Xoá khách thì xoá cache theo.
+model CustomerHealthSummary {
+  customerId  String   @id @db.Uuid
+  /// Kết quả đã kiểm tra: { subjects: [...] }, mỗi ý kèm nguồn { kind, id, date }.
+  content     Json
+  sourceHash  String   @db.VarChar(64)
+  model       String   @db.VarChar(100)
+  generatedAt DateTime @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@map("customer_health_summaries")
 }
 
 /// Địa chỉ nhận hàng của khách (tab "Địa chỉ nhận hàng"), khớp contract FE customer-address.ts.

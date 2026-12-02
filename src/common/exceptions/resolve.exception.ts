@@ -66,20 +66,20 @@ export class ResolveExceptionFilter implements ExceptionFilter {
     } else if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
       const body = exception.getResponse();
-      const parsed =
+      const payload =
         typeof body === 'object'
           ? (body as { code?: unknown; message?: string | string[]; details?: unknown })
           : undefined;
-      message = Array.isArray(parsed?.message) ? parsed.message.join('; ') : (parsed?.message ?? exception.message);
+      message = Array.isArray(payload?.message) ? payload.message.join('; ') : (payload?.message ?? exception.message);
       errorCode = this.getErrorCodeFromHttpException(exception);
       // Exception tự mang mã lỗi riêng (ví dụ authError) thì mã đó thắng mã suy ra từ loại HTTP.
-      if (typeof parsed?.code === 'number') {
-        code = parsed.code as ErrorCode;
+      if (typeof payload?.code === 'number') {
+        code = payload.code as ErrorCode;
         errorCode = code;
-        // Chỉ exception tự mang mã lỗi mới được kèm `details` (vd. lý do thu hồi phiên của SESSION_REVOKED).
-        if (parsed.details && typeof parsed.details === 'object' && !Array.isArray(parsed.details)) {
-          details = parsed.details as Record<string, unknown>;
-        }
+      }
+      // Lỗi HTTP (409...) có thể kèm `details` cho FE, như ErrorException (vd. khách đã có khi tạo trùng SĐT).
+      if (payload?.details && typeof payload.details === 'object') {
+        details = payload.details as Record<string, unknown>;
       }
       if (statusCode === 429) {
         errorCode = ErrorCode.HTTP_TOO_MANY_REQUESTS;

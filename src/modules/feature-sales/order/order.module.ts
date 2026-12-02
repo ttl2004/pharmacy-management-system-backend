@@ -7,6 +7,7 @@ import { ReportModule } from '../../feature-report/report.module';
 import { SafetyModule } from '../../feature-safety/safety.module';
 import { SalesCoreModule } from '../core/sales-core.module';
 import { OrderExpiryJob } from './order-expiry.job';
+import { OrderCustomerService } from './order-customer.service';
 import { OrderVoidAndPreviewService } from './order-void-and-preview.service';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
@@ -32,6 +33,7 @@ import { PosProductRepository } from './repositories/pos-product.repository';
     PosProductRepository,
     OrderExpiryJob,
     OrderVoidAndPreviewService,
+    OrderCustomerService,
   ],
 })
 export class OrderModule {}

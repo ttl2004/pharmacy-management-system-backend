@@ -1,3 +1,6 @@
+// Nạp type augmentation của @fastify/multipart (isMultipart, files trên FastifyRequest).
+// ts-node (script seed) chỉ biên dịch file được import nên không thấy augmentation từ main.ts.
+import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';

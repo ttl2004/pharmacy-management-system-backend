@@ -9,6 +9,7 @@ import { BranchModule } from './modules/feature-branch/branch.module';
 import { EndOfDayReportModule } from './modules/feature-report/end-of-day/end-of-day-report.module';
 import { CatalogModule } from './modules/feature-catalog/catalog.module';
 import { StorefrontModule } from './modules/feature-storefront/storefront.module';
+import { CustomerRootModule } from './modules/feature-customer/customer-root.module';
 import { InventoryModule } from './modules/feature-inventory/inventory.module';
 import { StaffReportModule } from './modules/feature-report/staff/staff-report.module';
 import { SalesModule } from './modules/feature-sales/sales.module';
@@ -46,6 +47,7 @@ import { DqgConnectionModule } from './modules/feature-dqg/dqg-connection.module
     CatalogModule,
     StorefrontModule,
     InventoryModule,
+    CustomerRootModule,
     StaffReportModule,
     SalesModule,
     ReportModule,

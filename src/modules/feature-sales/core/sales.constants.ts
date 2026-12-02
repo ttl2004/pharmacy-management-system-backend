@@ -21,6 +21,4 @@ export const EXPIRY_BATCH_SIZE = 50;
 /** Tên bảng ghi vào `audit_logs.entityType`. */
 export const SALES_AUDIT_ENTITY = {
   ORDER: 'orders',
-  /** Hồ sơ khách do hệ thống tạo khi bán tại quầy. */
-  USER: 'users',
 } as const;

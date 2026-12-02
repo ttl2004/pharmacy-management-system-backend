@@ -7,7 +7,6 @@ import {
   RecordStatus,
   StockRefType,
   TransactionStatus,
-  UserStatus,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -48,7 +47,11 @@ import {
   ReplaceOrderItemsRequest,
 } from './dtos/order.request';
 import { SalesRollupRepository } from '../../feature-report/sales-rollup.repository';
-import { OrderDetail, OrderHead, OrderRepository, WalkInCustomer } from './repositories/order.repository';
+import { OrderDetail, OrderHead, OrderRepository, PosCustomer } from './repositories/order.repository';
+import { assertCanDeclareHealth, saveOrderHealthRecords } from './order-health-records';
+import { resolvePosCustomer } from './order-pos-customer';
+import { linkCustomerToBranch } from 'src/modules/feature-customer/core/customer-branch-link';
+import { CUSTOMER_AUDIT_ENTITY } from 'src/modules/feature-customer/core/customer.constants';
 import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { SaleSafetyGate } from '../../feature-safety/sale-safety.gate';
 import type { StoredInteractionApproval } from '../../feature-safety/safety.types';
@@ -75,7 +78,7 @@ function prescriptionData(prescription: PrescriptionRequest | undefined) {
  * Phần chung của mọi dòng nhật ký đơn: nhãn + từ khoá = mã đơn (D8), phạm vi = chi nhánh đơn. Không bao giờ đưa tên
  * hay SĐT khách vào nhãn/từ khoá.
  */
-function orderAudit(order: { id: string; code: string; branchId: string }) {
+export function orderAudit(order: { id: string; code: string; branchId: string }) {
   return {
     entityType: SALES_AUDIT_ENTITY.ORDER,
     entityId: order.id,
@@ -169,7 +172,7 @@ export class OrderService {
       conditions.push({
         OR: [
           { code: { contains: keyword, mode: 'insensitive' } },
-          { customer: { phoneNumber: { contains: keyword } } },
+          { customer: { phone: { contains: keyword } } },
         ],
       });
     }
@@ -187,6 +190,9 @@ export class OrderService {
   async createPos(dto: CreatePosOrderRequest, actor: RequestActor): Promise<OrderDetail> {
     const branchId = resolveWriteBranch(resolveBranchScope(actor.user), dto.branchId);
     const actorId = actor.user.userId;
+    const healthRecords = dto.healthRecords ?? [];
+    // Khai bệnh sử kèm đơn cần quyền riêng - kiểm trước khi mở transaction.
+    if (healthRecords.length > 0) await assertCanDeclareHealth(this.permissions, actor);
 
     return this.transactions.run(async (ctx) => {
       const { tx } = ctx;
@@ -199,8 +205,10 @@ export class OrderService {
         );
       }
       const customer = dto.customerPhone
-        ? await this.walkInCustomerOf(tx, dto.customerPhone, dto.customerName, actorId)
+        ? await this.posCustomerOf(tx, dto.customerPhone, dto.customerName, actorId)
         : null;
+      // Chi nhánh thấy khách kể từ lúc lập đơn (kể cả đơn sau này bị huỷ) - cùng transaction với đơn.
+      if (customer) await linkCustomerToBranch(tx, customer.id, branchId);
       // Bảng giá không dùng được (hết hạn, sai chi nhánh/người bán...) -> 1802, KHÔNG im lặng về giá chung.
       const book = dto.priceBookId ? await this.priceBooks.getUsableBook(dto.priceBookId, branchId, actorId) : null;
       const lines = buildOrderLines(
@@ -236,6 +244,18 @@ export class OrderService {
         createdBy: actorId,
       });
       await this.saveLines(ctx, { orderId: id, branchId, actorId }, lines);
+      // Bệnh sử khai kèm đơn: cùng transaction, đồng ý + bản ghi + nhật ký cùng thành công hoặc cùng rollback.
+      const healthEntries =
+        healthRecords.length > 0
+          ? await saveOrderHealthRecords(tx, {
+              orderId: id,
+              branchId,
+              customerId: customer?.id ?? null,
+              records: healthRecords,
+              consent: dto.healthConsent,
+              actor,
+            })
+          : [];
 
       const order = { id, code, branchId };
       const entries: AuditEntry[] = [
@@ -255,12 +275,12 @@ export class OrderService {
           },
         },
       ];
-      entries.push(...overrideEntries(order, approval));
+      entries.push(...overrideEntries(order, approval), ...healthEntries);
       // Hồ sơ khách do hệ thống tạo cũng phải có dấu vết: ai tạo, ở quầy nào. SĐT che, không ghi tên (PII).
       if (customer?.created) {
         entries.push({
           event: 'CUSTOMER.CREATED',
-          entityType: SALES_AUDIT_ENTITY.USER,
+          entityType: CUSTOMER_AUDIT_ENTITY.CUSTOMER,
           entityId: customer.id,
           branchIds: [branchId],
           searchTerms: [code],
@@ -537,6 +557,7 @@ export class OrderService {
       baseQuantity: line.baseQuantity,
       unitPrice: line.unitPrice,
       totalPrice: line.totalPrice,
+      forWhom: line.forWhom,
       createdBy: target.actorId,
     }));
     await this.orders.createItems(ctx.tx, rows);
@@ -594,24 +615,16 @@ export class OrderService {
   }
 
   /**
-   * Người mua tại quầy (S9): có hồ sơ khách thì gắn, chưa có thì hệ thống tạo. SĐT thuộc nhân viên hoặc tài khoản đã
-   * khoá/xoá → 1602 — không gắn đơn của khách vào tài khoản người khác.
+   * Người mua tại quầy (S9): tìm khách theo SĐT trong pool chung, chưa có thì hệ thống tạo. Khách đã ngừng hoạt động
+   * hoặc đã bị xoá mềm thì không bán được (1602). SĐT trùng nhân viên không còn là vấn đề: `customers` tách khỏi `users`.
    */
-  private async walkInCustomerOf(
+  private async posCustomerOf(
     tx: Prisma.TransactionClient,
-    phoneNumber: string,
+    phone: string,
     name: string | undefined,
     actorId: string,
-  ): Promise<WalkInCustomer> {
-    const customer = await this.orders.upsertWalkInCustomer(tx, {
-      phoneNumber,
-      fullName: name ?? `Khách ${phoneNumber}`,
-      actorId,
-    });
-    if (!customer.isCustomer || customer.isDeleted || customer.status !== UserStatus.ACTIVE) {
-      throw invalidReference('số điện thoại này thuộc nhân viên hoặc tài khoản đã khoá — không gắn được làm khách mua');
-    }
-    return customer;
+  ): Promise<PosCustomer> {
+    return resolvePosCustomer(this.orders, tx, { phone, name, actorId });
   }
 
   private unitIdsOf(dto: { items: { productUnitId: string }[] }): string[] {

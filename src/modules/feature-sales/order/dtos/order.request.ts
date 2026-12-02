@@ -5,6 +5,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -23,7 +24,9 @@ import { VIETNAM_PHONE_PATTERN } from 'src/common/utils/phone.util';
 import { toVietnamPhone } from 'src/common/utils/string-transform.util';
 import { IsDateOnly } from 'src/common/validators/is-date-only.validator';
 import { AbstractBaseQuery } from 'src/providers/abstract-base/abstract-base.query';
+import { HEALTH_FOR_WHOM_MAX } from 'src/modules/feature-customer/health-record/health-record.constants';
 import { MAX_LINE_QUANTITY, MAX_MONEY, MAX_ORDER_LINES } from '../../core/sales.constants';
+import { MAX_ORDER_HEALTH_RECORDS, OrderHealthRecordRequest, trimText } from './order-health.request';
 
 /** Một dòng đơn: chỉ đơn vị bán và số lượng. Giá, tên, lô do server tự lấy. */
 export class OrderItemRequest {
@@ -36,6 +39,16 @@ export class OrderItemRequest {
   @Max(MAX_LINE_QUANTITY)
   @ApiProperty({ example: 2 })
   quantity: number;
+
+  @IsOptional()
+  @Transform(trimText)
+  @IsString()
+  @MaxLength(HEALTH_FOR_WHOM_MAX)
+  @ApiPropertyOptional({
+    example: 'Mẹ',
+    description: 'Nhãn "Mua cho" của dòng (tối đa 50 ký tự). Bỏ trống hoặc rỗng = không gắn nhãn (lưu NULL).',
+  })
+  forWhom?: string;
 }
 
 export class PrescriptionRequest {
@@ -118,6 +131,25 @@ export class CreatePosOrderRequest extends OrderLinesRequest {
   @MaxLength(1000)
   @ApiPropertyOptional()
   note?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ORDER_HEALTH_RECORDS)
+  @ValidateNested({ each: true })
+  @Type(() => OrderHealthRecordRequest)
+  @ApiPropertyOptional({
+    type: [OrderHealthRecordRequest],
+    description: 'Bệnh sử khai ngay trong đơn (tối đa 10 bản). Cần quyền `health-record:create` và `healthConsent` khi khách chưa đồng ý.',
+  })
+  healthRecords?: OrderHealthRecordRequest[];
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({
+    description:
+      'Khách đồng ý lưu thông tin sức khỏe. Bắt buộc true khi có `healthRecords` và (đơn khách lẻ hoặc khách chưa từng đồng ý).',
+  })
+  healthConsent?: boolean;
 }
 
 /** Thay TOÀN BỘ dòng đơn (luật S3). `prescription` gửi thì ghi đè, không gửi thì giữ nguyên. */

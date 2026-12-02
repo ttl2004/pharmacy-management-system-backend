@@ -100,6 +100,11 @@ model Branch {
   dqgConnection           BranchDqgConnection?
   dqgSubmissions          DqgSubmission[]
 
+  // Quan hệ ngược của module khách hàng - chỉ để Prisma tạo FK.
+  customerBranches CustomerBranch[]
+  customerGroups   CustomerGroup[]
+  healthRecords    HealthRecord[]
+
   @@map("branches")
 }
 
@@ -124,6 +129,8 @@ model User {
   branch        Branch?        @relation(fields: [branchId], references: [id])
   auth          Auth?
   refreshTokens RefreshToken[]
+  /// Hồ sơ khách hàng gắn với tài khoản (kênh online); không có = tài khoản nhân viên hoặc khách chưa đăng ký.
+  customerProfile Customer? @relation("CustomerUser")
 
   // Quan hệ ngược của các cột người thao tác nhóm kho - chỉ để Prisma tạo FK, không dùng để truy vấn.
   suppliersCreated            Supplier[]            @relation("SupplierCreatedBy")
@@ -169,7 +176,6 @@ model User {
   supplierDebtAdjustmentsCancelled SupplierDebtAdjustment[] @relation("SupplierDebtAdjustmentCancelledBy")
 
   // Quan hệ ngược của nhóm bán hàng - chỉ để Prisma tạo FK.
-  ordersAsCustomer  Order[]     @relation("OrderCustomer")
   ordersAsStaff     Order[]     @relation("OrderStaff")
   ordersCreated     Order[]     @relation("OrderCreatedBy")
   ordersUpdated     Order[]     @relation("OrderUpdatedBy")
@@ -179,6 +185,17 @@ model User {
 
   // Người bán được giới hạn của bảng giá.
   priceBookUsers PriceBookUser[]
+
+  // Quan hệ ngược của module khách hàng - chỉ để Prisma tạo FK, không dùng để truy vấn.
+  customersCreated         Customer[]        @relation("CustomerCreatedBy")
+  customersUpdated         Customer[]        @relation("CustomerUpdatedBy")
+  customersHealthConsented Customer[]        @relation("CustomerHealthConsentBy")
+  customerGroupsCreated    CustomerGroup[]   @relation("CustomerGroupCreatedBy")
+  customerGroupsUpdated    CustomerGroup[]   @relation("CustomerGroupUpdatedBy")
+  customerAddressesCreated CustomerAddress[] @relation("CustomerAddressCreatedBy")
+  customerAddressesUpdated CustomerAddress[] @relation("CustomerAddressUpdatedBy")
+  healthRecordsCreated     HealthRecord[]    @relation("HealthRecordCreatedBy")
+  healthRecordsInvalidated HealthRecord[]    @relation("HealthRecordInvalidatedBy")
 
   @@map("users")
 }
@@ -1431,12 +1448,14 @@ model Order {
 
   priceBook     PriceBook?  @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
   branch        Branch      @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  customer      User?       @relation("OrderCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  customer      Customer?   @relation(fields: [customerId], references: [id], onDelete: Restrict)
   staff         User?       @relation("OrderStaff", fields: [staffId], references: [id], onDelete: Restrict)
   createdByUser User?       @relation("OrderCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
   updatedByUser User?       @relation("OrderUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
   items         OrderItem[]
   payments      Payment[]
+  /// Bệnh sử khai trong đơn (đơn khách lẻ: chưa có customerId, chuyển về khách khi gắn SĐT).
+  healthRecords HealthRecord[]
 
   @@index([branchId, status])
   @@index([branchId, createdAt])
@@ -1468,6 +1487,8 @@ model OrderItem {
   baseQuantity   Int
   unitPrice      Int
   totalPrice     BigInt
+  /// Nhãn "Mua cho" - bản sao lúc bán: thuốc này mua cho ai (chữ tự do, tối đa 50 ký tự, có thể trống).
+  forWhom        String?   @db.VarChar(50)
 
   order         Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
   product       Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -2074,4 +2095,168 @@ model DqgCursor {
   lastId        String?   @db.Uuid
 
   @@map("dqg_cursor")
+}
+
+// ===== Khách hàng (pool chung toàn chuỗi) =====
+
+/// Loại khách như KiotViet: cá nhân hay công ty.
+enum CustomerType {
+  INDIVIDUAL
+  COMPANY
+}
+
+/// Khách hàng dùng chung toàn chuỗi. SĐT duy nhất = khoá tra cứu và chống trùng.
+/// Chi nhánh nào thấy khách do bảng `customer_branches` quyết định. Mã `KH` + 6 số lấy từ sequence `customer_code_seq`.
+model Customer {
+  id              String       @id @default(uuid()) @db.Uuid
+  isDeleted       Boolean      @default(false)
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+  createdBy       String?      @db.Uuid
+  updatedAt       DateTime?    @db.Timestamptz(3)
+  updatedBy       String?      @db.Uuid
+  code            String       @unique @db.VarChar(20)
+  name            String       @db.VarChar(200)
+  phone           String       @unique @db.VarChar(15)
+  email           String?      @db.VarChar(150)
+  birthday        DateTime?    @db.Date
+  gender          Gender?
+  address         String?      @db.Text
+  ward            String?      @db.VarChar(100)
+  province        String?      @db.VarChar(100)
+  type            CustomerType @default(INDIVIDUAL)
+  companyName     String?      @db.VarChar(200)
+  taxCode         String?      @db.VarChar(20)
+  /// CMND/CCCD của khách cá nhân.
+  idNumber        String?      @db.VarChar(20)
+  status          RecordStatus @default(ACTIVE)
+  /// Tài khoản đăng nhập của khách (kênh online); thường để trống.
+  userId          String?      @unique @db.Uuid
+  /// Khách đồng ý lưu thông tin sức khỏe (dùng từ phase 2).
+  healthConsentAt DateTime?    @db.Timestamptz(3)
+  healthConsentBy String?      @db.Uuid
+
+  user                 User?             @relation("CustomerUser", fields: [userId], references: [id], onDelete: Restrict)
+  createdByUser        User?             @relation("CustomerCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updatedByUser        User?             @relation("CustomerUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+  healthConsentByUser  User?             @relation("CustomerHealthConsentBy", fields: [healthConsentBy], references: [id], onDelete: Restrict)
+  branches             CustomerBranch[]
+  addresses            CustomerAddress[]
+  orders               Order[]
+  healthRecords        HealthRecord[]
+  healthSummary        CustomerHealthSummary?
+
+  @@index([status])
+  @@map("customers")
+}
+
+/// Khách xuất hiện ở chi nhánh từ lần đầu chi nhánh đó tạo đơn (hoặc tạo khách) cho khách.
+/// Nhóm khách và ghi chú chung tách riêng theo từng chi nhánh.
+model CustomerBranch {
+  customerId      String    @db.Uuid
+  branchId        String    @db.Uuid
+  firstSeenAt     DateTime  @default(now()) @db.Timestamptz(3)
+  groupId         String?   @db.Uuid
+  note            String?   @db.Text
+  noteUpdatedAt   DateTime? @db.Timestamptz(3)
+  noteUpdatedBy   String?   @db.Uuid
+
+  customer Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  branch   Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  group    CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@id([customerId, branchId])
+  @@index([branchId, firstSeenAt])
+  @@index([groupId])
+  @@map("customer_branches")
+}
+
+/// Nhóm khách, thuộc một chi nhánh; tên duy nhất trong chi nhánh. Chỉ để phân loại và lọc.
+model CustomerGroup {
+  id        String    @id @default(uuid()) @db.Uuid
+  isDeleted Boolean   @default(false)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy String?   @db.Uuid
+  updatedAt DateTime? @db.Timestamptz(3)
+  updatedBy String?   @db.Uuid
+  branchId  String    @db.Uuid
+  name      String    @db.VarChar(100)
+  note      String?   @db.VarChar(500)
+
+  branch        Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdByUser User?            @relation("CustomerGroupCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updatedByUser User?            @relation("CustomerGroupUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+  members       CustomerBranch[]
+
+  @@unique([branchId, name])
+  @@map("customer_groups")
+}
+
+/// Bệnh sử khách khai (chỉ thêm mới): không có cột isDeleted/updated*, không có API sửa hoặc xoá.
+/// Ghi sai thì đánh dấu "không còn đúng" (invalidated*) rồi thêm bản mới. FK customerId/orderId là Restrict
+/// nên khách hoặc đơn đã có bệnh sử thì không xoá cứng được.
+/// customerId trống khi thuộc đơn khách lẻ; khi gắn SĐT vào đơn thì điền customerId cho các bản của đơn.
+/// Giới hạn độ dài (kiểm ở tầng ứng dụng): forWhom tối đa 50, content tối đa 4000, invalidReason tối đa 300.
+model HealthRecord {
+  id            String    @id @default(uuid()) @db.Uuid
+  customerId    String?   @db.Uuid
+  orderId       String?   @db.Uuid
+  /// Chi nhánh khai báo (bản của chi nhánh khác vẫn xem được, ghi rõ chi nhánh nào khai).
+  branchId      String    @db.Uuid
+  /// Nhãn "Mua cho" (Bản thân, Mẹ, Con...), chữ tự do.
+  forWhom       String    @db.VarChar(50)
+  content       String    @db.Text
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy     String?   @db.Uuid
+  invalidatedAt DateTime? @db.Timestamptz(3)
+  invalidatedBy String?   @db.Uuid
+  invalidReason String?   @db.VarChar(300)
+
+  customer          Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  order             Order?    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  branch            Branch    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdByUser     User?     @relation("HealthRecordCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  invalidatedByUser User?     @relation("HealthRecordInvalidatedBy", fields: [invalidatedBy], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@index([orderId])
+  @@map("health_records")
+}
+
+/// Bản tóm tắt sức khỏe do AI tạo cho khách (một dòng mỗi khách, dùng chung toàn chuỗi). Dữ liệu dẫn xuất: chỉ là cache.
+/// `sourceHash` là sha256 của tập bản bệnh sử + dòng đơn nguồn; đổi hash thì tạo lại. Xoá khách thì xoá cache theo.
+model CustomerHealthSummary {
+  customerId  String   @id @db.Uuid
+  /// Kết quả đã kiểm tra: { subjects: [...] }, mỗi ý kèm nguồn { kind, id, date }.
+  content     Json
+  sourceHash  String   @db.VarChar(64)
+  model       String   @db.VarChar(100)
+  generatedAt DateTime @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@map("customer_health_summaries")
+}
+
+/// Địa chỉ nhận hàng của khách (tab "Địa chỉ nhận hàng"), khớp contract FE customer-address.ts.
+model CustomerAddress {
+  id           String    @id @default(uuid()) @db.Uuid
+  isDeleted    Boolean   @default(false)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy    String?   @db.Uuid
+  updatedAt    DateTime? @db.Timestamptz(3)
+  updatedBy    String?   @db.Uuid
+  customerId   String    @db.Uuid
+  label        String    @default("") @db.VarChar(100)
+  receiverName String    @default("") @db.VarChar(100)
+  phone        String    @default("") @db.VarChar(20)
+  address      String    @db.VarChar(300)
+  province     String    @db.VarChar(100)
+  ward         String    @default("") @db.VarChar(100)
+
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdByUser User?    @relation("CustomerAddressCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updatedByUser User?    @relation("CustomerAddressUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+
+  @@index([customerId])
+  @@map("customer_addresses")
 }

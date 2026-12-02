@@ -3,10 +3,11 @@ import { NestFactory } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { AppModule } from '../app.module';
 import { PrismaService } from '../common/databases/prisma.service';
+import { AI_SYSTEM_SETTING_DEFAULTS } from './system-settings-ai-defaults';
 import { buildDqgSystemSettingDefaults, OCR_SYSTEM_SETTING_DEFAULTS } from './system-settings-ocr-defaults';
 
 /**
- * Chèn các key còn thiếu của các nhóm "ocr", "dqg" bằng MỘT lệnh INSERT ... ON CONFLICT DO NOTHING:
+ * Chèn các key còn thiếu của các nhóm "ocr", "dqg", "ai" bằng MỘT lệnh INSERT ... ON CONFLICT DO NOTHING:
  * nguyên tử, chạy lại hay chạy đồng thời đều không ghi đè giá trị người vận hành đã sửa.
  * Không log giá trị (có thể là khóa bí mật).
  */
@@ -19,6 +20,7 @@ async function bootstrap() {
     const groups = [
       { group: 'ocr', defaults: OCR_SYSTEM_SETTING_DEFAULTS },
       { group: 'dqg', defaults: buildDqgSystemSettingDefaults() },
+      { group: 'ai', defaults: AI_SYSTEM_SETTING_DEFAULTS },
     ];
     for (const { group, defaults } of groups) {
       const { count } = await prisma.systemSetting.createMany({

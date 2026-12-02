@@ -6,10 +6,15 @@ import { NOTE_KINDS, type NoteKind } from '../interaction-note-key';
 
 export const PAIR_LEVELS = ['Major', 'Moderate', 'Minor', 'Unknown'] as const;
 export const ITEM_SEVERITIES = ['Major', 'Moderate', 'Minor'] as const;
+/** Bộ lọc của danh sách ánh xạ (dùng chung tham số `level`): đã khớp hoạt chất / chưa khớp / cần xem lại. */
+export const MAPPING_STATUSES = ['MATCHED', 'UNMATCHED', 'REVIEW'] as const;
 
-/** Bộ lọc dùng chung của 4 danh sách. `level` chỉ nhận giá trị hợp lệ của từng danh sách (service kiểm tra). */
+/** Bộ lọc dùng chung của các danh sách. `level` chỉ nhận giá trị hợp lệ của từng danh sách (service kiểm tra). */
 export class InteractionCatalogQuery extends AbstractBaseQuery {
-  @ApiPropertyOptional({ description: 'Mức độ: Major | Moderate | Minor | Unknown (chỉ cặp hoạt chất)' })
+  @ApiPropertyOptional({
+    description:
+      'Mức độ: Major | Moderate | Minor | Unknown (cặp hoạt chất). Danh sách ánh xạ: MATCHED | UNMATCHED | REVIEW.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(20)

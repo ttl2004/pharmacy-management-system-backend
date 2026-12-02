@@ -16,8 +16,8 @@ import {
 import { InteractionCatalogService } from './interaction-catalog.service';
 
 /**
- * Danh mục tương tác thuốc cho màn quản trị: hoạt chất, tương tác hoạt chất–hoạt chất / thức ăn / bệnh (chỉ đọc) và
- * ghi chú của quản trị. Bảng ánh xạ số đăng ký → hoạt chất không có route ở đây.
+ * Danh mục tương tác thuốc cho màn quản trị: hoạt chất, tương tác hoạt chất–hoạt chất / thức ăn / bệnh, ánh xạ thuốc → hoạt chất (chỉ đọc) và
+ * ghi chú của quản trị.
  */
 @Controller('interaction-catalog')
 @ApiTags('Interaction catalog')
@@ -43,6 +43,17 @@ export class InteractionCatalogController {
   })
   pairs(@Query() query: InteractionCatalogQuery) {
     return this.catalog.listPairs(query);
+  }
+
+  @AnyAuthenticated()
+  @Get('mappings')
+  @ApiOperation({
+    description:
+      'Ánh xạ số đăng ký thuốc → hoạt chất DDInter, MỖI THUỐC MỘT DÒNG kèm danh sách hoạt chất. Tìm theo số đăng ký / tên thuốc / hoạt chất; ' +
+      'lọc `level` = MATCHED (khớp đủ) | UNMATCHED (còn hoạt chất chưa khớp) | REVIEW (cần xem lại). Mọi vai trò đã đăng nhập đều xem được.',
+  })
+  mappings(@Query() query: InteractionCatalogQuery) {
+    return this.catalog.listMappings(query);
   }
 
   @AnyAuthenticated()
@@ -92,7 +103,8 @@ export class InteractionCatalogController {
   @HttpCode(200)
   @ApiResponse({ status: 400, description: 'RECORD_NOT_FOUND (1600), INTERACTION_NOTE_CONFLICT (1807)' })
   @ApiOperation({
-    description: 'Xoá một ghi chú mất liên kết; `expectedVersion` là phiên bản đang xem. Ghi chú còn dòng nguồn → 1002.',
+    description:
+      'Xoá một ghi chú mất liên kết; `expectedVersion` là phiên bản đang xem. Ghi chú còn dòng nguồn → 1002.',
   })
   async deleteOrphan(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: DeleteOrphanNoteQuery) {
     await this.catalog.deleteOrphanNote(id, query.expectedVersion);

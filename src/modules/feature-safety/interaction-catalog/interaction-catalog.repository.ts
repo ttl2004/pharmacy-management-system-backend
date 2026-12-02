@@ -46,6 +46,21 @@ export interface FoodItem {
   dup: number;
 }
 
+export interface MappingIngredient {
+  order: number;
+  name: string | null;
+  ddinterId: string | null;
+  ddinterDrug: string | null;
+  needsReview: boolean;
+}
+
+/** Một thuốc (số đăng ký) cùng toàn bộ hoạt chất của nó, theo thứ tự trong nguồn. */
+export interface MappingItem {
+  registrationNumber: string;
+  drugName: string;
+  ingredients: MappingIngredient[];
+}
+
 export interface Paging {
   page: number;
   limit: number;
@@ -61,7 +76,7 @@ export interface PageRows<T> {
 type ItemTable = 'drug_disease_interactions' | 'drug_food_interactions';
 
 /**
- * Đọc 4 bảng danh mục tương tác (chỉ đọc). Danh sách phân trang ở DB (LIMIT/OFFSET) — bảng cặp có 235 nghìn dòng nên
+ * Đọc các bảng danh mục tương tác và bảng ánh xạ (chỉ đọc). Danh sách phân trang ở DB (LIMIT/OFFSET) — bảng cặp có 235 nghìn dòng nên
  * không bao giờ kéo cả bảng về. Thuốc–bệnh / thuốc–thức ăn dùng `row_number()` trên TOÀN nhóm trùng để ra `dup`
  * ổn định, rồi mới lọc/phân trang.
  */
@@ -114,6 +129,50 @@ export class InteractionCatalogRepository {
     return { rows, total };
   }
 
+  /**
+   * Ánh xạ số đăng ký thuốc → hoạt chất DDInter, GỘP MỖI THUỐC MỘT DÒNG (54 nghìn thuốc / 87 nghìn dòng nguồn; chỉ đọc, POS
+   * vẫn tra bảng này như cũ). Tìm khớp nếu số đăng ký / tên thuốc / BẤT KỲ hoạt chất nào khớp; trạng thái tính trên TẤT CẢ
+   * hoạt chất của thuốc: MATCHED = hoạt chất nào cũng đã có mã DDInter, UNMATCHED = còn ít nhất một hoạt chất chưa khớp,
+   * REVIEW = có hoạt chất cần xem lại. Phân trang theo thuốc: chọn trang số đăng ký trước, rồi mới lấy hoạt chất của chúng.
+   */
+  async listMappings({ page, limit, search, level }: Paging): Promise<PageRows<MappingItem>> {
+    const like = search ? containsPattern(search) : null;
+    const where = like
+      ? Prisma.sql`WHERE registration_number IN (
+          SELECT registration_number FROM national_drug_ddinter_mapping
+          WHERE registration_number ILIKE ${like} OR drug_name ILIKE ${like} OR ingredient_name ILIKE ${like})`
+      : Prisma.empty;
+    const having =
+      level === 'MATCHED'
+        ? Prisma.sql`HAVING NOT bool_or(ddinter_id IS NULL)`
+        : level === 'UNMATCHED'
+          ? Prisma.sql`HAVING bool_or(ddinter_id IS NULL)`
+          : level === 'REVIEW'
+            ? Prisma.sql`HAVING bool_or(needs_review)`
+            : Prisma.empty;
+    const [rows, countRows] = await Promise.all([
+      this.prisma.$queryRaw<MappingSqlRow[]>(Prisma.sql`
+        WITH page AS (
+          SELECT registration_number FROM national_drug_ddinter_mapping
+          ${where}
+          GROUP BY registration_number
+          ${having}
+          ORDER BY registration_number
+          LIMIT ${limit} OFFSET ${(page - 1) * limit}
+        )
+        SELECT m.registration_number, m.ingredient_order, m.drug_name, m.ingredient_name,
+               m.ddinter_id, m.ddinter_drug, m.needs_review
+        FROM national_drug_ddinter_mapping m
+        JOIN page p ON p.registration_number = m.registration_number
+        ORDER BY m.registration_number, m.ingredient_order`),
+      this.prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
+        SELECT count(*) AS count FROM (
+          SELECT 1 FROM national_drug_ddinter_mapping ${where} GROUP BY registration_number ${having}
+        ) x`),
+    ]);
+    return { rows: groupMappings(rows), total: Number(countRows[0].count) };
+  }
+
   listDiseases(paging: Paging): Promise<PageRows<DiseaseItem>> {
     return this.listItems<DiseaseItem>('drug_disease_interactions', 'disease_name', paging, [
       'description',
@@ -150,6 +209,15 @@ export class InteractionCatalogRepository {
         OFFSET ${n - 1} LIMIT 1`,
     );
     return rows[0] ? { texts: textCols.map((c) => rows[0][c]), severity: rows[0].severity ?? '' } : null;
+  }
+
+  /** Trong các số đăng ký này, số nào còn ở bảng ánh xạ. */
+  async existingMappingKeys(registrationNumbers: string[]): Promise<Set<string>> {
+    if (!registrationNumbers.length) return new Set();
+    const rows = await this.prisma.$queryRaw<{ reg: string }[]>(Prisma.sql`
+      SELECT DISTINCT registration_number AS reg FROM national_drug_ddinter_mapping
+      WHERE registration_number = ANY(${registrationNumbers}::text[])`);
+    return new Set(rows.map((r) => r.reg.trim()));
   }
 
   /** Trong các mã này, mã nào còn ở danh sách hoạt chất. */
@@ -192,6 +260,35 @@ export class InteractionCatalogRepository {
 
   findDrug(ddinterId: string): Promise<DrugItem | null> {
     return this.prisma.ddinterDrug.findUnique({ where: { ddinterId } });
+  }
+
+  async findMapping(registrationNumber: string): Promise<MappingItem | null> {
+    const rows = await this.prisma.nationalDrugDdinterMapping.findMany({
+      where: { registrationNumber },
+      orderBy: { ingredientOrder: 'asc' },
+      select: {
+        registrationNumber: true,
+        ingredientOrder: true,
+        drugName: true,
+        ingredientName: true,
+        ddinterId: true,
+        ddinterDrug: true,
+        needsReview: true,
+      },
+    });
+    return (
+      groupMappings(
+        rows.map((r) => ({
+          registration_number: r.registrationNumber,
+          ingredient_order: r.ingredientOrder,
+          drug_name: r.drugName,
+          ingredient_name: r.ingredientName,
+          ddinter_id: r.ddinterId,
+          ddinter_drug: r.ddinterDrug,
+          needs_review: r.needsReview,
+        })),
+      )[0] ?? null
+    );
   }
 
   findPair(idA: string, idB: string): Promise<PairItem | null> {
@@ -244,4 +341,34 @@ function camelize(row: Record<string, unknown>): Record<string, unknown> {
     out[key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
   }
   return out;
+}
+
+interface MappingSqlRow {
+  registration_number: string;
+  ingredient_order: number;
+  drug_name: string;
+  ingredient_name: string | null;
+  ddinter_id: string | null;
+  ddinter_drug: string | null;
+  needs_review: boolean;
+}
+
+/** Gộp các dòng đã sắp theo (số đăng ký, thứ tự) thành mỗi thuốc một phần tử; giữ thứ tự thuốc và hoạt chất. */
+function groupMappings(rows: MappingSqlRow[]): MappingItem[] {
+  const byReg = new Map<string, MappingItem>();
+  for (const r of rows) {
+    let item = byReg.get(r.registration_number);
+    if (!item) {
+      item = { registrationNumber: r.registration_number, drugName: r.drug_name, ingredients: [] };
+      byReg.set(r.registration_number, item);
+    }
+    item.ingredients.push({
+      order: r.ingredient_order,
+      name: r.ingredient_name,
+      ddinterId: r.ddinter_id,
+      ddinterDrug: r.ddinter_drug,
+      needsReview: r.needs_review,
+    });
+  }
+  return [...byReg.values()];
 }

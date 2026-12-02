@@ -38,6 +38,13 @@ export const AUDIT_EVENTS = {
   'CUSTOMER_ADDRESS.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'CUSTOMER_ADDRESS.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'CUSTOMER_ADDRESS.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  /** Gắn SĐT (khách) vào đơn khách lẻ: đổi chủ của đơn và các bản bệnh sử trong đơn. */
+  'ORDER.CUSTOMER_ATTACHED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  /** Bệnh sử là dữ liệu sức khỏe nhạy cảm: khai, xem (kể cả "tra cứu tại quầy") và đánh dấu không còn đúng đều ghi. */
+  'HEALTH_RECORD.CREATED': { action: 'CREATE', severity: 1, reasonRequired: false },
+  /** AuditAction chưa có READ nên dùng CREATE: mỗi lần xem tạo một dòng truy vết. */
+  'HEALTH_RECORD.VIEWED': { action: 'CREATE', severity: 1, reasonRequired: false },
+  'HEALTH_RECORD.INVALIDATED': { action: 'UPDATE', severity: 1, reasonRequired: true },
   'GOODS_RECEIPT.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.CONFIRMED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },

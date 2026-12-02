@@ -99,6 +99,14 @@ export const PERMISSION_CATALOG = [
   { code: 'customer:update', name: 'Sửa khách hàng', module: 'customer', sortOrder: 3 },
   { code: 'customer:delete', name: 'Ngừng hoạt động / xoá khách hàng', module: 'customer', sortOrder: 4 },
   { code: 'customer:manage', name: 'Đổi SĐT, ngừng hoạt động khách hàng', module: 'customer', sortOrder: 5 },
+  { code: 'health-record:read', name: 'Xem bệnh sử khách hàng', module: 'health-record', sortOrder: 1 },
+  { code: 'health-record:create', name: 'Khai bệnh sử khách hàng', module: 'health-record', sortOrder: 2 },
+  {
+    code: 'health-record:invalidate',
+    name: 'Đánh dấu bệnh sử không còn đúng',
+    module: 'health-record',
+    sortOrder: 3,
+  },
   { code: 'customer-debt:read', name: 'Xem công nợ khách hàng', module: 'customer-debt', sortOrder: 1 },
   { code: 'supplier-debt:read', name: 'Xem công nợ nhà cung cấp', module: 'supplier-debt', sortOrder: 1 },
   {

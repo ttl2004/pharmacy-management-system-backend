@@ -90,6 +90,7 @@ model Branch {
   // Quan hệ ngược của module khách hàng - chỉ để Prisma tạo FK.
   customerBranches CustomerBranch[]
   customerGroups   CustomerGroup[]
+  healthRecords    HealthRecord[]
 
   @@map("branches")
 }
@@ -180,6 +181,8 @@ model User {
   customerGroupsUpdated    CustomerGroup[]   @relation("CustomerGroupUpdatedBy")
   customerAddressesCreated CustomerAddress[] @relation("CustomerAddressCreatedBy")
   customerAddressesUpdated CustomerAddress[] @relation("CustomerAddressUpdatedBy")
+  healthRecordsCreated     HealthRecord[]    @relation("HealthRecordCreatedBy")
+  healthRecordsInvalidated HealthRecord[]    @relation("HealthRecordInvalidatedBy")
 
   @@map("users")
 }
@@ -1436,6 +1439,8 @@ model Order {
   updatedByUser User?       @relation("OrderUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
   items         OrderItem[]
   payments      Payment[]
+  /// Bệnh sử khai trong đơn (đơn khách lẻ: chưa có customerId, chuyển về khách khi gắn SĐT).
+  healthRecords HealthRecord[]
 
   @@index([branchId, status])
   @@index([branchId, createdAt])
@@ -1467,6 +1472,8 @@ model OrderItem {
   baseQuantity   Int
   unitPrice      Int
   totalPrice     BigInt
+  /// Nhãn "Mua cho" - bản sao lúc bán: thuốc này mua cho ai (chữ tự do, tối đa 50 ký tự, có thể trống).
+  forWhom        String?   @db.VarChar(50)
 
   order         Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
   product       Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -2118,6 +2125,7 @@ model Customer {
   branches             CustomerBranch[]
   addresses            CustomerAddress[]
   orders               Order[]
+  healthRecords        HealthRecord[]
 
   @@index([status])
   @@map("customers")
@@ -2163,6 +2171,37 @@ model CustomerGroup {
 
   @@unique([branchId, name])
   @@map("customer_groups")
+}
+
+/// Bệnh sử khách khai (chỉ thêm mới): không có cột isDeleted/updated*, không có API sửa hoặc xoá.
+/// Ghi sai thì đánh dấu "không còn đúng" (invalidated*) rồi thêm bản mới. FK customerId/orderId là Restrict
+/// nên khách hoặc đơn đã có bệnh sử thì không xoá cứng được.
+/// customerId trống khi thuộc đơn khách lẻ; khi gắn SĐT vào đơn thì điền customerId cho các bản của đơn.
+/// Giới hạn độ dài (kiểm ở tầng ứng dụng): forWhom tối đa 50, content tối đa 4000, invalidReason tối đa 300.
+model HealthRecord {
+  id            String    @id @default(uuid()) @db.Uuid
+  customerId    String?   @db.Uuid
+  orderId       String?   @db.Uuid
+  /// Chi nhánh khai báo (bản của chi nhánh khác vẫn xem được, ghi rõ chi nhánh nào khai).
+  branchId      String    @db.Uuid
+  /// Nhãn "Mua cho" (Bản thân, Mẹ, Con...), chữ tự do.
+  forWhom       String    @db.VarChar(50)
+  content       String    @db.Text
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy     String?   @db.Uuid
+  invalidatedAt DateTime? @db.Timestamptz(3)
+  invalidatedBy String?   @db.Uuid
+  invalidReason String?   @db.VarChar(300)
+
+  customer          Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  order             Order?    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  branch            Branch    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdByUser     User?     @relation("HealthRecordCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  invalidatedByUser User?     @relation("HealthRecordInvalidatedBy", fields: [invalidatedBy], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@index([orderId])
+  @@map("health_records")
 }
 
 /// Địa chỉ nhận hàng của khách (tab "Địa chỉ nhận hàng"), khớp contract FE customer-address.ts.

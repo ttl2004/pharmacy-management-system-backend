@@ -3,6 +3,7 @@ export const CUSTOMER_AUDIT_ENTITY = {
   CUSTOMER: 'customers',
   CUSTOMER_GROUP: 'customer_groups',
   CUSTOMER_ADDRESS: 'customer_addresses',
+  HEALTH_RECORD: 'health_records',
 } as const;
 
 /** Quyền riêng cho thao tác nhạy cảm: đổi SĐT (khoá tra cứu toàn chuỗi), ngừng/bật lại khách. */

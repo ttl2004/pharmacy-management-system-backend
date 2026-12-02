@@ -39,7 +39,11 @@ export class AuthzStrategy extends PassportStrategy(Strategy, AUTH_JWT) {
     }
     if (!(await this.sessions.isActive(payload.sid))) {
       // Chỉ tra lý do ở nhánh từ chối: đường thành công của `isActive` không thêm truy vấn nào.
-      throw sessionRevokedError(await this.sessions.revokeReasonOf(payload.sid));
+      const revocation = await this.sessions.revocationOf(payload.sid);
+      // Không có dòng nào đã thu hồi = phiên hết hạn tự nhiên (hoặc đã bị dọn): báo TOKEN_EXPIRED như AT hết hạn, không
+      // báo nhầm "bị thu hồi". FE gặp 1301 thì thử refresh một lần; RT cũng hết hạn nên nhận 1301/1300 rồi kết thúc phiên.
+      if (!revocation) throw authError(ErrorCode.TOKEN_EXPIRED);
+      throw sessionRevokedError(revocation.reason);
     }
     const user = await this.users.findByIdWithRole(payload.sub);
     if (!user || user.status !== UserStatus.ACTIVE) throw sessionRevokedError(SessionRevokeReason.USER_INACTIVE);

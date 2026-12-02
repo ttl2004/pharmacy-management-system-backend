@@ -3,13 +3,22 @@ import { Prisma, SessionRevokeReason } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 
+/** Dấu vết thu hồi của một phiên; `reason` null = dữ liệu cũ, không biết lý do. */
+export interface SessionRevocation {
+  reason: SessionRevokeReason | null;
+}
+
 export abstract class SessionStore {
   abstract isActive(sid: string): Promise<boolean>;
   abstract activate(sid: string, userId: string, ttl: number): Promise<void>;
   abstract revoke(sid: string, reason: SessionRevokeReason): Promise<void>;
   abstract revokeAllByUser(userId: string, reason: SessionRevokeReason): Promise<void>;
-  /** Lý do phiên `sid` bị thu hồi — CHỈ gọi ở nhánh từ chối (sau khi `isActive` trả false), không ở đường thành công. */
-  abstract revokeReasonOf(sid: string): Promise<SessionRevokeReason | null>;
+  /**
+   * Phiên `sid` đã bị thu hồi chưa, và vì sao — CHỈ gọi ở nhánh từ chối (sau khi `isActive` trả false), không ở đường
+   * thành công. `null` = không có dòng nào đã thu hồi (phiên chỉ hết hạn tự nhiên, hoặc đã bị dọn); có dòng thu hồi
+   * thì trả `{ reason }`, `reason` null với dữ liệu trước khi có cột `revokeReason`.
+   */
+  abstract revocationOf(sid: string): Promise<SessionRevocation | null>;
 }
 
 /**
@@ -111,11 +120,11 @@ export class DbSessionStore extends SessionStore {
       }),
     );
   }
-  async revokeReasonOf(sid: string): Promise<SessionRevokeReason | null> {
+  async revocationOf(sid: string): Promise<SessionRevocation | null> {
     const token = await this.prisma.refreshToken.findFirst({
       where: { sid, revokedAt: { not: null } },
       select: { revokeReason: true },
     });
-    return token?.revokeReason ?? null;
+    return token ? { reason: token.revokeReason } : null;
   }
 }

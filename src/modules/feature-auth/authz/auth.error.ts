@@ -48,7 +48,35 @@ export function sessionRevokedError(reason: SessionRevokeReason | null | undefin
   });
 }
 
+/** Mã lỗi riêng (`code`) mà exception do các hàm trong file này tạo ra mang theo. */
+function codeOf(error: unknown): number | undefined {
+  if (!(error instanceof UnauthorizedException || error instanceof NotFoundException)) return undefined;
+  const body = error.getResponse();
+  const code = typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
+  return typeof code === 'number' ? code : undefined;
+}
+
+/** RT bị từ chối hẳn (không có / sai, hết hạn, phiên đã thu hồi): cookie refresh trên máy đó không còn dùng được. */
+const REFRESH_REJECTED_CODES: readonly number[] = [
+  ErrorCode.INVALID_TOKEN,
+  ErrorCode.TOKEN_EXPIRED,
+  ErrorCode.SESSION_REVOKED,
+];
+
+/**
+ * Lỗi `refresh` có nghĩa cookie refresh đã hỏng vĩnh viễn không. Chỉ xét exception do `authError`/
+ * `sessionRevokedError` tạo (401 mang `code`); lỗi khác (DB, 500...) là lỗi tạm thời, giữ cookie để thử lại.
+ */
+export function isRefreshRejected(error: unknown): boolean {
+  const code = codeOf(error);
+  return error instanceof UnauthorizedException && code !== undefined && REFRESH_REJECTED_CODES.includes(code);
+}
+
 /** 404 chung cho phiên không thuộc người gọi / đã thu hồi / đã hết hạn — không lộ sid của người khác có tồn tại. */
 export function sessionNotFoundError() {
   return new NotFoundException({ code: ErrorCode.SESSION_NOT_FOUND, message: 'Không tìm thấy phiên đăng nhập' });
+}
+
+export function isSessionNotFound(error: unknown): boolean {
+  return codeOf(error) === ErrorCode.SESSION_NOT_FOUND;
 }

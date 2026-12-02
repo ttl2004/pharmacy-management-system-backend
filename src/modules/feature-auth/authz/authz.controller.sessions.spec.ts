@@ -5,6 +5,8 @@ import { validateSync } from 'class-validator';
 import { AuthzGuard } from './guards/auth.guard';
 import { AuthzController } from './authz.controller';
 import { SessionSidParams } from './dtos/session.request';
+import { NotFoundException } from '@nestjs/common';
+import { sessionNotFoundError } from './auth.error';
 
 const CONFIG = {
   cookieName: 'refreshToken',
@@ -27,10 +29,11 @@ function make(refreshInBody = false) {
 const req = (cookies: Record<string, string> = {}) => ({ cookies, headers: {}, ip: '1.1.1.1', id: 'r1' }) as never;
 
 describe('AuthzController — quản lý phiên', () => {
-  it('GET /auth/sessions và DELETE /auth/sessions/:sid cần đăng nhập (AuthzGuard như logout-all)', () => {
+  it('GET /auth/sessions và DELETE /auth/sessions/:sid cần đăng nhập (AuthzGuard đứng đầu)', () => {
     /* eslint-disable @typescript-eslint/unbound-method -- chỉ đọc metadata của decorator */
-    expect(Reflect.getMetadata(GUARDS_METADATA, AuthzController.prototype.listSessions)).toEqual([AuthzGuard]);
-    expect(Reflect.getMetadata(GUARDS_METADATA, AuthzController.prototype.revokeSession)).toEqual([AuthzGuard]);
+    const guardsOf = (handler: unknown) => Reflect.getMetadata(GUARDS_METADATA, handler as object) as unknown[];
+    expect(guardsOf(AuthzController.prototype.listSessions)[0]).toBe(AuthzGuard);
+    expect(guardsOf(AuthzController.prototype.revokeSession)[0]).toBe(AuthzGuard);
     /* eslint-enable @typescript-eslint/unbound-method */
   });
 
@@ -41,6 +44,30 @@ describe('AuthzController — quản lý phiên', () => {
       success: true,
     });
     expect(reply.clearCookie).toHaveBeenCalledWith('refreshToken', CONFIG.cookieOptions);
+  });
+
+  it('phiên hiện tại đã bị thu hồi xen giữa → vẫn 404 nhưng xoá cookie refresh', async () => {
+    const { controller, auth, reply } = make();
+    auth.revokeSession.mockRejectedValue(sessionNotFoundError());
+    await expect(controller.revokeSession(ME as never, { sid: 's-hien-tai' }, req(), reply as never)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(reply.clearCookie).toHaveBeenCalledWith('refreshToken', CONFIG.cookieOptions);
+  });
+
+  it('phiên thiết bị khác không tìm thấy → 404, giữ cookie; phiên hiện tại lỗi DB → giữ cookie', async () => {
+    const other = make();
+    other.auth.revokeSession.mockRejectedValue(sessionNotFoundError());
+    await expect(
+      other.controller.revokeSession(ME as never, { sid: 's-khac' }, req(), other.reply as never),
+    ).rejects.toThrow(NotFoundException);
+    expect(other.reply.clearCookie).not.toHaveBeenCalled();
+    const db = make();
+    db.auth.revokeSession.mockRejectedValue(new Error('db down'));
+    await expect(
+      db.controller.revokeSession(ME as never, { sid: 's-hien-tai' }, req(), db.reply as never),
+    ).rejects.toThrow('db down');
+    expect(db.reply.clearCookie).not.toHaveBeenCalled();
   });
 
   it('xoá phiên thiết bị khác → giữ cookie của máy đang gọi', async () => {

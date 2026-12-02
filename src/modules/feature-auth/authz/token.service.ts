@@ -228,6 +228,8 @@ export class TokenService {
    * Đăng xuất một thiết bị của CHÍNH người gọi. `sid` không thuộc người gọi, đã thu hồi hoặc hết hạn → 404 chung.
    * `sid` là phiên hiện tại thì như đăng xuất (`LOGOUT`, không ghi sự kiện); phiên khác thì `REVOKED_BY_USER` và
    * nhân viên ghi `AUTH.SESSION_REVOKED_BY_USER` cùng transaction. Trả `true` nếu đã thu hồi phiên hiện tại.
+   * Phiên hiện tại đã bị thu hồi xen giữa (sau AuthzGuard) cũng là 404 — controller tự so `sid === user.sid` để vẫn
+   * xoá cookie refresh trong trường hợp đó.
    */
   async revokeSession(user: JwtUser, sid: string, ctx: RequestContext): Promise<boolean> {
     const current = sid === user.sid;

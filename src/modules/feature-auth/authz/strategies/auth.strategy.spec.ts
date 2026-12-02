@@ -66,10 +66,11 @@ describe('AuthzStrategy.validate — phiên bị thu hồi trả kèm lý do', (
         ...error.getResponse(),
       }),
     );
-  function make(active: boolean, reason: string | null, user: unknown = ACTIVE_USER) {
+  /** `revocation` undefined = không có dòng nào đã thu hồi (hết hạn tự nhiên / đã dọn). */
+  function make(active: boolean, reason?: string | null, user: unknown = ACTIVE_USER) {
     const sessions = {
       isActive: jest.fn().mockResolvedValue(active),
-      revokeReasonOf: jest.fn().mockResolvedValue(reason),
+      revocationOf: jest.fn().mockResolvedValue(reason === undefined ? null : { reason }),
     };
     const users = { findByIdWithRole: jest.fn().mockResolvedValue(user) };
     const strategy = new AuthzStrategy({ secret: 'x'.repeat(32) } as never, users as never, sessions as never);
@@ -77,9 +78,9 @@ describe('AuthzStrategy.validate — phiên bị thu hồi trả kèm lý do', (
   }
 
   it('phiên còn sống: KHÔNG tra lý do (không thêm truy vấn ở đường thành công)', async () => {
-    const { strategy, sessions } = make(true, null);
+    const { strategy, sessions } = make(true);
     await strategy.validate(payload as never);
-    expect(sessions.revokeReasonOf).not.toHaveBeenCalled();
+    expect(sessions.revocationOf).not.toHaveBeenCalled();
   });
 
   it('bị đăng xuất từ thiết bị khác → 1303 kèm details.reason REVOKED_BY_USER', async () => {
@@ -90,7 +91,7 @@ describe('AuthzStrategy.validate — phiên bị thu hồi trả kèm lý do', (
       message: 'Thiết bị này đã bị đăng xuất từ thiết bị khác',
       details: { reason: 'REVOKED_BY_USER' },
     });
-    expect(sessions.revokeReasonOf).toHaveBeenCalledWith('sid-1');
+    expect(sessions.revocationOf).toHaveBeenCalledWith('sid-1');
   });
 
   it('đổi mật khẩu → câu PASSWORD_CHANGED', async () => {
@@ -101,7 +102,16 @@ describe('AuthzStrategy.validate — phiên bị thu hồi trả kèm lý do', (
     });
   });
 
-  it('không biết lý do (phiên đã dọn / dữ liệu cũ) → body cũ, không có details', async () => {
+  it('phiên hết hạn tự nhiên (không có dòng thu hồi) → TOKEN_EXPIRED 1301, không báo "bị thu hồi"', async () => {
+    const { strategy } = make(false);
+    expect(await bodyOf(strategy.validate(payload as never))).toEqual({
+      status: 401,
+      code: ErrorCode.TOKEN_EXPIRED,
+      message: 'Token đã hết hạn',
+    });
+  });
+
+  it('đã thu hồi nhưng không biết lý do (dữ liệu cũ) → 1303 body cũ, không có details', async () => {
     const { strategy } = make(false, null);
     expect(await bodyOf(strategy.validate(payload as never))).toEqual({
       status: 401,
@@ -111,7 +121,7 @@ describe('AuthzStrategy.validate — phiên bị thu hồi trả kèm lý do', (
   });
 
   it('phiên sống nhưng user bị khoá → lý do USER_INACTIVE', async () => {
-    const { strategy } = make(true, null, { ...ACTIVE_USER, status: UserStatus.LOCKED });
+    const { strategy } = make(true, undefined, { ...ACTIVE_USER, status: UserStatus.LOCKED });
     expect(await bodyOf(strategy.validate(payload as never))).toMatchObject({
       code: ErrorCode.SESSION_REVOKED,
       details: { reason: 'USER_INACTIVE' },

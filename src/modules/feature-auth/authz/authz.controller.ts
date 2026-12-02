@@ -20,7 +20,7 @@ import { ChangePasswordRequest } from './dtos/password.request';
 import { UserThrottlerGuard } from 'src/common/guards/user-throttler.guard';
 import { SessionSidParams } from './dtos/session.request';
 import { SessionListEnvelopeResponse } from './dtos/session.response';
-import { sessionRevokedMessages } from './auth.error';
+import { isRefreshRejected, isSessionNotFound, sessionRevokedMessages } from './auth.error';
 
 @Controller('auth')
 @ApiTags('Auth')
@@ -28,6 +28,7 @@ import { sessionRevokedMessages } from './auth.error';
   status: 401,
   description:
     'Xác thực thất bại. Các mã lỗi: LOGIN_INVALID (1100), INVALID_TOKEN (1300), TOKEN_EXPIRED (1301), SESSION_REVOKED (1303). ' +
+    'TOKEN_EXPIRED: access/refresh token hết hạn, hoặc phiên của access token đã hết hạn tự nhiên (không bị thu hồi). ' +
     'SESSION_REVOKED kèm `details.reason` (khi biết lý do) và `message` theo lý do: ' +
     Object.entries(sessionRevokedMessages)
       .map(([reason, message]) => `${reason} — "${message}"`)
@@ -86,7 +87,10 @@ export class AuthzController {
   @ApiResponse({ status: 200, type: AccessTokenEnvelopeResponse })
   @ApiOperation({
     description:
-      'Dùng RT hiện tại để cấp AT mới. Không trả RT, không đặt lại cookie và không gia hạn phiên. RT hết hạn thì phải đăng nhập lại.',
+      'Dùng RT hiện tại để cấp AT mới. Không trả RT, không đặt lại cookie và không gia hạn phiên. RT hết hạn thì phải đăng nhập lại. ' +
+      'Bị từ chối với INVALID_TOKEN (1300), TOKEN_EXPIRED (1301) hoặc SESSION_REVOKED (1303) thì phản hồi lỗi kèm xoá ' +
+      'cookie refresh: máy bị đăng xuất chỉ nhận lý do một lần, lần sau không còn cookie nên nhận INVALID_TOKEN. Lỗi khác ' +
+      '(5xx) giữ cookie.',
   })
   @ApiResponse({ status: 429, description: 'Đã vượt quá số lần làm mới token cho phép' })
   async refresh(
@@ -95,7 +99,13 @@ export class AuthzController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     reply.header('Cache-Control', 'no-store');
-    return this.auth.refreshToken(this.receiveToken(req, dto), requestContextOf(req));
+    try {
+      return await this.auth.refreshToken(this.receiveToken(req, dto), requestContextOf(req));
+    } catch (error) {
+      // Cookie đặt trên chính `reply` này; ResolveExceptionFilter gửi lỗi qua cùng `reply` nên Set-Cookie vẫn đi kèm.
+      if (isRefreshRejected(error)) reply.clearCookie(this.config.cookieName, this.config.cookieOptions);
+      throw error;
+    }
   }
 
   @Post('logout')
@@ -133,8 +143,11 @@ export class AuthzController {
 
   @Get('sessions')
   @ApiBearerAuth(AUTH_JWT)
-  @UseGuards(AuthzGuard)
+  // Throttle theo NGƯỜI DÙNG như change-password; UserThrottlerGuard đứng sau AuthzGuard để đã có req.user.
+  @UseGuards(AuthzGuard, UserThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiResponse({ status: 200, type: SessionListEnvelopeResponse })
+  @ApiResponse({ status: 429, description: 'Xem danh sách phiên quá 30 lần/phút' })
   @ApiOperation({
     description:
       'Các phiên đăng nhập còn sống của chính mình (tối đa 5): phiên hiện tại (`current: true`) đứng đầu, rồi theo lần dùng gần nhất.',
@@ -146,7 +159,9 @@ export class AuthzController {
   @Delete('sessions/:sid')
   @HttpCode(200)
   @ApiBearerAuth(AUTH_JWT)
-  @UseGuards(AuthzGuard)
+  @UseGuards(AuthzGuard, UserThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiResponse({ status: 429, description: 'Đăng xuất thiết bị quá 10 lần/phút' })
   @ApiResponse({ status: 200, schema: { example: { data: { success: true }, errorCode: 0, traceId: '' } } })
   @ApiResponse({
     status: 404,
@@ -163,7 +178,8 @@ export class AuthzController {
   @ApiOperation({
     description:
       'Đăng xuất một thiết bị của chính mình. Máy đó nhận SESSION_REVOKED với `details.reason = REVOKED_BY_USER` ở ' +
-      'request kế tiếp. `sid` là phiên hiện tại thì xử lý như POST /auth/logout (xoá cookie refresh).',
+      'request kế tiếp. `sid` là phiên hiện tại thì xử lý như POST /auth/logout (xoá cookie refresh) — cookie vẫn bị xoá ' +
+      'cả khi trả 404 vì phiên hiện tại vừa bị thu hồi xen giữa.',
   })
   async revokeSession(
     @CurrentUser() user: JwtUser,
@@ -171,7 +187,15 @@ export class AuthzController {
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    const current = await this.auth.revokeSession(user, params.sid, requestContextOf(req));
+    const current = params.sid === user.sid;
+    try {
+      await this.auth.revokeSession(user, params.sid, requestContextOf(req));
+    } catch (error) {
+      // Phiên hiện tại đã bị thu hồi xen giữa (AuthzGuard qua rồi mới bị thu hồi) → 404, nhưng cookie refresh của máy này
+      // cũng đã chết: xoá luôn. Lỗi khác (DB...) thì giữ cookie.
+      if (current && isSessionNotFound(error)) reply.clearCookie(this.config.cookieName, this.config.cookieOptions);
+      throw error;
+    }
     if (current) reply.clearCookie(this.config.cookieName, this.config.cookieOptions);
     return { success: true };
   }

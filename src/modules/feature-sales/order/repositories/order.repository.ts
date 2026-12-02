@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { OrderChannel, OrderStatus, Prisma, UserStatus } from '@prisma/client';
+import { OrderChannel, OrderStatus, Prisma, RecordStatus } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
-import { AuthRole } from 'src/common/types/common.enum';
+import { nextCustomerCode } from 'src/modules/feature-customer/core/customer-code';
 import type { SellableUnit } from '../../core/order-lines';
 
 const BRANCH_BRIEF = { select: { id: true, code: true, name: true } } as const;
@@ -21,7 +21,7 @@ const ORDER_LIST_SELECT = {
   completedAt: true,
   cancelledAt: true,
   branch: BRANCH_BRIEF,
-  customer: { select: { id: true, fullName: true, phoneNumber: true } },
+  customer: { select: { id: true, name: true, phone: true } },
   staff: USER_BRIEF,
   _count: { select: { items: { where: { isDeleted: false } } } },
 } satisfies Prisma.OrderSelect;
@@ -56,6 +56,7 @@ const ORDER_DETAIL_SELECT = {
       baseQuantity: true,
       unitPrice: true,
       totalPrice: true,
+      forWhom: true,
       batches: {
         orderBy: { id: 'asc' },
         select: {
@@ -93,21 +94,20 @@ export type OrderDetail = Omit<OrderDetailRow, 'updatedByUser'> & {
 /**
  * Người huỷ = `updatedByUser` của đơn, chỉ khi đơn CANCELLED — không thêm cột. Đúng vì huỷ (kể cả huỷ hoá đơn đã thu và
  * job tự huỷ) là lần ghi CUỐI lên đơn: mọi thao tác ghi đơn đều là `claim` yêu cầu PENDING/COMPLETED, nên đơn CANCELLED
- * không còn bị ghi lại (rollup/yêu thích chỉ ghi bảng khác).
+ * không còn bị ghi lại (rollup/yêu thích chỉ ghi bảng khác). Ngoại lệ duy nhất: gắn SĐT vào đơn đã huỷ vẫn ghi `customerId`
+ * nhưng KHÔNG chạm `updatedAt/updatedBy` (xem `OrderCustomerService.attach`), nên người huỷ giữ nguyên.
  */
 function toDetail(row: OrderDetailRow): OrderDetail {
   const { updatedByUser, ...rest } = row;
   return { ...rest, cancelledByUser: row.status === OrderStatus.CANCELLED ? updatedByUser : null };
 }
 
-/** Kết quả tìm-hoặc-tạo hồ sơ người mua tại quầy. */
-export interface WalkInCustomer {
+/** Kết quả tìm-hoặc-tạo khách tại quầy (bảng `customers`). */
+export interface PosCustomer {
   id: string;
-  /** false = SĐT thuộc tài khoản nhân viên. */
-  isCustomer: boolean;
   isDeleted: boolean;
-  status: UserStatus;
-  /** true = hồ sơ vừa được tạo trong câu lệnh này. */
+  status: RecordStatus;
+  /** true = khách vừa được tạo trong câu lệnh này. */
   created: boolean;
 }
 
@@ -232,29 +232,27 @@ export class OrderRepository {
   }
 
   /**
-   * Hồ sơ người mua theo SĐT — chưa có thì tạo (vai trò CUSTOMER, KHÔNG có dòng `auths` nên chưa đăng nhập được). MỘT câu
-   * `INSERT … ON CONFLICT`: hai quầy cùng nhập một SĐT mới cũng chỉ ra một hồ sơ. SĐT đã có thì trả nguyên bản ghi cũ (không
-   * đổi tên) để service tự quyết có dùng được không. `xmax = 0` chỉ đúng với dòng vừa INSERT — dùng để biết có tạo mới.
-   * `id` sinh ở DB vì `@default(uuid())` của Prisma không áp cho SQL thô.
+   * Khách theo SĐT trong pool chung `customers` - chưa có thì tạo. Khách đã có thì trả nguyên bản ghi (không sinh mã,
+   * không tiêu sequence, không đổi tên). Chưa có: sinh mã (bỏ qua mã đã bị chiếm) rồi MỘT câu `INSERT ... ON CONFLICT`:
+   * hai quầy cùng nhập một SĐT mới cũng chỉ ra một khách (bên thua race nhận bản ghi của bên thắng, `created = false`).
+   * `xmax = 0` chỉ đúng với dòng vừa INSERT. `id` sinh ở DB vì `@default(uuid())` của Prisma không áp cho SQL thô.
    */
-  async upsertWalkInCustomer(
+  async upsertCustomerByPhone(
     tx: Prisma.TransactionClient,
-    input: { phoneNumber: string; fullName: string; actorId: string },
-  ): Promise<WalkInCustomer> {
-    const [row] = await tx.$queryRaw<WalkInCustomer[]>(Prisma.sql`
-      WITH upserted AS (
-        INSERT INTO "users" ("id", "phoneNumber", "fullName", "roleId", "createdBy")
-        SELECT gen_random_uuid(), ${input.phoneNumber}, ${input.fullName}, r."id", ${input.actorId}::uuid
-        FROM "roles" r
-        WHERE r."code" = ${AuthRole.CUSTOMER}
-        ON CONFLICT ("phoneNumber") DO UPDATE SET "phoneNumber" = EXCLUDED."phoneNumber"
-        RETURNING "id", "roleId", "isDeleted", "status", (xmax = 0) AS "created"
-      )
-      SELECT u."id", (r."code" = ${AuthRole.CUSTOMER}) AS "isCustomer", u."isDeleted", u."status"::text AS "status",
-             u."created"
-      FROM upserted u
-      JOIN "roles" r ON r."id" = u."roleId"`);
-    if (!row) throw new Error('Chưa seed vai trò CUSTOMER — chạy npm run seed:permissions');
+    input: { phone: string; name: string; actorId: string },
+  ): Promise<PosCustomer> {
+    const existing = await tx.customer.findUnique({
+      where: { phone: input.phone },
+      select: { id: true, isDeleted: true, status: true },
+    });
+    if (existing) return { ...existing, created: false };
+
+    const code = await nextCustomerCode(tx);
+    const [row] = await tx.$queryRaw<PosCustomer[]>(Prisma.sql`
+      INSERT INTO "customers" ("id", "code", "name", "phone", "createdBy")
+      VALUES (gen_random_uuid(), ${code}, ${input.name}, ${input.phone}, ${input.actorId}::uuid)
+      ON CONFLICT ("phone") DO UPDATE SET "phone" = EXCLUDED."phone"
+      RETURNING "id", "isDeleted", "status"::text AS "status", (xmax = 0) AS "created"`);
     return row;
   }
 

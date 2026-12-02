@@ -5,6 +5,9 @@ import { CurrentActor, type RequestActor } from 'src/common/decorators/current-a
 import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../feature-auth/permission/guards/permission.guard';
+import { AiSettingsService } from './ai-settings.service';
+import { AiSettingsResponse } from './dtos/ai-settings.response';
+import { UpdateAiSettingsRequest } from './dtos/update-ai-settings.request';
 import { DqgSettingsService } from './dqg-settings.service';
 import { DqgSettingsResponse } from './dtos/dqg-settings.response';
 import { UpdateDqgSettingsRequest } from './dtos/update-dqg-settings.request';
@@ -21,6 +24,7 @@ export class SystemSettingController {
   constructor(
     private readonly ocrSettings: OcrSettingsService,
     private readonly dqgSettings: DqgSettingsService,
+    private readonly aiSettings: AiSettingsService,
   ) {}
 
   @RequirePermissions('system-setting:read')
@@ -44,6 +48,30 @@ export class SystemSettingController {
   @ApiOkResponse({ type: OcrSettingsResponse })
   updateOcr(@Body() dto: UpdateOcrSettingsRequest, @CurrentActor() actor: RequestActor) {
     return this.ocrSettings.update(dto, actor);
+  }
+
+  @RequirePermissions('system-setting:read')
+  @Get('ai')
+  @ApiOperation({
+    description:
+      'Cấu hình AI tóm tắt sức khỏe khách hàng. API key chỉ trả cờ đã cấu hình. Chưa seed → ' +
+      'SYSTEM_SETTINGS_NOT_SEEDED (1622).',
+  })
+  @ApiOkResponse({ type: AiSettingsResponse })
+  getAi() {
+    return this.aiSettings.get();
+  }
+
+  @RequirePermissions('system-setting:update')
+  @Patch('ai')
+  @ApiOperation({
+    description:
+      'Sửa cấu hình AI, gửi trường nào cập nhật trường đó; không nhận `null`. API key chỉ ghi. Đổi ' +
+      '`summary.baseUrl` phải gửi kèm `summary.apiKey`. Chưa seed → SYSTEM_SETTINGS_NOT_SEEDED (1622).',
+  })
+  @ApiOkResponse({ type: AiSettingsResponse })
+  updateAi(@Body() dto: UpdateAiSettingsRequest, @CurrentActor() actor: RequestActor) {
+    return this.aiSettings.update(dto, actor);
   }
 
   @RequirePermissions('system-setting:read')

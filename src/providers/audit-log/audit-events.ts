@@ -23,6 +23,28 @@ export const AUDIT_EVENTS = {
   'ORDER.VOID_PAID': { action: 'STATUS_CHANGE', severity: 2, reasonRequired: true },
   'PAYMENT.REFUNDED': { action: 'STATUS_CHANGE', severity: 1, reasonRequired: true },
   'CUSTOMER.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'CUSTOMER.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  /** Đổi SĐT = đổi khoá tra cứu toàn chuỗi nên nâng mức 1. */
+  'CUSTOMER.PHONE_CHANGED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  'CUSTOMER.ACTIVATED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },
+  'CUSTOMER.DEACTIVATED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },
+  'CUSTOMER.DELETED': { action: 'DELETE', severity: 1, reasonRequired: false },
+  /** Nhóm khách và ghi chú riêng của một chi nhánh. */
+  'CUSTOMER.BRANCH_PROFILE_UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  /** Nhóm khách của một chi nhánh và địa chỉ nhận hàng của khách (dùng chung toàn chuỗi). */
+  'CUSTOMER_GROUP.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_GROUP.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_GROUP.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  'CUSTOMER_ADDRESS.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_ADDRESS.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_ADDRESS.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  /** Gắn SĐT (khách) vào đơn khách lẻ: đổi chủ của đơn và các bản bệnh sử trong đơn. */
+  'ORDER.CUSTOMER_ATTACHED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  /** Bệnh sử là dữ liệu sức khỏe nhạy cảm: khai, xem (kể cả "tra cứu tại quầy") và đánh dấu không còn đúng đều ghi. */
+  'HEALTH_RECORD.CREATED': { action: 'CREATE', severity: 1, reasonRequired: false },
+  /** AuditAction chưa có READ nên dùng CREATE: mỗi lần xem tạo một dòng truy vết. */
+  'HEALTH_RECORD.VIEWED': { action: 'CREATE', severity: 1, reasonRequired: false },
+  'HEALTH_RECORD.INVALIDATED': { action: 'UPDATE', severity: 1, reasonRequired: true },
   'GOODS_RECEIPT.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.CONFIRMED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },

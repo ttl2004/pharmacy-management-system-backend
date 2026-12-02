@@ -3,11 +3,11 @@ import { Customer, CustomerBranch, OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { escapeLike } from 'src/common/utils/like-pattern.util';
 import { normalizePhoneSearch } from 'src/common/utils/phone.util';
+import { nextCustomerCode } from '../../core/customer-code';
 import { CUSTOMER_SEARCH_LIMIT } from '../../core/customer.constants';
 import { customerInclude, type CustomerRow } from '../dtos/customer.response';
 
 /** Số lần thử lại khi mã tự sinh trùng với mã khách nhập tay (`KH000123` gõ trước khi sequence tới). */
-const MAX_CODE_ATTEMPTS = 5;
 
 /** Điều kiện "chi nhánh này thấy khách": có dòng `customer_branches`. `undefined` (toàn chuỗi) = không giới hạn. */
 export function visibleToBranch(branchId?: string): Prisma.CustomerWhereInput {
@@ -120,19 +120,9 @@ export class CustomerRepository {
     return (await tx.branch.count({ where: { id: branchId, isDeleted: false } })) > 0;
   }
 
-  /**
-   * Mã `KH` + 6 số từ `customer_code_seq`. Số vượt 999999 giữ nguyên mọi chữ số (không cắt như `lpad`).
-   * Bỏ qua mã đã bị khách khác chiếm (mã nhập tay) bằng cách lấy số tiếp theo.
-   */
-  async nextCodeWith(tx: Prisma.TransactionClient): Promise<string> {
-    for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
-      const rows = await tx.$queryRaw<{ code: string }[]>(
-        Prisma.sql`SELECT 'KH' || repeat('0', GREATEST(0, 6 - length(s.n::text))) || s.n::text AS code FROM (SELECT nextval('customer_code_seq') AS n) s`,
-      );
-      const code = rows[0].code;
-      if ((await tx.customer.count({ where: { code } })) === 0) return code;
-    }
-    throw new Error('Không sinh được mã khách hàng chưa dùng');
+  /** Mã khách kế tiếp chưa ai dùng (xem `nextCustomerCode`). */
+  nextCodeWith(tx: Prisma.TransactionClient): Promise<string> {
+    return nextCustomerCode(tx);
   }
 
   /** Đơn của khách ở chi nhánh (toàn chuỗi: mọi chi nhánh), mới nhất trước. */

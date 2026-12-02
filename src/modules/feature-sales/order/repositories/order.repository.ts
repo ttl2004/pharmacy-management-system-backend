@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { OrderChannel, OrderStatus, Prisma, RecordStatus } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
+import { nextCustomerCode } from 'src/modules/feature-customer/core/customer-code';
 import type { SellableUnit } from '../../core/order-lines';
 
 const BRANCH_BRIEF = { select: { id: true, code: true, name: true } } as const;
@@ -229,22 +230,25 @@ export class OrderRepository {
   }
 
   /**
-   * Khách theo SĐT trong pool chung `customers` - chưa có thì tạo. MỘT câu `INSERT ... ON CONFLICT`: hai quầy cùng nhập
-   * một SĐT mới cũng chỉ ra một khách. SĐT đã có thì trả nguyên bản ghi cũ (không đổi tên) để service tự quyết có dùng
-   * được không. `xmax = 0` chỉ đúng với dòng vừa INSERT - dùng để biết có tạo mới.
-   * `id` sinh ở DB vì `@default(uuid())` của Prisma không áp cho SQL thô. Mã `KH` + 6 số lấy từ `customer_code_seq`,
-   * cùng công thức với `CustomerRepository.nextCodeWith` (số vượt 999999 giữ nguyên mọi chữ số, không cắt như `lpad`).
+   * Khách theo SĐT trong pool chung `customers` - chưa có thì tạo. Khách đã có thì trả nguyên bản ghi (không sinh mã,
+   * không tiêu sequence, không đổi tên). Chưa có: sinh mã (bỏ qua mã đã bị chiếm) rồi MỘT câu `INSERT ... ON CONFLICT`:
+   * hai quầy cùng nhập một SĐT mới cũng chỉ ra một khách (bên thua race nhận bản ghi của bên thắng, `created = false`).
+   * `xmax = 0` chỉ đúng với dòng vừa INSERT. `id` sinh ở DB vì `@default(uuid())` của Prisma không áp cho SQL thô.
    */
   async upsertCustomerByPhone(
     tx: Prisma.TransactionClient,
     input: { phone: string; name: string; actorId: string },
   ): Promise<PosCustomer> {
+    const existing = await tx.customer.findUnique({
+      where: { phone: input.phone },
+      select: { id: true, isDeleted: true, status: true },
+    });
+    if (existing) return { ...existing, created: false };
+
+    const code = await nextCustomerCode(tx);
     const [row] = await tx.$queryRaw<PosCustomer[]>(Prisma.sql`
       INSERT INTO "customers" ("id", "code", "name", "phone", "createdBy")
-      SELECT gen_random_uuid(),
-             'KH' || repeat('0', GREATEST(0, 6 - length(s.n::text))) || s.n::text,
-             ${input.name}, ${input.phone}, ${input.actorId}::uuid
-      FROM (SELECT nextval('customer_code_seq') AS n) s
+      VALUES (gen_random_uuid(), ${code}, ${input.name}, ${input.phone}, ${input.actorId}::uuid)
       ON CONFLICT ("phone") DO UPDATE SET "phone" = EXCLUDED."phone"
       RETURNING "id", "isDeleted", "status"::text AS "status", (xmax = 0) AS "created"`);
     return row;

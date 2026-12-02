@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Branch, Prisma, Role, User, UserStatus } from '@prisma/client';
+import { Branch, Prisma, Role, SessionRevokeReason, User, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { APP_CONSTANTS } from 'src/common/constants/app.constant';
 import { ErrorException } from 'src/common/exceptions/error.exception';
@@ -347,7 +347,7 @@ export class UserService extends AbstractBaseService<User> {
           await this.audit.record(tx, auditActorOf(actor), entries);
         }
         if (revokeSessions) {
-          await this.revokeRefreshTokens(tx, id);
+          await this.revokeRefreshTokens(tx, id, SessionRevokeReason.USER_INACTIVE);
           // Token luôn thu hồi (idempotent); sự kiện bảo mật chỉ ghi khi trạng thái thực sự đổi.
           if (statusChanged) {
             await this.recordSessionsRevoked(tx, fresh.id, fresh.role.code, actor, {
@@ -391,7 +391,7 @@ export class UserService extends AbstractBaseService<User> {
       if (!updated.count) {
         throw new ErrorException({ code: ErrorCode.USER_NOT_FOUND, message: 'Người dùng chưa có tài khoản đăng nhập' });
       }
-      await this.revokeRefreshTokens(tx, id);
+      await this.revokeRefreshTokens(tx, id, SessionRevokeReason.PASSWORD_RESET);
       await this.recordSessionsRevoked(tx, id, target.role.code, actor, { trigger: 'PASSWORD_RESET' });
     });
     return { success: true };
@@ -432,7 +432,7 @@ export class UserService extends AbstractBaseService<User> {
           data: { username: deletedUsername(username), updatedAt: new Date() },
         });
       }
-      await this.revokeRefreshTokens(tx, id);
+      await this.revokeRefreshTokens(tx, id, SessionRevokeReason.USER_INACTIVE);
       await this.recordSessionsRevoked(tx, id, target.role.code, actor, { trigger: 'DELETE' });
       await this.audit.record(tx, auditActorOf(actor), [
         {
@@ -538,7 +538,7 @@ export class UserService extends AbstractBaseService<User> {
           });
         }
         const user = await tx.user.findUniqueOrThrow({ where: { id }, include: { role: true, branch: true } });
-        await this.revokeRefreshTokens(tx, id);
+        await this.revokeRefreshTokens(tx, id, SessionRevokeReason.ADMIN);
         await this.audit.record(tx, auditActorOf(actor), [
           {
             event: 'USER.RESTORED',
@@ -592,8 +592,15 @@ export class UserService extends AbstractBaseService<User> {
     );
   }
 
-  private async revokeRefreshTokens(tx: Prisma.TransactionClient, userId: string): Promise<void> {
-    await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+  private async revokeRefreshTokens(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    reason: SessionRevokeReason,
+  ): Promise<void> {
+    await tx.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date(), revokeReason: reason },
+    });
   }
 
   /** Luật 14: không ai sửa/xoá được tài khoản SUPER_ADMIN. */

@@ -26,6 +26,19 @@ enum UserStatus {
   LOCKED
 }
 
+/// Lý do một phiên đăng nhập (`refresh_tokens`) bị thu hồi — FE dùng để báo cho máy bị đăng xuất.
+enum SessionRevokeReason {
+  LOGOUT
+  LOGOUT_ALL
+  SESSION_LIMIT
+  RELOGIN
+  PASSWORD_CHANGED
+  PASSWORD_RESET
+  REVOKED_BY_USER
+  USER_INACTIVE
+  ADMIN
+}
+
 enum Gender {
   MALE
   FEMALE
@@ -188,17 +201,19 @@ model Auth {
 }
 
 model RefreshToken {
-  id           String    @id @default(uuid()) @db.Uuid
-  userId       String    @db.Uuid
-  sid          String    @db.VarChar(50)
-  tokenHash    String    @unique @db.VarChar(100)
-  expiresAt    DateTime  @db.Timestamptz(3)
-  revokedAt    DateTime? @db.Timestamptz(3)
-  replacedById String?   @db.VarChar(100)
-  userAgent    String?   @db.VarChar(300)
-  ip           String?   @db.VarChar(45)
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
-  lastUsedAt   DateTime? @db.Timestamptz(3)
+  id           String               @id @default(uuid()) @db.Uuid
+  userId       String               @db.Uuid
+  sid          String               @db.VarChar(50)
+  tokenHash    String               @unique @db.VarChar(100)
+  expiresAt    DateTime             @db.Timestamptz(3)
+  revokedAt    DateTime?            @db.Timestamptz(3)
+  /// Null với phiên còn sống và dữ liệu cũ trước khi có cột này.
+  revokeReason SessionRevokeReason?
+  replacedById String?              @db.VarChar(100)
+  userAgent    String?              @db.VarChar(300)
+  ip           String?              @db.VarChar(45)
+  createdAt    DateTime             @default(now()) @db.Timestamptz(3)
+  lastUsedAt   DateTime?            @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

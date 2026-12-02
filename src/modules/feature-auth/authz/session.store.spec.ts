@@ -73,7 +73,7 @@ describe('DbSessionStore.isActive', () => {
     const { store } = makeStore(findFirst);
 
     await expect(store.isActive('sid-1')).resolves.toBe(true);
-    await store.revoke('sid-1');
+    await store.revoke('sid-1', 'LOGOUT');
 
     await expect(store.isActive('sid-1')).resolves.toBe(false);
   });
@@ -83,11 +83,39 @@ describe('DbSessionStore.isActive', () => {
     const { store, tx } = makeStore(findFirst);
 
     await store.isActive('sid-1');
-    await store.revokeAllByUser('u1');
+    await store.revokeAllByUser('u1', 'LOGOUT_ALL');
 
-    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { userId: 'u1', revokedAt: null } }),
-    );
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'LOGOUT_ALL' },
+    });
     await expect(store.isActive('sid-1')).resolves.toBe(false);
+  });
+});
+
+describe('DbSessionStore — lý do thu hồi', () => {
+  it('revoke ghi kèm lý do', async () => {
+    const { store, prisma } = makeStore(jest.fn());
+    await store.revoke('sid-1', 'REVOKED_BY_USER');
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { sid: 'sid-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'REVOKED_BY_USER' },
+    });
+  });
+
+  it('revocationOf chỉ đọc phiên đã thu hồi; không có dòng thu hồi thì null, dữ liệu cũ thì reason null', async () => {
+    const findFirst = jest
+      .fn()
+      .mockResolvedValueOnce({ revokeReason: 'SESSION_LIMIT' })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ revokeReason: null });
+    const { store } = makeStore(findFirst);
+    await expect(store.revocationOf('sid-1')).resolves.toEqual({ reason: 'SESSION_LIMIT' });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { sid: 'sid-1', revokedAt: { not: null } },
+      select: { revokeReason: true },
+    });
+    await expect(store.revocationOf('sid-2')).resolves.toBeNull();
+    await expect(store.revocationOf('sid-cu')).resolves.toEqual({ reason: null });
   });
 });

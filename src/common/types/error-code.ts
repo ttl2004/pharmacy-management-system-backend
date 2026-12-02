@@ -27,6 +27,8 @@ export enum ErrorCode {
   TOKEN_EXPIRED = 1301,
   TOKEN_REUSED = 1302,
   SESSION_REVOKED = 1303,
+  /** Phiên cần thu hồi không thuộc người gọi, đã thu hồi hoặc đã hết hạn — không phân biệt để không lộ sự tồn tại. */
+  SESSION_NOT_FOUND = 1304,
 
   //- Mailer
   MAILER_CONFIG_MISSING = 1400,

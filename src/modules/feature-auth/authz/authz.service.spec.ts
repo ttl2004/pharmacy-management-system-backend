@@ -203,9 +203,10 @@ describe('AuthzService security events', () => {
   it('logout-all ghi LOGOUT_ALL cho nhân viên, không ghi cho khách hàng', async () => {
     const staff = make(null);
     await staff.service.logoutAll({ userId: 'u1', role: 'SALES_STAFF', sid: 's' } as never, CTX);
-    expect(staff.tx.refreshToken.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { userId: 'u1', revokedAt: null } }),
-    );
+    expect(staff.tx.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'LOGOUT_ALL' },
+    });
     // Cùng transaction với việc thu hồi: truyền client `tx` làm đối số thứ hai.
     expect(staff.security.record).toHaveBeenCalledWith(
       [{ type: 'AUTH.LOGOUT_ALL', actorId: 'u1', actorRoleCode: 'SALES_STAFF', sessionId: 's', context: CTX }],

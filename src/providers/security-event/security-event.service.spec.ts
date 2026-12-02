@@ -41,7 +41,10 @@ describe('SecurityEventService.record', () => {
   });
 
   it('danh mục khớp bảng B.4', () => {
-    expect(Object.keys(SECURITY_EVENTS)).toHaveLength(9);
+    expect(Object.keys(SECURITY_EVENTS)).toHaveLength(11);
+    // Đa phiên đăng nhập: đăng xuất từng thiết bị và vượt giới hạn 5 phiên.
+    expect(SECURITY_EVENTS['AUTH.SESSION_REVOKED_BY_USER']).toEqual({ severity: 0, outcome: 'SUCCESS' });
+    expect(SECURITY_EVENTS['AUTH.SESSION_LIMIT_EXCEEDED']).toEqual({ severity: 1, outcome: 'SUCCESS' });
     expect(SECURITY_EVENTS['AUTH.BRUTE_FORCE_SUSPECTED']).toEqual({ severity: 2, outcome: 'DENIED' });
     expect(SECURITY_EVENTS['AUTH.LOGIN_FAILED_BURST']).toEqual({ severity: 2, outcome: 'DENIED' });
   });

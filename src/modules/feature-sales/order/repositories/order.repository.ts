@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { OrderChannel, OrderStatus, Prisma, UserStatus } from '@prisma/client';
+import { OrderChannel, OrderStatus, Prisma, RecordStatus } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
-import { AuthRole } from 'src/common/types/common.enum';
 import type { SellableUnit } from '../../core/order-lines';
 
 const BRANCH_BRIEF = { select: { id: true, code: true, name: true } } as const;
@@ -21,7 +20,7 @@ const ORDER_LIST_SELECT = {
   completedAt: true,
   cancelledAt: true,
   branch: BRANCH_BRIEF,
-  customer: { select: { id: true, fullName: true, phoneNumber: true } },
+  customer: { select: { id: true, name: true, phone: true } },
   staff: USER_BRIEF,
   _count: { select: { items: { where: { isDeleted: false } } } },
 } satisfies Prisma.OrderSelect;
@@ -100,14 +99,12 @@ function toDetail(row: OrderDetailRow): OrderDetail {
   return { ...rest, cancelledByUser: row.status === OrderStatus.CANCELLED ? updatedByUser : null };
 }
 
-/** Kết quả tìm-hoặc-tạo hồ sơ người mua tại quầy. */
-export interface WalkInCustomer {
+/** Kết quả tìm-hoặc-tạo khách tại quầy (bảng `customers`). */
+export interface PosCustomer {
   id: string;
-  /** false = SĐT thuộc tài khoản nhân viên. */
-  isCustomer: boolean;
   isDeleted: boolean;
-  status: UserStatus;
-  /** true = hồ sơ vừa được tạo trong câu lệnh này. */
+  status: RecordStatus;
+  /** true = khách vừa được tạo trong câu lệnh này. */
   created: boolean;
 }
 
@@ -232,29 +229,24 @@ export class OrderRepository {
   }
 
   /**
-   * Hồ sơ người mua theo SĐT — chưa có thì tạo (vai trò CUSTOMER, KHÔNG có dòng `auths` nên chưa đăng nhập được). MỘT câu
-   * `INSERT … ON CONFLICT`: hai quầy cùng nhập một SĐT mới cũng chỉ ra một hồ sơ. SĐT đã có thì trả nguyên bản ghi cũ (không
-   * đổi tên) để service tự quyết có dùng được không. `xmax = 0` chỉ đúng với dòng vừa INSERT — dùng để biết có tạo mới.
-   * `id` sinh ở DB vì `@default(uuid())` của Prisma không áp cho SQL thô.
+   * Khách theo SĐT trong pool chung `customers` - chưa có thì tạo. MỘT câu `INSERT ... ON CONFLICT`: hai quầy cùng nhập
+   * một SĐT mới cũng chỉ ra một khách. SĐT đã có thì trả nguyên bản ghi cũ (không đổi tên) để service tự quyết có dùng
+   * được không. `xmax = 0` chỉ đúng với dòng vừa INSERT - dùng để biết có tạo mới.
+   * `id` sinh ở DB vì `@default(uuid())` của Prisma không áp cho SQL thô. Mã `KH` + 6 số lấy từ `customer_code_seq`,
+   * cùng công thức với `CustomerRepository.nextCodeWith` (số vượt 999999 giữ nguyên mọi chữ số, không cắt như `lpad`).
    */
-  async upsertWalkInCustomer(
+  async upsertCustomerByPhone(
     tx: Prisma.TransactionClient,
-    input: { phoneNumber: string; fullName: string; actorId: string },
-  ): Promise<WalkInCustomer> {
-    const [row] = await tx.$queryRaw<WalkInCustomer[]>(Prisma.sql`
-      WITH upserted AS (
-        INSERT INTO "users" ("id", "phoneNumber", "fullName", "roleId", "createdBy")
-        SELECT gen_random_uuid(), ${input.phoneNumber}, ${input.fullName}, r."id", ${input.actorId}::uuid
-        FROM "roles" r
-        WHERE r."code" = ${AuthRole.CUSTOMER}
-        ON CONFLICT ("phoneNumber") DO UPDATE SET "phoneNumber" = EXCLUDED."phoneNumber"
-        RETURNING "id", "roleId", "isDeleted", "status", (xmax = 0) AS "created"
-      )
-      SELECT u."id", (r."code" = ${AuthRole.CUSTOMER}) AS "isCustomer", u."isDeleted", u."status"::text AS "status",
-             u."created"
-      FROM upserted u
-      JOIN "roles" r ON r."id" = u."roleId"`);
-    if (!row) throw new Error('Chưa seed vai trò CUSTOMER — chạy npm run seed:permissions');
+    input: { phone: string; name: string; actorId: string },
+  ): Promise<PosCustomer> {
+    const [row] = await tx.$queryRaw<PosCustomer[]>(Prisma.sql`
+      INSERT INTO "customers" ("id", "code", "name", "phone", "createdBy")
+      SELECT gen_random_uuid(),
+             'KH' || repeat('0', GREATEST(0, 6 - length(s.n::text))) || s.n::text,
+             ${input.name}, ${input.phone}, ${input.actorId}::uuid
+      FROM (SELECT nextval('customer_code_seq') AS n) s
+      ON CONFLICT ("phone") DO UPDATE SET "phone" = EXCLUDED."phone"
+      RETURNING "id", "isDeleted", "status"::text AS "status", (xmax = 0) AS "created"`);
     return row;
   }
 

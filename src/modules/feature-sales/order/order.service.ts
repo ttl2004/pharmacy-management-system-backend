@@ -7,7 +7,6 @@ import {
   RecordStatus,
   StockRefType,
   TransactionStatus,
-  UserStatus,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -48,7 +47,9 @@ import {
   ReplaceOrderItemsRequest,
 } from './dtos/order.request';
 import { SalesRollupRepository } from '../../feature-report/sales-rollup.repository';
-import { OrderDetail, OrderHead, OrderRepository, WalkInCustomer } from './repositories/order.repository';
+import { OrderDetail, OrderHead, OrderRepository, PosCustomer } from './repositories/order.repository';
+import { linkCustomerToBranch } from 'src/modules/feature-customer/core/customer-branch-link';
+import { CUSTOMER_AUDIT_ENTITY } from 'src/modules/feature-customer/core/customer.constants';
 import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { SaleSafetyGate } from '../../feature-safety/sale-safety.gate';
 import type { StoredInteractionApproval } from '../../feature-safety/safety.types';
@@ -169,7 +170,7 @@ export class OrderService {
       conditions.push({
         OR: [
           { code: { contains: keyword, mode: 'insensitive' } },
-          { customer: { phoneNumber: { contains: keyword } } },
+          { customer: { phone: { contains: keyword } } },
         ],
       });
     }
@@ -199,8 +200,10 @@ export class OrderService {
         );
       }
       const customer = dto.customerPhone
-        ? await this.walkInCustomerOf(tx, dto.customerPhone, dto.customerName, actorId)
+        ? await this.posCustomerOf(tx, dto.customerPhone, dto.customerName, actorId)
         : null;
+      // Chi nhánh thấy khách kể từ lúc lập đơn (kể cả đơn sau này bị huỷ) - cùng transaction với đơn.
+      if (customer) await linkCustomerToBranch(tx, customer.id, branchId);
       // Bảng giá không dùng được (hết hạn, sai chi nhánh/người bán...) -> 1802, KHÔNG im lặng về giá chung.
       const book = dto.priceBookId ? await this.priceBooks.getUsableBook(dto.priceBookId, branchId, actorId) : null;
       const lines = buildOrderLines(
@@ -260,7 +263,7 @@ export class OrderService {
       if (customer?.created) {
         entries.push({
           event: 'CUSTOMER.CREATED',
-          entityType: SALES_AUDIT_ENTITY.USER,
+          entityType: CUSTOMER_AUDIT_ENTITY.CUSTOMER,
           entityId: customer.id,
           branchIds: [branchId],
           searchTerms: [code],
@@ -594,22 +597,22 @@ export class OrderService {
   }
 
   /**
-   * Người mua tại quầy (S9): có hồ sơ khách thì gắn, chưa có thì hệ thống tạo. SĐT thuộc nhân viên hoặc tài khoản đã
-   * khoá/xoá → 1602 — không gắn đơn của khách vào tài khoản người khác.
+   * Người mua tại quầy (S9): tìm khách theo SĐT trong pool chung, chưa có thì hệ thống tạo. Khách đã ngừng hoạt động
+   * hoặc đã bị xoá mềm thì không bán được (1602). SĐT trùng nhân viên không còn là vấn đề: `customers` tách khỏi `users`.
    */
-  private async walkInCustomerOf(
+  private async posCustomerOf(
     tx: Prisma.TransactionClient,
-    phoneNumber: string,
+    phone: string,
     name: string | undefined,
     actorId: string,
-  ): Promise<WalkInCustomer> {
-    const customer = await this.orders.upsertWalkInCustomer(tx, {
-      phoneNumber,
-      fullName: name ?? `Khách ${phoneNumber}`,
+  ): Promise<PosCustomer> {
+    const customer = await this.orders.upsertCustomerByPhone(tx, {
+      phone,
+      name: name ?? `Khách ${phone}`,
       actorId,
     });
-    if (!customer.isCustomer || customer.isDeleted || customer.status !== UserStatus.ACTIVE) {
-      throw invalidReference('số điện thoại này thuộc nhân viên hoặc tài khoản đã khoá — không gắn được làm khách mua');
+    if (customer.isDeleted || customer.status !== RecordStatus.ACTIVE) {
+      throw invalidReference('khách hàng đã ngừng hoạt động hoặc đã bị xoá');
     }
     return customer;
   }

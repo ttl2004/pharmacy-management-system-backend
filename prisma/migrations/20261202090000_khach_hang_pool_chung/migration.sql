@@ -130,9 +130,12 @@ SELECT
     s."dateOfBirth",
     s."gender",
     s."address",
-    CASE WHEN s."status" = 'ACTIVE' THEN 'ACTIVE' ELSE 'INACTIVE' END::"RecordStatus",
+    -- Khách cũ đã xoá mềm nhưng còn giữ SĐT: chuyển thành NGỪNG HOẠT ĐỘNG (isDeleted = false) thay vì giữ cờ xoá,
+    -- vì SĐT của dòng isDeleted = true không bán/tra cứu/tạo lại được và không có API khôi phục (ngõ cụt vĩnh viễn).
+    -- Quản lý bật lại được bằng customer:manage. Dòng xoá mềm không có SĐT (đã nhả SĐT) vẫn giữ isDeleted = true.
+    CASE WHEN s."status" = 'ACTIVE' AND NOT (s."isDeleted" AND s."phoneNumber" IS NOT NULL) THEN 'ACTIVE' ELSE 'INACTIVE' END::"RecordStatus",
     CASE WHEN EXISTS (SELECT 1 FROM "auths" a WHERE a."userId" = s."id") THEN s."id" ELSE NULL END,
-    s."isDeleted",
+    s."isDeleted" AND s."phoneNumber" IS NULL,
     s."createdAt",
     s."createdBy",
     s."updatedAt",

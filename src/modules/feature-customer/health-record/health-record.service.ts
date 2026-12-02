@@ -12,7 +12,7 @@ import { linkCustomerToBranch } from '../core/customer-branch-link';
 import { runCustomerTransaction } from '../core/customer-transaction';
 import { CUSTOMER_AUDIT_ENTITY } from '../core/customer.constants';
 import { CustomerRepository } from '../customer/repositories/customer.repository';
-import { type HealthRecordDto, toHealthRecordDto } from './dtos/health-record.response';
+import { type HealthRecordDto, toHealthRecordDto, toInvalidatedHealthRecordDto } from './dtos/health-record.response';
 import { assertCanViewHealth } from './health-record-access';
 import { mergeForWhomLabels } from './health-record-labels';
 import { insertHealthRecord, recordConsentIfNeeded } from './health-record-write';
@@ -130,7 +130,7 @@ export class HealthRecordService {
           metadata: { customerId: existing.customerId },
         },
       ]);
-      return toHealthRecordDto(await this.requireRecord(tx, id));
+      return toInvalidatedHealthRecordDto(await this.requireRecord(tx, id));
     });
   }
 

@@ -117,7 +117,8 @@ export class CustomerListWithTotalsRepository {
   /** `field:dir` -> ORDER BY từ whitelist; sai -> createdAt desc. Luôn thêm id để ổn định trang. */
   private buildOrder(p: CustomerListParams): Prisma.Sql {
     const [field, dir] = (p.sort ?? '').split(':');
-    const column = SORT_COLUMNS[field];
+    // hasOwn: chặn khoá kế thừa như `constructor`/`__proto__` (tra thẳng sẽ ra hàm/đối tượng, không phải tên cột).
+    const column = Object.hasOwn(SORT_COLUMNS, field) ? SORT_COLUMNS[field] : undefined;
     if (!column) return Prisma.sql`ORDER BY t."createdAt" DESC, t."id"`;
     const direction = dir?.toLowerCase() === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     return Prisma.sql`ORDER BY ${Prisma.raw(column)} ${direction}, t."id"`;

@@ -26,6 +26,14 @@ export interface HealthRecordDto {
   invalidatedByName: string | null;
 }
 
+/**
+ * Kết quả của "đánh dấu không còn đúng": endpoint này chỉ cần quyền `health-record:invalidate` và không ghi VIEWED,
+ * nên không trả nội dung bệnh sử. `content` giữ khoá nhưng để rỗng vì FE đang parse bắt buộc chuỗi.
+ */
+export function toInvalidatedHealthRecordDto(row: HealthRecordRow): HealthRecordDto {
+  return { ...toHealthRecordDto(row), content: '' };
+}
+
 export function toHealthRecordDto(row: HealthRecordRow): HealthRecordDto {
   return {
     id: row.id,

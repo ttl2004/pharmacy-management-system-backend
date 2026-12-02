@@ -120,7 +120,8 @@ export class CreateCustomerRequest {
  * tuỳ chọn mới được null; `name`, `phone` gửi null là lỗi. Nhóm và ghi chú không nằm ở đây (xem branch-profile).
  */
 export class UpdateCustomerRequest {
-  @IsOptional()
+  // Cột `code` NOT NULL: không dùng IsOptional (nó cho null lọt xuống Prisma -> 500); null bị IsString chặn -> 400.
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(blankCodeToUndefined)
   @IsString()
   @MaxLength(20)

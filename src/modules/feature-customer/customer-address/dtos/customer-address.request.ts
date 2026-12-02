@@ -51,21 +51,23 @@ export class CreateCustomerAddressRequest {
 
 /** Sửa từng trường: không gửi = giữ nguyên; `address` nếu gửi thì không được rỗng. */
 export class UpdateCustomerAddressRequest {
-  @IsOptional()
+  // label/receiverName/phone/province/ward là cột NOT NULL: dùng ValidateIf (không dùng IsOptional, nó cho null lọt
+  // xuống Prisma -> 500); gửi null bị IsString chặn -> 400. Muốn xoá thì gửi chuỗi rỗng.
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString()
   @MaxLength(100)
   @ApiPropertyOptional()
   label?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString()
   @MaxLength(100)
   @ApiPropertyOptional()
   receiverName?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString()
   @MaxLength(20)
@@ -80,14 +82,14 @@ export class UpdateCustomerAddressRequest {
   @ApiPropertyOptional()
   address?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString()
   @MaxLength(100)
   @ApiPropertyOptional()
   province?: string;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString()
   @MaxLength(100)

@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RecordStatus } from '@prisma/client';
 import { Transform } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { IsDateOnly } from 'src/common/validators/is-date-only.validator';
 import { toVietnamPhone } from 'src/common/utils/string-transform.util';
 import { VIETNAM_PHONE_PATTERN } from 'src/common/utils/phone.util';
@@ -25,7 +25,8 @@ export class CustomerQuery extends CustomerBranchQuery {
   keyword?: string;
 
   @IsOptional()
-  @Matches(/^([0-9a-fA-F-]{36}|none)$/, { message: 'groupId phải là uuid hoặc "none"' })
+  @ValidateIf((_, value) => value !== 'none')
+  @IsUUID(undefined, { message: 'groupId phải là uuid hoặc "none"' })
   @ApiPropertyOptional({ description: 'Id nhóm khách, hoặc "none" = chưa có nhóm (cần chọn chi nhánh)' })
   groupId?: string;
 

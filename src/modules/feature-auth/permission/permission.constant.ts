@@ -110,12 +110,13 @@ export const PERMISSION_CATALOG = [
   { code: 'report:read', name: 'Xem báo cáo', module: 'report', sortOrder: 1 },
   { code: 'report:reconcile', name: 'Xem nhật ký và chạy đối soát doanh thu', module: 'report', sortOrder: 2 },
   { code: 'dqg:read', name: 'Xem ghép mã và nhật ký liên thông Dược Quốc gia', module: 'dqg', sortOrder: 1 },
-  { code: 'dqg:write', name: 'Ghép mã, gửi liên thông Dược Quốc gia', module: 'dqg', sortOrder: 2 },
+  { code: 'dqg:write', name: 'Ghép mã thuốc với CSDL Dược Quốc gia', module: 'dqg', sortOrder: 2 },
+  { code: 'dqg:send', name: 'Gửi và kiểm tra phiếu liên thông Dược Quốc gia', module: 'dqg', sortOrder: 3 },
   {
     code: 'dqg:connect',
     name: 'Kết nối / huỷ kết nối CSDL Dược (chỉ Quản trị toàn hệ thống)',
     module: 'dqg',
-    sortOrder: 3,
+    sortOrder: 4,
   },
   // Cấu hình chung toàn hệ thống (gồm API key tốn phí): cố ý KHÔNG cấp mặc định cho vai trò nào, chỉ SUPER_ADMIN.
   // Muốn mở cho vai trò khác thì tự tick trên ma trận quyền.

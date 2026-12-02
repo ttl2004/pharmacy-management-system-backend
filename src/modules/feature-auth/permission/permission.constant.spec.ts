@@ -127,6 +127,15 @@ describe('Danh mục quyền và mã lỗi', () => {
     expect(grants(AuthRole.CUSTOMER).filter((code) => code.startsWith('drug:'))).toEqual([]);
   });
 
+  it('liên thông (2026-12-02): chỉ ADMIN gửi / kiểm tra phiếu (dqg:send); PM vẫn xem + ghép mã nhưng không gửi', () => {
+    const grants = (role: AuthRole) => [...(DEFAULT_ROLE_GRANTS[role] ?? [])] as string[];
+    expect(grants(AuthRole.ADMIN)).toEqual(expect.arrayContaining(['dqg:read', 'dqg:write', 'dqg:send']));
+    expect(grants(AuthRole.PHARMACY_MANAGER)).toEqual(expect.arrayContaining(['dqg:read', 'dqg:write']));
+    for (const role of [AuthRole.PHARMACY_MANAGER, AuthRole.SALES_STAFF, AuthRole.CUSTOMER]) {
+      expect(grants(role)).not.toContain('dqg:send');
+    }
+  });
+
   describe('ma trận quyền kho (duyệt 2026-10-14) — nhà cung cấp và phiếu nhập', () => {
     const grants = (role: AuthRole) => [...(DEFAULT_ROLE_GRANTS[role] ?? [])] as string[];
 

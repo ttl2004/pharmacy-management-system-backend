@@ -305,7 +305,7 @@ export class DqgPayloadBuilder {
       if (moved.has(item.batchId)) continue;
       const system = item.bookQuantityAtConfirm ?? item.systemQuantity;
       if (system === null || item.actualQuantity === null) {
-        warnings.push(`Bỏ dòng lô ${item.batchId}: thiếu tồn hệ thống / tồn thực tế`);
+        warnings.push(`Lô ${item.batchId}: thiếu tồn hệ thống / tồn thực tế nên không gửi dòng này`);
         continue;
       }
       const actual = system + item.quantity;
@@ -418,36 +418,37 @@ export class DqgPayloadBuilder {
     for (const line of lines) {
       const batch = batchById.get(line.batchId);
       if (!batch) {
-        warnings.push(`Bỏ dòng: không tìm thấy lô ${line.batchId}`);
+        warnings.push(`Không tìm thấy lô ${line.batchId} nên không gửi dòng này`);
         continue;
       }
       const { product } = batch;
-      const label = `${product.code} (lô ${batch.batchNumber})`;
-      if (!product.trackBatches || batch.batchNumber === NO_LOT_BATCH) {
-        warnings.push(`Bỏ dòng ${label}: hàng không theo lô, CSDL Dược yêu cầu số lô`);
-        continue;
-      }
+      const label = product.code;
+      // Thứ tự kiểm tra: loại hàng trước (hàng hoá không phải thuốc thì chuyện lô không còn ý nghĩa), rồi mới tới lô.
       const drug = product.drug;
       if (product.type !== 'DRUG' || !drug) {
-        warnings.push(`Bỏ dòng ${label}: hàng hoá không phải thuốc`);
+        warnings.push(`${label}: không phải thuốc nên không gửi lên CSDL Dược`);
         continue;
       }
       if (drug.source !== 'DQG') {
-        warnings.push(`Bỏ dòng ${label}: thuốc tự thêm, không thuộc danh mục CSDL Dược`);
+        warnings.push(`${label}: thuốc tự thêm, không có trong danh mục CSDL Dược nên không gửi`);
+        continue;
+      }
+      if (!product.trackBatches || batch.batchNumber === NO_LOT_BATCH) {
+        warnings.push(`${label}: thuốc chưa quản lý theo lô, CSDL Dược bắt buộc có số lô nên không gửi`);
         continue;
       }
       if (drug.code.length > 20) {
-        warnings.push(`Bỏ dòng ${label}: mã thuốc "${drug.code}" dài quá 20 ký tự`);
+        warnings.push(`${label}: mã thuốc "${drug.code}" dài quá 20 ký tự nên không gửi`);
         continue;
       }
       const base = product.units[0];
       const unitId = base?.nationalUnitCode ?? base?.unit.nationalUnitCode ?? null;
       if (!unitId) {
-        warnings.push(`Bỏ dòng ${label}: đơn vị cơ bản chưa ghép mã đơn vị quốc gia`);
+        warnings.push(`${label}: đơn vị cơ bản chưa ghép mã đơn vị quốc gia nên không gửi`);
         continue;
       }
       if (!drug.packagings.some((packaging) => packaging.nationalUnitCode === unitId)) {
-        warnings.push(`Bỏ dòng ${label}: đơn vị ${unitId} không thuộc quy cách đóng gói của thuốc ${drug.code}`);
+        warnings.push(`${label}: đơn vị ${unitId} không thuộc quy cách đóng gói của thuốc ${drug.code} nên không gửi`);
         continue;
       }
       keptBatchIds.push(line.batchId);

@@ -1,5 +1,5 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { OrderStatus, type Prisma } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorCode } from 'src/common/types/error-code';
 import { maskPhone } from 'src/common/utils/mask.util';
@@ -45,8 +45,8 @@ export class OrderCustomerService {
       // Chiếm đơn bằng cập nhật có điều kiện: hai request gắn song song chỉ một bên thắng, bên kia 409 và rollback hết.
       const claimed = await this.orders.claim(tx, orderId, { customerId: null }, {
         customerId: customer.id,
-        updatedAt: new Date(),
-        updatedBy: actorId,
+        // Đơn đã huỷ: người huỷ suy từ `updatedByUser` nên không được ghi đè; người gắn vẫn có trong audit.
+        ...(head.status === OrderStatus.CANCELLED ? {} : { updatedAt: new Date(), updatedBy: actorId }),
       });
       if (!claimed) throw alreadyAttached();
 

@@ -94,7 +94,8 @@ export type OrderDetail = Omit<OrderDetailRow, 'updatedByUser'> & {
 /**
  * Người huỷ = `updatedByUser` của đơn, chỉ khi đơn CANCELLED — không thêm cột. Đúng vì huỷ (kể cả huỷ hoá đơn đã thu và
  * job tự huỷ) là lần ghi CUỐI lên đơn: mọi thao tác ghi đơn đều là `claim` yêu cầu PENDING/COMPLETED, nên đơn CANCELLED
- * không còn bị ghi lại (rollup/yêu thích chỉ ghi bảng khác).
+ * không còn bị ghi lại (rollup/yêu thích chỉ ghi bảng khác). Ngoại lệ duy nhất: gắn SĐT vào đơn đã huỷ vẫn ghi `customerId`
+ * nhưng KHÔNG chạm `updatedAt/updatedBy` (xem `OrderCustomerService.attach`), nên người huỷ giữ nguyên.
  */
 function toDetail(row: OrderDetailRow): OrderDetail {
   const { updatedByUser, ...rest } = row;

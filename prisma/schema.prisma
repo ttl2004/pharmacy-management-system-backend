@@ -1645,6 +1645,7 @@ model DdinterInteraction {
   management  String? @map("Management")
 
   @@index([ddinterIdA, ddinterIdB])
+  @@index([ddinterIdB])
   @@index([level, id])
   @@map("ddinter_interactions_final")
 }
@@ -1701,6 +1702,7 @@ model NationalDrugDdinterMapping {
   suggestedScore       Float?  @map("suggested_score")
 
   @@id([registrationNumber, ingredientOrder])
+  @@index([ddinterId])
   @@map("national_drug_ddinter_mapping")
 }
 

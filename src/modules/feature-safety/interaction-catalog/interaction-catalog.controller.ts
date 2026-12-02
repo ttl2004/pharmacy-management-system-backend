@@ -10,10 +10,12 @@ import {
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
 import {
   DeleteOrphanNoteQuery,
+  DrugPairsQuery,
   InteractionCatalogQuery,
   SaveInteractionNoteRequest,
 } from './dtos/interaction-catalog.dto';
 import { InteractionCatalogService } from './interaction-catalog.service';
+import { InteractionDrugPairsService } from './interaction-drug-pairs.service';
 
 /**
  * Danh mục tương tác thuốc cho màn quản trị: hoạt chất, tương tác hoạt chất–hoạt chất / thức ăn / bệnh, ánh xạ thuốc → hoạt chất (chỉ đọc) và
@@ -24,7 +26,23 @@ import { InteractionCatalogService } from './interaction-catalog.service';
 @ApiBearerAuth(AUTH_JWT)
 @UseGuards(AuthzGuard, PermissionGuard)
 export class InteractionCatalogController {
-  constructor(private readonly catalog: InteractionCatalogService) {}
+  constructor(
+    private readonly catalog: InteractionCatalogService,
+    private readonly drugPairs: InteractionDrugPairsService,
+  ) {}
+
+  @AnyAuthenticated()
+  @Get('drug-pairs')
+  @ApiResponse({ status: 400, description: 'RECORD_NOT_FOUND (1600): số đăng ký không có trong dữ liệu ánh xạ' })
+  @ApiOperation({
+    description:
+      'Các thuốc tương tác với thuốc đã chọn (`registrationNumber`), mỗi thuốc một dòng kèm các cặp hoạt chất; sắp theo mức ' +
+      'nặng trước. Lọc `level` (mức cao nhất của dòng), `search` (tên / số đăng ký), `goodsOnly`. Mọi vai trò đã đăng nhập ' +
+      'đều xem được.',
+  })
+  listDrugPairs(@Query() query: DrugPairsQuery) {
+    return this.drugPairs.list(query);
+  }
 
   @AnyAuthenticated()
   @Get('drugs')
@@ -50,7 +68,8 @@ export class InteractionCatalogController {
   @ApiOperation({
     description:
       'Ánh xạ số đăng ký thuốc → hoạt chất DDInter, MỖI THUỐC MỘT DÒNG kèm danh sách hoạt chất. Tìm theo số đăng ký / tên thuốc / hoạt chất; ' +
-      'lọc `level` = MATCHED (khớp đủ) | UNMATCHED (còn hoạt chất chưa khớp) | REVIEW (cần xem lại). Mọi vai trò đã đăng nhập đều xem được.',
+      'lọc `level` = MATCHED (khớp đủ) | UNMATCHED (còn hoạt chất chưa khớp) | REVIEW (cần xem lại); `goodsOnly` = chỉ thuốc có ' +
+      'trong hàng hoá. Mọi vai trò đã đăng nhập đều xem được.',
   })
   mappings(@Query() query: InteractionCatalogQuery) {
     return this.catalog.listMappings(query);

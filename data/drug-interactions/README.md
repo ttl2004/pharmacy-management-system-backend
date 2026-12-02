@@ -11,6 +11,8 @@ Chép 5 file CSV sau vào thư mục này, rồi chạy tay `npm run import:inte
 | `drug_food_interactions.csv` | `drug_food_interactions` | Hoạt chất – thức ăn |
 | `national-drug-ddinter-mapping.csv` | `national_drug_ddinter_mapping` | Số đăng ký thuốc → hoạt chất (POS tra cứu; màn quản trị hiện tab "Thuốc – Hoạt chất": mỗi thuốc một dòng, gộp các hoạt chất, + ghi chú) |
 
+- Tab "Thuốc - Thuốc" của màn quản trị (`GET /interaction-catalog/drug-pairs`) không có file riêng: suy ra từ bảng ánh xạ và
+  bảng cặp hoạt chất.
 - Cả 5 bảng được thay trong một transaction: lỗi giữa chừng thì giữ nguyên bản cũ.
 - Ghi chú của quản trị lưu ở bảng riêng `interaction_notes`, nạp lại không làm mất. Ghi chú gắn theo khoá tự nhiên
   (mã hoạt chất / cặp / thuốc + tên bệnh|thức ăn + thứ tự trong nhóm trùng / số đăng ký thuốc), không theo `id` của CSV.

@@ -1,6 +1,6 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { AbstractBaseQuery } from 'src/providers/abstract-base/abstract-base.query';
 import { NOTE_KINDS, type NoteKind } from '../interaction-note-key';
 
@@ -9,8 +9,30 @@ export const ITEM_SEVERITIES = ['Major', 'Moderate', 'Minor'] as const;
 /** Bộ lọc của danh sách ánh xạ (dùng chung tham số `level`): đã khớp hoạt chất / chưa khớp / cần xem lại. */
 export const MAPPING_STATUSES = ['MATCHED', 'UNMATCHED', 'REVIEW'] as const;
 
+/**
+ * Trần số trang riêng của danh mục tương tác: bảng cặp hoạt chất khoảng 235 nghìn dòng, 10 dòng mỗi trang là hơn 23 nghìn
+ * trang, vượt trần chung `MAX_PAGE`.
+ */
+export const CATALOG_MAX_PAGE = 100_000;
+
 /** Bộ lọc dùng chung của các danh sách. `level` chỉ nhận giá trị hợp lệ của từng danh sách (service kiểm tra). */
-export class InteractionCatalogQuery extends AbstractBaseQuery {
+export class InteractionCatalogQuery extends OmitType(AbstractBaseQuery, ['page'] as const) {
+  @ApiPropertyOptional({ example: 1, description: 'Số trang' })
+  @IsOptional()
+  @Transform(({ value }) => Number(value))
+  @IsInt()
+  @Min(1)
+  @Max(CATALOG_MAX_PAGE)
+  page: number = 1;
+
+  @ApiPropertyOptional({
+    description: 'true = chỉ thuốc có trong hàng hoá đang bán (dùng cho `mappings` và `drug-pairs`).',
+  })
+  @IsOptional()
+  @Transform(({ obj }) => String((obj as Record<string, unknown>).goodsOnly) === 'true')
+  @IsBoolean()
+  goodsOnly?: boolean;
+
   @ApiPropertyOptional({
     description:
       'Mức độ: Major | Moderate | Minor | Unknown (cặp hoạt chất). Danh sách ánh xạ: MATCHED | UNMATCHED | REVIEW.',
@@ -19,6 +41,15 @@ export class InteractionCatalogQuery extends AbstractBaseQuery {
   @IsString()
   @MaxLength(20)
   level?: string;
+}
+
+/** Tra thuốc tương tác với một thuốc đã chọn. */
+export class DrugPairsQuery extends InteractionCatalogQuery {
+  @ApiProperty({ description: 'Số đăng ký của thuốc đã chọn.' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  registrationNumber!: string;
 }
 
 export const NOTE_MAX_LENGTH = 2000;

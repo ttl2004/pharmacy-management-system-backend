@@ -9,10 +9,12 @@ import {
   type DrugItem,
   type FoodItem,
   InteractionCatalogRepository,
+  type MappingItem,
   type PairItem,
 } from './interaction-catalog.repository';
 import {
   ITEM_SEVERITIES,
+  MAPPING_STATUSES,
   PAIR_LEVELS,
   type InteractionCatalogQuery,
   type SaveInteractionNoteRequest,
@@ -20,6 +22,7 @@ import {
 import {
   drugKey,
   itemKey,
+  mappingKey,
   type NoteKind,
   pairKey,
   parseItemKey,
@@ -56,6 +59,12 @@ const hashes = {
   pair: (r: PairItem) => sourceHash(r.level, r.interaction, r.management),
   disease: (r: DiseaseItem) => sourceHash(r.severity, r.description),
   food: (r: FoodItem) => sourceHash(r.severity, r.description, r.management, r.mechanism),
+  // Kết quả ghép các hoạt chất là "nội dung" của một thuốc: đổi hoạt chất được ghép / trạng thái xem lại thì ghi chú cần được xem lại.
+  mapping: (r: MappingItem) =>
+    sourceHash(
+      r.drugName,
+      ...r.ingredients.flatMap((i) => [String(i.order), i.name, i.ddinterId, i.needsReview ? '1' : '0']),
+    ),
 };
 
 @Injectable()
@@ -82,6 +91,16 @@ export class InteractionCatalogService {
       query,
       total,
       rows.map((row) => ({ row, key: pairKey(row.ddinterIdA, row.ddinterIdB), hash: hashes.pair(row) })),
+    );
+  }
+
+  async listMappings(query: InteractionCatalogQuery) {
+    const { rows, total } = await this.repo.listMappings(this.paging(query, MAPPING_STATUSES));
+    return this.page(
+      'MAPPING',
+      query,
+      total,
+      rows.map((row) => ({ row, key: mappingKey(row.registrationNumber), hash: hashes.mapping(row) })),
     );
   }
 
@@ -216,6 +235,9 @@ export class InteractionCatalogService {
     });
     add('PAIR', await this.repo.existingPairKeys(pairs));
 
+    const mappings = of('MAPPING').filter((k) => mappingKey(k) === k);
+    add('MAPPING', await this.repo.existingMappingKeys(mappings));
+
     for (const [kind, table] of [
       ['DISEASE', 'drug_disease_interactions'],
       ['FOOD', 'drug_food_interactions'],
@@ -272,6 +294,11 @@ export class InteractionCatalogService {
       if (!ids || pairKey(ids[0], ids[1]) !== refKey) return null;
       const row = await this.repo.findPair(ids[0], ids[1]);
       return row ? hashes.pair(row) : null;
+    }
+    if (kind === 'MAPPING') {
+      if (refKey === '' || mappingKey(refKey) !== refKey) return null;
+      const row = await this.repo.findMapping(refKey);
+      return row ? hashes.mapping(row) : null;
     }
     const parsed = parseItemKey(refKey);
     if (!parsed) return null;

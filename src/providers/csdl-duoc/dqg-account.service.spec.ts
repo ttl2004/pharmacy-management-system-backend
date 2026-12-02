@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { ErrorCode } from 'src/common/types/error-code';
+import { CsdlDuocHttpError, CsdlDuocLoginError } from './csdl-duoc-http.client';
 import { DqgAccountService } from './dqg-account.service';
 
 jest.mock('src/common/databases/advisory-lock', () => ({ lockAdvisoryKeys: jest.fn().mockResolvedValue(undefined) }));
@@ -59,5 +60,47 @@ describe('DqgAccountService.upsert() P2002', () => {
     await expect(service.upsert('CHAIN' as never, '0865701903', 'pw', 'u')).rejects.toMatchObject({
       errorCode: ErrorCode.DQG_CHAIN_ACCOUNT_EXISTS,
     });
+  });
+});
+
+describe('DqgAccountService.assertChainReachable()', () => {
+  function buildReach(opts: { chain?: boolean; check?: () => Promise<void> }) {
+    const prisma = {
+      dqgAccount: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue(opts.chain === false ? null : { id: 'acc-1', username: 'u', kind: 'CHAIN' }),
+      },
+    };
+    const http = { checkStoredAccount: jest.fn(opts.check ?? (() => Promise.resolve())), invalidateToken: jest.fn() };
+    const service = new DqgAccountService(prisma as never, http as never, {} as never);
+    return { service, http };
+  }
+
+  it('chưa có tài khoản chuỗi → 1640, không gọi CSDL Dược', async () => {
+    const { service, http } = buildReach({ chain: false });
+    await expect(service.assertChainReachable()).rejects.toMatchObject({
+      errorCode: ErrorCode.DQG_ACCOUNT_NOT_CONFIGURED,
+    });
+    expect(http.checkStoredAccount).not.toHaveBeenCalled();
+  });
+
+  it('bị từ chối đăng nhập → 1620', async () => {
+    const { service } = buildReach({ check: () => Promise.reject(new CsdlDuocLoginError('từ chối', 401)) });
+    await expect(service.assertChainReachable()).rejects.toMatchObject({ errorCode: ErrorCode.DQG_LOGIN_FAILED });
+  });
+
+  it('mất kết nối → giữ nguyên lỗi nguồn không phản hồi (1607)', async () => {
+    const { service } = buildReach({
+      check: () => Promise.reject(new CsdlDuocHttpError('Không gọi được CSDL Dược (x)')),
+    });
+    await expect(service.assertChainReachable()).rejects.toMatchObject({
+      errorCode: ErrorCode.DRUG_SOURCE_UNAVAILABLE,
+    });
+  });
+
+  it('kết nối ổn → không lỗi', async () => {
+    const { service } = buildReach({});
+    await expect(service.assertChainReachable()).resolves.toBeUndefined();
   });
 });

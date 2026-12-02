@@ -2,6 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { durationSeconds } from 'src/common/configs/env.validation';
 
+/**
+ * Số phiên đăng nhập còn sống tối đa của một người dùng. Lần đăng nhập khi đã đủ số này thu hồi TẤT CẢ phiên cũ
+ * (lý do `SESSION_LIMIT`) rồi mới cấp phiên mới.
+ */
+export const MAX_SESSIONS_PER_USER = 5;
+
 @Injectable()
 export class AuthConfig {
   readonly secret: string;

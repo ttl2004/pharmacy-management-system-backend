@@ -147,6 +147,8 @@ export const AUDIT_EVENTS = {
   'DQG_ACCOUNT.PASSWORD_CHANGED': { action: 'UPDATE', severity: 2, reasonRequired: false },
   'DQG_ACCOUNT.CHANGED': { action: 'UPDATE', severity: 2, reasonRequired: false },
   'DQG_ACCOUNT.CREATED': { action: 'CREATE', severity: 2, reasonRequired: false },
+  /** Xoá tài khoản chuỗi đã lưu trong hệ thống (không đụng tới tài khoản trên CSDL Dược). */
+  'DQG_ACCOUNT.DELETED': { action: 'DELETE', severity: 2, reasonRequired: false },
   /** Kiểm tra đăng nhập CSDL Dược (không lưu gì): ghi để truy vết người dò tài khoản. */
   'DQG_ACCOUNT.LOGIN_TESTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   /** Sửa cấu hình toàn hệ thống (cấu hình OCR): ảnh hưởng mọi người và chi phí gọi API. */

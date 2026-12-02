@@ -99,15 +99,18 @@ export class ResolveExceptionFilter implements ExceptionFilter {
       );
     }
 
-    response.status(statusCode).header('content-type', 'application/json').send({
-      timestamp: new Date().toISOString(),
-      path: request.url,
-      message: message,
-      errorCode: errorCode,
-      code,
-      statusCode,
-      // Chỉ thêm khoá `details` khi lỗi có kèm dữ liệu: body các lỗi khác giữ nguyên như cũ.
-      ...(details !== undefined && { details }),
-    });
+    response
+      .status(statusCode)
+      .header('content-type', 'application/json')
+      .send({
+        timestamp: new Date().toISOString(),
+        path: request.url,
+        message: message,
+        errorCode: errorCode,
+        code,
+        statusCode,
+        // Chỉ thêm khoá `details` khi lỗi có kèm dữ liệu: body các lỗi khác giữ nguyên như cũ.
+        ...(details !== undefined && { details }),
+      });
   }
 }

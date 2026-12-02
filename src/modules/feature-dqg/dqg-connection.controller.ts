@@ -21,7 +21,7 @@ import {
   status: 400,
   description:
     'Mã lỗi: HTTP_BAD_REQUEST (1002), RECORD_NOT_FOUND (1600), BRANCH_ACCESS_DENIED (1506), ' +
-    'DQG_LOGIN_FAILED (1620), DQG_CHAIN_ACCOUNT_EXISTS (1621), DQG_CHAIN_ACCOUNT_IN_FLIGHT (1627), DQG_CHAIN_ACCOUNT_MISSING (1628), DQG_CHAIN_USERNAME_MISMATCH (1629), ' +
+    'DQG_LOGIN_FAILED (1620), DQG_CHAIN_ACCOUNT_EXISTS (1621), DQG_CHAIN_ACCOUNT_IN_FLIGHT (1627), DQG_CHAIN_ACCOUNT_MISSING (1628), DQG_CHAIN_USERNAME_MISMATCH (1629), DQG_CHAIN_ACCOUNT_IN_USE (1630), ' +
     'PERMISSION_DENIED (1500, thao tác ghi kết nối chỉ SUPER_ADMIN), DRUG_SOURCE_UNAVAILABLE',
 })
 @UseGuards(AuthzGuard, PermissionGuard)
@@ -54,6 +54,17 @@ export class DqgConnectionController {
   })
   changeChainAccount(@Body() dto: UpdateDqgChainAccountRequest, @CurrentActor() actor: RequestActor) {
     return this.connections.updateChainAccount(dto, actor);
+  }
+
+  @RequirePermissions('dqg:connect')
+  @Delete('connections/chain-account')
+  @HttpCode(200)
+  @ApiOperation({
+    description:
+      'Xoá tài khoản cơ sở chính đã lưu trong hệ thống (chỉ SUPER_ADMIN); KHÔNG đụng tới tài khoản trên CSDL Dược. Còn chi nhánh đang kết nối bằng tài khoản này → 1630 (`details.branchCount`); còn phiếu chờ kết quả → 1627; chưa có tài khoản → 1628.',
+  })
+  deleteChainAccount(@CurrentActor() actor: RequestActor) {
+    return this.connections.deleteChainAccount(actor);
   }
 
   @RequirePermissions('dqg:connect')

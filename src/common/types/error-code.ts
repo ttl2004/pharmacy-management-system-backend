@@ -27,6 +27,8 @@ export enum ErrorCode {
   TOKEN_EXPIRED = 1301,
   TOKEN_REUSED = 1302,
   SESSION_REVOKED = 1303,
+  /** Phiên cần thu hồi không thuộc người gọi, đã thu hồi hoặc đã hết hạn — không phân biệt để không lộ sự tồn tại. */
+  SESSION_NOT_FOUND = 1304,
 
   //- Mailer
   MAILER_CONFIG_MISSING = 1400,
@@ -79,6 +81,8 @@ export enum ErrorCode {
   DQG_CHAIN_ACCOUNT_IN_FLIGHT = 1627,
   DQG_CHAIN_ACCOUNT_MISSING = 1628,
   DQG_CHAIN_USERNAME_MISMATCH = 1629,
+  DQG_CHAIN_ACCOUNT_IN_USE = 1630,
+  DQG_CHAIN_ACCOUNT_SYNC_OPEN = 1631,
   DQG_ACCOUNT_NOT_CONFIGURED = 1640,
   DQG_BASE_UNIT_CODE_REQUIRED = 1641,
   DQG_BASE_UNIT_CODE_NOT_IN_PACKAGING = 1642,

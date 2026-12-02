@@ -1,5 +1,7 @@
 import { DrugSyncRunService } from './drug-sync-run.service';
 
+jest.mock('src/common/databases/advisory-lock', () => ({ lockAdvisoryKeys: jest.fn().mockResolvedValue(undefined) }));
+
 const DAY = 86_400_000;
 
 interface RunOpts {
@@ -34,7 +36,7 @@ function build(opts: RunOpts, latestId: string) {
     $queryRaw: jest.fn().mockResolvedValue([{ n: 0n }]),
   };
   const settings = { get: jest.fn().mockResolvedValue({ syncHistoryRetentionDays: 30 }) };
-  return new DrugSyncRunService(prisma as never, {} as never, settings as never);
+  return new DrugSyncRunService(prisma as never, {} as never, settings as never, {} as never);
 }
 
 describe('DrugSyncRunService.get() cờ đã dọn', () => {
@@ -82,7 +84,7 @@ function buildItems(opts: {
     nationalUnit: { findMany: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn().mockResolvedValue((opts.unmapped ?? []).map((code) => ({ code }))),
   };
-  const service = new DrugSyncRunService(prisma as never, {} as never, {} as never);
+  const service = new DrugSyncRunService(prisma as never, {} as never, {} as never, {} as never);
   return { service, prisma };
 }
 
@@ -141,5 +143,39 @@ describe('DrugSyncRunService.items() lọc theo nguồn ghép đơn vị', () =>
     expect(prisma.drugSyncRunItem.groupBy.mock.calls.map((c) => c[0].by[0])).toEqual(['action']);
     expect(res.unitMappingCounts).toBeNull();
     expect(res.unitMappingTracked).toBe(true);
+  });
+});
+
+describe('DrugSyncRunService.create() kiểm tra kết nối lúc bắt đầu', () => {
+  function buildCreate(reachable: () => Promise<void>) {
+    const tx = {
+      drugSyncRun: { count: jest.fn().mockResolvedValue(0), create: jest.fn().mockResolvedValue({ id: 'r1' }) },
+      drugSyncItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    };
+    const prisma = { $transaction: jest.fn((cb: (t: typeof tx) => unknown) => Promise.resolve(cb(tx))) };
+    const accounts = { assertChainReachable: jest.fn(reachable) };
+    const service = new DrugSyncRunService(prisma as never, {} as never, {} as never, accounts as never);
+    return { service, prisma, accounts };
+  }
+
+  it('người bấm: mất kết nối → báo lỗi ngay, không tạo đợt', async () => {
+    const { service, prisma, accounts } = buildCreate(() => Promise.reject(new Error('Không gọi được CSDL Dược')));
+    await expect(service.create({ kind: 'INCREMENTAL' } as never, 'user-1')).rejects.toThrow(
+      'Không gọi được CSDL Dược',
+    );
+    expect(accounts.assertChainReachable).toHaveBeenCalledTimes(1);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('người bấm: kết nối ổn → tạo đợt', async () => {
+    const { service, accounts } = buildCreate(() => Promise.resolve());
+    await expect(service.create({ kind: 'UNITS' } as never, 'user-1')).resolves.toEqual({ runId: 'r1' });
+    expect(accounts.assertChainReachable).toHaveBeenCalledTimes(1);
+  });
+
+  it('đợt do lịch tự động (createdBy null): không kiểm tra trước, lỗi để ghi vào lịch sử như thường', async () => {
+    const { service, accounts } = buildCreate(() => Promise.reject(new Error('không được gọi')));
+    await expect(service.create({ kind: 'INCREMENTAL' } as never, null)).resolves.toEqual({ runId: 'r1' });
+    expect(accounts.assertChainReachable).not.toHaveBeenCalled();
   });
 });

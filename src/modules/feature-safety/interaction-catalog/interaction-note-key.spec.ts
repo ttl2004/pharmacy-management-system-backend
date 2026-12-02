@@ -1,4 +1,4 @@
-import { drugKey, itemKey, pairKey, parseItemKey, parsePairKey, sourceHash } from './interaction-note-key';
+import { drugKey, itemKey, mappingKey, pairKey, parseItemKey, parsePairKey, sourceHash } from './interaction-note-key';
 
 describe('interaction-note-key', () => {
   it('pairKey không phụ thuộc chiều cặp', () => {
@@ -31,5 +31,10 @@ describe('interaction-note-key', () => {
     expect(sourceHash('a', 'b')).toBe(sourceHash('a', 'b'));
     expect(sourceHash('a', 'b')).not.toBe(sourceHash('ab', null));
     expect(sourceHash(null, 'x')).not.toBe(sourceHash('x', null));
+  });
+
+  it('mappingKey: một dòng = một thuốc, khoá là số đăng ký đã cắt khoảng trắng', () => {
+    expect(mappingKey(' VD-12777-10 ')).toBe('VD-12777-10');
+    expect(mappingKey('VD-1-10')).toBe('VD-1-10');
   });
 });

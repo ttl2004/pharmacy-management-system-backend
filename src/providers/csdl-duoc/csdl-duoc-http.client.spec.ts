@@ -1,4 +1,4 @@
-import { CsdlDuocHttpClient } from './csdl-duoc-http.client';
+import { CsdlDuocHttpClient, CsdlDuocHttpError, CsdlDuocLoginError } from './csdl-duoc-http.client';
 
 interface Deferred {
   resolve: (token: string) => void;
@@ -69,5 +69,49 @@ describe('CsdlDuocHttpClient token', () => {
     await client.request('drugs', { accountId: 'a' });
     expect(logins).toHaveLength(2);
     expect(sentTokens).toEqual(['Bearer NEW', 'Bearer NEW']);
+  });
+});
+
+describe('CsdlDuocHttpError.isTransient', () => {
+  it('mất mạng / timeout (status null), 429, 5xx là tạm thời; 401 và 4xx khác thì không', () => {
+    expect(new CsdlDuocHttpError('x').isTransient).toBe(true);
+    expect(new CsdlDuocHttpError('x', 429).isTransient).toBe(true);
+    expect(new CsdlDuocHttpError('x', 503).isTransient).toBe(true);
+    expect(new CsdlDuocHttpError('x', 401).isTransient).toBe(false);
+    expect(new CsdlDuocHttpError('x', 400).isTransient).toBe(false);
+    expect(new CsdlDuocLoginError('x', 401).isTransient).toBe(false);
+  });
+});
+
+describe('CsdlDuocHttpClient.checkStoredAccount()', () => {
+  it('đăng nhập bằng tài khoản đã lưu, một lần, không cache token', async () => {
+    const { client, logins } = build();
+    const done = client.checkStoredAccount('a');
+    await tick();
+    expect(logins).toHaveLength(1);
+    logins[0].resolve('T1');
+    await done;
+    // Không cache: request kế tiếp phải đăng nhập lại.
+    const next = client.request('drugs', { accountId: 'a' });
+    await tick();
+    expect(logins).toHaveLength(2);
+    logins[1].resolve('T2');
+    await next;
+  });
+
+  it('mất kết nối: ném ngay sau đúng một lần gọi (không thử lại nhiều lần)', async () => {
+    const { client } = build();
+    const fetchMock = jest.fn(() => Promise.reject(new TypeError('fetch failed')));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const error = await client.checkStoredAccount('a').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CsdlDuocHttpError);
+    expect((error as CsdlDuocHttpError).isTransient).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('tài khoản không còn → bị từ chối', async () => {
+    const { client, prisma } = build();
+    prisma.dqgAccount.findUnique.mockResolvedValueOnce(null);
+    await expect(client.checkStoredAccount('a')).rejects.toBeInstanceOf(CsdlDuocLoginError);
   });
 });

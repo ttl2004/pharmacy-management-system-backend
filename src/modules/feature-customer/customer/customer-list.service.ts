@@ -42,7 +42,6 @@ export class CustomerListService {
       page: query.page,
       pageSize: query.pageSize,
       summary: {
-        currentDebt: 0,
         totalSales: result.summary.totalSales,
         totalSalesNet: result.summary.totalSales,
       },

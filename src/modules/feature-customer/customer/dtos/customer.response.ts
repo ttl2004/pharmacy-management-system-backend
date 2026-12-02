@@ -50,8 +50,6 @@ export interface CustomerListItemDto extends CustomerDto {
   totalSales: number;
   /** Chưa có trả hàng bán nên bằng `totalSales`. */
   totalSalesNet: number;
-  /** Chưa làm công nợ khách: luôn 0. */
-  currentDebt: number;
   lastTransactionAt: string | null;
 }
 
@@ -66,8 +64,8 @@ export interface MapOptions {
   /** true = đang xem theo một chi nhánh, lấy nhóm/ghi chú từ dòng liên kết; false = toàn chuỗi, để null. */
   branchView: boolean;
   /**
-   * true = người xem chưa liên kết chi nhánh với khách (tra trọn SĐT ở POS): chỉ lộ mã, tên, SĐT, trạng thái;
-   * email, ngày sinh, địa chỉ, CCCD... của khách chi nhánh khác không lộ.
+   * true = người xem chưa liên kết chi nhánh với khách (tra trọn SĐT ở POS): chỉ lộ id, mã, tên, SĐT, trạng thái;
+   * mọi trường còn lại (kể cả người tạo, ngày tạo, loại khách) của khách chi nhánh khác không lộ.
    */
   redacted?: boolean;
 }
@@ -90,16 +88,16 @@ export function toCustomerDto(row: CustomerRow, options: MapOptions): CustomerDt
     groupId: options.branchView && link ? link.groupId : null,
     groupName: options.branchView && link?.group ? link.group.name : null,
     note: options.branchView && link ? (link.note ?? '') : null,
-    type: row.type === 'COMPANY' ? 'company' : 'individual',
+    type: keep(row.type === 'COMPANY' ? 'company' : 'individual', 'individual'),
     companyName: keep(row.companyName ?? '', ''),
     taxCode: keep(row.taxCode ?? '', ''),
     idNumber: keep(row.idNumber ?? '', ''),
     branchId: link ? link.branchId : null,
     branchName: link ? link.branch.name : '',
     isActive: row.status === 'ACTIVE',
-    createdAt: row.createdAt.toISOString(),
-    createdBy: row.createdBy,
-    createdByName: row.createdByUser?.fullName ?? '',
+    createdAt: keep(row.createdAt.toISOString(), ''),
+    createdBy: keep(row.createdBy, null),
+    createdByName: keep(row.createdByUser?.fullName ?? '', ''),
   };
 }
 
@@ -108,7 +106,6 @@ export function toCustomerListItemDto(row: CustomerRow, totals: CustomerSalesTot
     ...toCustomerDto(row, options),
     totalSales: totals.totalSales,
     totalSalesNet: totals.totalSales,
-    currentDebt: 0,
     lastTransactionAt: totals.lastTransactionAt ? totals.lastTransactionAt.toISOString() : null,
   };
 }

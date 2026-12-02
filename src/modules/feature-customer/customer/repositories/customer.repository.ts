@@ -77,6 +77,11 @@ export class CustomerRepository {
     return tx.customer.update({ where: { id }, data });
   }
 
+  /** Xoá cứng dòng khách; `customer_branches` và `customer_addresses` tự xoá theo (FK Cascade). */
+  async deleteWith(tx: Prisma.TransactionClient, id: string): Promise<void> {
+    await tx.customer.delete({ where: { id } });
+  }
+
   /**
    * Khoá dòng khách đến hết transaction: xoá khách xếp hàng sau đơn đang tạo (FK của đơn cũng khoá dòng này),
    * nên đếm đơn không bỏ sót đơn vừa commit.

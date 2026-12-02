@@ -157,7 +157,7 @@ export class CustomerController {
 
   @RequirePermissions('customer:delete')
   @Delete(':id')
-  @ApiOperation({ description: 'Xoá mềm. Khách đã có đơn -> 409 CUSTOMER_IN_USE (chỉ được ngừng hoạt động).' })
+  @ApiOperation({ description: 'Xoá cứng (giải phóng SĐT) khi khách chưa có đơn. Khách đã có đơn -> 409 CUSTOMER_IN_USE (chỉ được ngừng hoạt động).' })
   remove(@Param('id', new ParseUUIDPipe()) id: string, @CurrentActor() actor: RequestActor) {
     return this.customerService.remove(id, actor);
   }

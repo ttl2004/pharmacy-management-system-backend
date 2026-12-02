@@ -176,7 +176,10 @@ export class CustomerService {
     return this.reader.getDetail(id, actor);
   }
 
-  /** Xoá mềm. Khách đã có đơn -> 409 `CUSTOMER_IN_USE` (phase 2: có bệnh sử cũng 409), chỉ được ngừng hoạt động. */
+  /**
+   * Xoá CỨNG khi khách chưa có đơn (giải phóng SĐT; dòng liên kết chi nhánh và địa chỉ xoá theo FK Cascade). Đã có
+   * đơn -> 409 `CUSTOMER_IN_USE` (phase 2: có bệnh sử cũng 409), chỉ được ngừng hoạt động.
+   */
   async remove(id: string, actor: RequestActor): Promise<{ success: true }> {
     const scope = resolveBranchScope(actor.user);
     await this.run(async (tx) => {
@@ -188,14 +191,15 @@ export class CustomerService {
       const orderCount = await this.customers.countOrders(tx, id);
       if (orderCount > 0) throw customerInUse(orderCount);
 
-      await this.customers.updateWith(tx, id, { isDeleted: true, updatedAt: new Date(), updatedBy: actor.user.userId });
+      // Ghi nhật ký TRƯỚC khi xoá, cùng transaction (nhật ký theo entityId, không có FK nên còn lại sau khi xoá).
       await this.audit.record(tx, auditActorOf(actor), [
         {
           event: 'CUSTOMER.DELETED',
           ...customerAuditBase(existing, auditBranches(scope)),
-          before: { code: existing.code, status: existing.status },
+          before: { code: existing.code, phone: maskPhone(existing.phone), status: existing.status },
         },
       ]);
+      await this.customers.deleteWith(tx, id);
     });
     return { success: true };
   }

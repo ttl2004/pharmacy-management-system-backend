@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { SessionRevokeReason } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import type { RequestContext } from 'src/common/decorators/request-context';
 import { SecurityEventService } from 'src/providers/security-event/security-event.service';
@@ -52,9 +53,10 @@ export class PasswordService {
         data: { password: hash, lastChangedPasswordAt: new Date(), updatedAt: new Date() },
       });
       if (updated.count !== 1) throw authError(ErrorCode.LOGIN_INVALID);
+      // Thu hồi MỌI phiên (mọi thiết bị, kể cả phiên đang gọi): thiết bị nào cũng phải đăng nhập lại bằng mật khẩu mới.
       await tx.refreshToken.updateMany({
         where: { userId: user.userId, revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: new Date(), revokeReason: SessionRevokeReason.PASSWORD_CHANGED },
       });
       if (staff) await this.security.record(event('AUTH.PASSWORD_CHANGED'), tx);
     });
@@ -71,7 +73,10 @@ export class PasswordService {
         data: { password: hash, lastChangedPasswordAt: new Date(), updatedAt: new Date() },
       });
       if (!updated.count) throw authError(ErrorCode.LOGIN_INVALID);
-      await tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokeReason: SessionRevokeReason.PASSWORD_RESET },
+      });
     });
   }
 

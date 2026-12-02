@@ -9,6 +9,7 @@ import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { actorIdOfRun, ApplyContext, auditActorOfRun, DrugSyncApplyService } from './drug-sync-apply.service';
 import { DrugSyncRunService, OPEN_STATUSES, RUNNING_STATUSES } from './drug-sync-run.service';
+import { CsdlDuocHttpError } from 'src/providers/csdl-duoc/csdl-duoc-http.client';
 import {
   CSDL_DUOC_PAGE_SIZE as DRUG_PAGE_SIZE,
   CsdlDuocCatalogClient,
@@ -202,6 +203,8 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       clearInterval(timer);
       if (error instanceof RunInterruptedError) {
         await this.settleInterrupted(runId, initial.kind, warnings, lastBeat);
+      } else if (this.shouldPauseOnConnectionLoss(initial, error)) {
+        await this.pauseOnConnectionLoss(initial, error, warnings, lastBeat);
       } else {
         await this.markFailed(runId, error, warnings);
         if (initial.kind !== 'UNITS') await this.apply.snapshotQuietly(runId);
@@ -209,6 +212,33 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     } finally {
       clearInterval(timer);
     }
+  }
+
+  /**
+   * Mất kết nối CSDL Dược (hết lượt thử lại: mạng đứt, timeout, 429/5xx) giữa chừng: đợt thuốc do NGƯỜI BẤM được tự tạm
+   * dừng để bấm "Tiếp tục" khi mạng lại, thay vì thất bại và phải tải lại từ đầu. Đợt do lịch tự động (không có người để
+   * bấm tiếp tục, lại chặn các lượt lịch sau) và đợt đơn vị tính (không tạm dừng được) vẫn thất bại như cũ. Lỗi tài khoản
+   * (chưa có tài khoản, bị từ chối đăng nhập) không phải mất kết nối nên cũng thất bại.
+   */
+  private shouldPauseOnConnectionLoss(run: DrugSyncRun, error: unknown): boolean {
+    return run.kind !== 'UNITS' && run.createdBy !== null && isConnectionLoss(error);
+  }
+
+  private async pauseOnConnectionLoss(
+    run: DrugSyncRun,
+    error: unknown,
+    warnings: WarningSink,
+    lastBeat: Promise<unknown>,
+  ): Promise<void> {
+    const detail = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+    const message = `Mất kết nối CSDL Dược nên đợt đã tự tạm dừng, dữ liệu đã tải được giữ nguyên. Kiểm tra kết nối rồi bấm "Tiếp tục". Chi tiết: ${detail}`;
+    this.logger.warn(`Run đồng bộ ${run.id} mất kết nối CSDL Dược, tự tạm dừng: ${detail}`);
+    await this.prisma.$executeRaw`
+      UPDATE "drug_sync_runs"
+      SET "resumeStatus" = "status", "status" = 'PAUSED', "pausedAt" = now(), "heartbeatAt" = NULL, "error" = ${message}
+      WHERE "id" = ${run.id}::uuid AND "status" IN ('FETCHING', 'APPLYING') AND "parentRunId" IS NULL`;
+    // Dù vừa tạm dừng hay đã bị huỷ từ ngoài, để đúng nhánh dọn dẹp xử lý theo trạng thái thật.
+    await this.settleInterrupted(run.id, run.kind, warnings, lastBeat);
   }
 
   /** Run bị huỷ/tạm dừng giữa chừng: tuỳ trạng thái thật mà giữ hoặc dọn bảng tạm. */
@@ -337,7 +367,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
           },
         })
         .catch(() => undefined);
-      throw new Error(`Đồng bộ đơn vị tính thất bại: ${message}`);
+      throw new Error(`Đồng bộ đơn vị tính thất bại: ${message}`, { cause: error });
     }
   }
 
@@ -575,4 +605,13 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       this.logger.warn(`Không xoá được bảng tạm của run ${runId}: ${(error as Error).message}`);
     }
   }
+}
+
+/** Lỗi mất kết nối (kể cả bọc trong lỗi khác qua `cause`, như bước đơn vị tính của đợt thuốc). */
+function isConnectionLoss(error: unknown): boolean {
+  for (let current: unknown = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof CsdlDuocHttpError) return current.isTransient;
+    current = current.cause;
+  }
+  return false;
 }

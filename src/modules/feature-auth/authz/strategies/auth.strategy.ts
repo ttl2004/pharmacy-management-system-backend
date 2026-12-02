@@ -2,14 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
-import { UserStatus } from '@prisma/client';
+import { SessionRevokeReason, UserStatus } from '@prisma/client';
 import { AuthRole } from 'src/common/types/common.enum';
 import { ErrorCode } from 'src/common/types/error-code';
 import { UserRepository } from '../../user/repositories/user.repository';
 import { AuthJwtPayload, JwtUser } from '../types/authz.types';
 import { AuthConfig } from '../auth.config';
 import { SessionStore } from '../session.store';
-import { authError } from '../auth.error';
+import { authError, sessionRevokedError } from '../auth.error';
 
 @Injectable()
 export class AuthzStrategy extends PassportStrategy(Strategy, AUTH_JWT) {
@@ -37,9 +37,16 @@ export class AuthzStrategy extends PassportStrategy(Strategy, AUTH_JWT) {
     ) {
       throw authError(ErrorCode.INVALID_TOKEN);
     }
-    if (!(await this.sessions.isActive(payload.sid))) throw authError(ErrorCode.SESSION_REVOKED);
+    if (!(await this.sessions.isActive(payload.sid))) {
+      // Chỉ tra lý do ở nhánh từ chối: đường thành công của `isActive` không thêm truy vấn nào.
+      const revocation = await this.sessions.revocationOf(payload.sid);
+      // Không có dòng nào đã thu hồi = phiên hết hạn tự nhiên (hoặc đã bị dọn): báo TOKEN_EXPIRED như AT hết hạn, không
+      // báo nhầm "bị thu hồi". FE gặp 1301 thì thử refresh một lần; RT cũng hết hạn nên nhận 1301/1300 rồi kết thúc phiên.
+      if (!revocation) throw authError(ErrorCode.TOKEN_EXPIRED);
+      throw sessionRevokedError(revocation.reason);
+    }
     const user = await this.users.findByIdWithRole(payload.sub);
-    if (!user || user.status !== UserStatus.ACTIVE) throw authError(ErrorCode.SESSION_REVOKED);
+    if (!user || user.status !== UserStatus.ACTIVE) throw sessionRevokedError(SessionRevokeReason.USER_INACTIVE);
     return {
       userId: user.id,
       sid: payload.sid,

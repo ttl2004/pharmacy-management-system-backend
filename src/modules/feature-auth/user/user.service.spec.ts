@@ -371,7 +371,7 @@ describe('UserService — xoá người dùng', () => {
 
     expect(updateMany).toHaveBeenCalledWith({
       where: { userId: 'other-id', revokedAt: null },
-      data: { revokedAt: expect.any(Date) as Date },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'USER_INACTIVE' },
     });
     expect((softDelete.mock.calls as unknown[][])[0][1]).toMatchObject({ refreshToken: { updateMany } });
     expect(transactions.revision).toBeGreaterThan(before);
@@ -486,7 +486,7 @@ describe('UserService — khoá/ngừng tài khoản thu hồi phiên (báo cáo
 
       expect(updateMany).toHaveBeenCalledWith({
         where: { userId: 'u1', revokedAt: null },
-        data: { revokedAt: expect.any(Date) as Date },
+        data: { revokedAt: expect.any(Date) as Date, revokeReason: 'USER_INACTIVE' },
       });
       // Cập nhật user và thu hồi token chạy trên CÙNG một tx.
       expect((update.mock.calls as unknown[][])[0][3]).toMatchObject({ refreshToken: { updateMany } });
@@ -816,7 +816,7 @@ describe('UserService — update đọc lại trong tx (race)', () => {
 
     expect(updateMany).toHaveBeenCalledWith({
       where: { userId: 'u1', revokedAt: null },
-      data: { revokedAt: expect.any(Date) as Date },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'USER_INACTIVE' },
     });
     expect(entriesOf(audit)[0]).toMatchObject({ before: { status: 'ACTIVE' }, after: { status: 'LOCKED' } });
   });

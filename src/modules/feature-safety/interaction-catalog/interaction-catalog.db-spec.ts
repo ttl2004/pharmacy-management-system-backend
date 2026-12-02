@@ -36,6 +36,40 @@ describe('InteractionCatalogService (db)', () => {
         { ddinterId: 'DDInter2', name: 'Warfarin' },
       ],
     });
+    await prisma.nationalDrugDdinterMapping.createMany({
+      data: [
+        {
+          registrationNumber: 'VD-1-10',
+          drugName: 'Warfarin 5mg',
+          drugGroup: 'Hóa dược',
+          ingredientOrder: 1,
+          ingredientName: 'Warfarin',
+          matchMethod: 'exact',
+          ddinterId: 'DDInter2',
+          ddinterDrug: 'Warfarin',
+          needsReview: false,
+        },
+        {
+          registrationNumber: 'VD-1-10',
+          drugName: 'Warfarin 5mg',
+          drugGroup: 'Hóa dược',
+          ingredientOrder: 2,
+          ingredientName: 'Vitamin K',
+          matchMethod: 'fuzzy_suggestion',
+          needsReview: true,
+          suggestedDdinterDrug: 'Phytonadione',
+        },
+        {
+          registrationNumber: 'VN-2-20',
+          drugName: 'Thuốc lạ',
+          drugGroup: 'Đông dược',
+          ingredientOrder: 1,
+          ingredientName: 'Cao dược liệu',
+          matchMethod: 'no_match',
+          needsReview: false,
+        },
+      ],
+    });
     await prisma.ddinterInteraction.createMany({
       data: [
         {
@@ -230,5 +264,85 @@ describe('InteractionCatalogService (db)', () => {
 
     const alive = await prisma.interactionNote.findFirstOrThrow({ where: { refKey: 'DDInter1|Bệnh gan|1' } });
     expect(await code(service.deleteOrphanNote(alive.id, alive.version))).toBe(ErrorCode.HTTP_BAD_REQUEST);
+  });
+
+  it('ánh xạ thuốc → hoạt chất: mỗi thuốc một dòng, gộp hoạt chất, tìm / lọc trạng thái / phân trang theo thuốc', async () => {
+    const all = await service.listMappings(query());
+    expect(all.total).toBe(2); // 3 dòng nguồn nhưng chỉ 2 thuốc
+    expect(all.hits.map((h) => h.noteKey)).toEqual(['VD-1-10', 'VN-2-20']);
+    expect(all.hits[0]).toMatchObject({ registrationNumber: 'VD-1-10', drugName: 'Warfarin 5mg' });
+    expect(all.hits[0].ingredients.map((i) => [i.order, i.name, i.ddinterDrug])).toEqual([
+      [1, 'Warfarin', 'Warfarin'],
+      [2, 'Vitamin K', null],
+    ]);
+    expect(all.hits[0].ingredients[1]).toMatchObject({ needsReview: true });
+    // Chỉ các cột cần hiển thị: không lộ nhóm thuốc, văn bản thô...
+    expect(JSON.stringify(all.hits[0])).not.toMatch(
+      /drugGroup|ingredientTextRaw|Hóa dược|suggested|matchMethod|Phytonadione/,
+    );
+
+    // Tìm theo một hoạt chất vẫn ra cả thuốc với đủ các hoạt chất của nó.
+    const byIngredient = await service.listMappings(query({ search: 'vitamin' }));
+    expect(byIngredient.hits.map((h) => h.noteKey)).toEqual(['VD-1-10']);
+    expect(byIngredient.hits[0].ingredients).toHaveLength(2);
+    expect((await service.listMappings(query({ search: 'vn-2' }))).total).toBe(1);
+    expect((await service.listMappings(query({ search: 'warfarin 5' }))).total).toBe(1); // 2 dòng nguồn → 1 thuốc
+
+    // Trạng thái tính trên tất cả hoạt chất của thuốc: VD-1-10 còn "Vitamin K" chưa khớp nên không phải MATCHED.
+    expect((await service.listMappings(query({ level: 'MATCHED' }))).total).toBe(0);
+    expect((await service.listMappings(query({ level: 'UNMATCHED' }))).hits.map((h) => h.noteKey)).toEqual([
+      'VD-1-10',
+      'VN-2-20',
+    ]);
+    expect((await service.listMappings(query({ level: 'REVIEW' }))).hits.map((h) => h.noteKey)).toEqual(['VD-1-10']);
+    expect((await service.listMappings(query({ level: 'Bậy bạ' }))).total).toBe(2); // trạng thái lạ → bỏ lọc
+    // Tìm + lọc phối hợp: lọc xét cả các hoạt chất không khớp từ khoá của thuốc đó.
+    expect((await service.listMappings(query({ search: 'warfarin', level: 'UNMATCHED' }))).total).toBe(1);
+
+    const page2 = await service.listMappings(query({ page: 2, limit: 1 }));
+    expect(page2.hits.map((h) => h.noteKey)).toEqual(['VN-2-20']);
+    expect(page2.totalPages).toBe(2);
+  });
+
+  it('thuốc khớp đủ hoạt chất → MATCHED', async () => {
+    await prisma.nationalDrugDdinterMapping.update({
+      where: { registrationNumber_ingredientOrder: { registrationNumber: 'VD-1-10', ingredientOrder: 2 } },
+      data: { matchMethod: 'exact', ddinterId: 'DDInter1', ddinterDrug: 'Abacavir', needsReview: false },
+    });
+    expect((await service.listMappings(query({ level: 'MATCHED' }))).hits.map((h) => h.noteKey)).toEqual(['VD-1-10']);
+    expect((await service.listMappings(query({ level: 'REVIEW' }))).total).toBe(0);
+  });
+
+  it('ghi chú cho một thuốc ánh xạ: lưu, stale khi kết quả ghép đổi, khoá sai → 1600, mất liên kết → liệt kê và xoá', async () => {
+    const key = 'VD-1-10';
+    const saved = await service.saveNote(
+      { kind: 'MAPPING', refKey: key, content: 'Cần kiểm tra', expectedVersion: 0 },
+      actor(),
+    );
+    expect(saved).toMatchObject({ content: 'Cần kiểm tra', version: 1, stale: false });
+    expect((await service.listMappings(query())).hits.find((h) => h.noteKey === key)?.note?.content).toBe(
+      'Cần kiểm tra',
+    );
+    expect((await service.listMappings(query())).hits.find((h) => h.noteKey === 'VN-2-20')?.note).toBeNull();
+
+    // Một hoạt chất của thuốc được ghép khác đi → nhắc xem lại ghi chú.
+    await prisma.nationalDrugDdinterMapping.update({
+      where: { registrationNumber_ingredientOrder: { registrationNumber: 'VD-1-10', ingredientOrder: 2 } },
+      data: { matchMethod: 'exact', ddinterId: 'DDInter1', ddinterDrug: 'Abacavir', needsReview: false },
+    });
+    expect((await service.listMappings(query())).hits.find((h) => h.noteKey === key)?.note?.stale).toBe(true);
+
+    for (const refKey of ['KHONG-CO', ' VD-1-10', 'VD-1-10|1', '']) {
+      expect(await code(service.saveNote({ kind: 'MAPPING', refKey, content: 'x', expectedVersion: 0 }, actor()))).toBe(
+        ErrorCode.RECORD_NOT_FOUND,
+      );
+    }
+
+    expect((await service.listOrphanNotes(query())).total).toBe(0);
+    await prisma.nationalDrugDdinterMapping.deleteMany({ where: { registrationNumber: 'VD-1-10' } });
+    const orphans = await service.listOrphanNotes(query());
+    expect(orphans.hits.map((h) => [h.kind, h.refKey])).toEqual([['MAPPING', key]]);
+    await service.deleteOrphanNote(orphans.hits[0].id, orphans.hits[0].version);
+    expect((await service.listOrphanNotes(query())).total).toBe(0);
   });
 });

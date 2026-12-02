@@ -171,7 +171,11 @@ export class DqgSenderService {
     if (!connection || connection.disconnectedAt) {
       return { ok: false, reason: 'Chi nhánh chưa kết nối CSDL Dược' };
     }
-    if (connection.account.status !== 'ACTIVE' || loginFailed.has(connection.accountId)) {
+    const { accountId, account } = connection;
+    if (!accountId || !account) {
+      return { ok: false, reason: 'Chưa có tài khoản CSDL Dược của chuỗi, hãy nhập ở Cài đặt → Liên thông CSDL Dược' };
+    }
+    if (account.status !== 'ACTIVE' || loginFailed.has(accountId)) {
       return { ok: false, reason: 'Tài khoản chuỗi đăng nhập lỗi, hãy cập nhật mật khẩu ở màn Kết nối' };
     }
 
@@ -215,7 +219,7 @@ export class DqgSenderService {
       },
     });
     if (!count) return { ok: false, reason: 'Phiếu vừa đổi trạng thái, thử lại sau' };
-    return this.sendOne({ ...row, status: 'SENDING' }, connection.accountId, loginFailed);
+    return this.sendOne({ ...row, status: 'SENDING' }, accountId, loginFailed);
   }
 
   /**
@@ -378,17 +382,18 @@ export class DqgSenderService {
       where: { branchId: row.branchId },
       select: { accountId: true },
     });
-    if (!connection) throw new Error('Chi nhánh chưa có kết nối CSDL Dược');
+    if (!connection?.accountId) throw new Error('Chi nhánh chưa có kết nối / tài khoản CSDL Dược');
+    const { accountId } = connection;
 
     let result: CsdlDuocStatusResult;
     try {
-      result = await this.client.getStatus(connection.accountId, TRANSACTION_TYPE[row.kind], row.transactionId!);
+      result = await this.client.getStatus(accountId, TRANSACTION_TYPE[row.kind], row.transactionId!);
     } catch (error) {
       if (error instanceof CsdlDuocHttpError && error.status === 404) {
         return this.failAccepted(row, 'CSDL Dược không tìm thấy giao dịch (HTTP 404)');
       }
       if (error instanceof CsdlDuocHttpError && error.isAuthFailure) {
-        await this.accounts.markLoginFailed(connection.accountId, error.message);
+        await this.accounts.markLoginFailed(accountId, error.message);
       }
       throw error;
     }

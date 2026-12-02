@@ -1,4 +1,4 @@
-import { ArgumentsHost, BadRequestException, Logger } from '@nestjs/common';
+import { ArgumentsHost, BadRequestException, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ErrorCode } from '../types/error-code';
 import { ErrorException } from './error.exception';
 import { ResolveExceptionFilter } from './resolve.exception';
@@ -45,5 +45,49 @@ describe('ResolveExceptionFilter — ghi log lỗi máy chủ', () => {
     filter.catch(new BadRequestException('sai'), hostFor().host);
 
     expect(logError).not.toHaveBeenCalled();
+  });
+});
+
+describe('ResolveExceptionFilter — details của HttpException tự mang mã lỗi', () => {
+  it('SESSION_REVOKED kèm details.reason → body có details, giữ nguyên các khoá cũ', () => {
+    const { host, reply } = hostFor();
+    const error = new UnauthorizedException({
+      code: ErrorCode.SESSION_REVOKED,
+      message: 'Thiết bị này đã bị đăng xuất từ thiết bị khác',
+      details: { reason: 'REVOKED_BY_USER' },
+    });
+
+    new ResolveExceptionFilter().catch(error, host);
+
+    expect(reply.status).toHaveBeenCalledWith(401);
+    expect(reply.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Thiết bị này đã bị đăng xuất từ thiết bị khác',
+        errorCode: ErrorCode.SESSION_REVOKED,
+        code: ErrorCode.SESSION_REVOKED,
+        statusCode: 401,
+        details: { reason: 'REVOKED_BY_USER' },
+      }),
+    );
+  });
+
+  it('không có details → body không có khoá details (format cũ)', () => {
+    const { host, reply } = hostFor();
+    new ResolveExceptionFilter().catch(
+      new UnauthorizedException({ code: ErrorCode.SESSION_REVOKED, message: 'Phiên đăng nhập đã bị thu hồi' }),
+      host,
+    );
+    const [body] = reply.send.mock.calls[0] as [Record<string, unknown>];
+    expect(body).not.toHaveProperty('details');
+  });
+
+  it('NotFoundException mang mã SESSION_NOT_FOUND → 404 với mã đó', () => {
+    const { host, reply } = hostFor();
+    new ResolveExceptionFilter().catch(
+      new NotFoundException({ code: ErrorCode.SESSION_NOT_FOUND, message: 'Không tìm thấy phiên đăng nhập' }),
+      host,
+    );
+    expect(reply.status).toHaveBeenCalledWith(404);
+    expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ errorCode: ErrorCode.SESSION_NOT_FOUND }));
   });
 });

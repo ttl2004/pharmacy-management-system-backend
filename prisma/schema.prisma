@@ -26,6 +26,19 @@ enum UserStatus {
   LOCKED
 }
 
+/// Lý do một phiên đăng nhập (`refresh_tokens`) bị thu hồi — FE dùng để báo cho máy bị đăng xuất.
+enum SessionRevokeReason {
+  LOGOUT
+  LOGOUT_ALL
+  SESSION_LIMIT
+  RELOGIN
+  PASSWORD_CHANGED
+  PASSWORD_RESET
+  REVOKED_BY_USER
+  USER_INACTIVE
+  ADMIN
+}
+
 enum Gender {
   MALE
   FEMALE
@@ -188,17 +201,19 @@ model Auth {
 }
 
 model RefreshToken {
-  id           String    @id @default(uuid()) @db.Uuid
-  userId       String    @db.Uuid
-  sid          String    @db.VarChar(50)
-  tokenHash    String    @unique @db.VarChar(100)
-  expiresAt    DateTime  @db.Timestamptz(3)
-  revokedAt    DateTime? @db.Timestamptz(3)
-  replacedById String?   @db.VarChar(100)
-  userAgent    String?   @db.VarChar(300)
-  ip           String?   @db.VarChar(45)
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
-  lastUsedAt   DateTime? @db.Timestamptz(3)
+  id           String               @id @default(uuid()) @db.Uuid
+  userId       String               @db.Uuid
+  sid          String               @db.VarChar(50)
+  tokenHash    String               @unique @db.VarChar(100)
+  expiresAt    DateTime             @db.Timestamptz(3)
+  revokedAt    DateTime?            @db.Timestamptz(3)
+  /// Null với phiên còn sống và dữ liệu cũ trước khi có cột này.
+  revokeReason SessionRevokeReason?
+  replacedById String?              @db.VarChar(100)
+  userAgent    String?              @db.VarChar(300)
+  ip           String?              @db.VarChar(45)
+  createdAt    DateTime             @default(now()) @db.Timestamptz(3)
+  lastUsedAt   DateTime?            @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1668,9 +1683,10 @@ model NationalDrugDdinterMapping {
   @@map("national_drug_ddinter_mapping")
 }
 
-/// Ghi chú của quản trị cho một dòng danh mục tương tác. Tách khỏi 4 bảng nguồn để nạp lại CSV không làm mất.
+/// Ghi chú của quản trị cho một dòng danh mục tương tác. Tách khỏi các bảng nguồn để nạp lại CSV không làm mất.
 /// Khoá tự nhiên, KHÔNG dùng id tự tăng của bảng nguồn: kind DRUG → ddinterId; PAIR → "A|B" (đã sắp thứ tự);
-/// DISEASE/FOOD → "drugId|tên|n" (n = thứ tự trong nhóm trùng cùng thuốc + tên, theo id nguồn). `sourceHash` = băm nội
+/// DISEASE/FOOD → "drugId|tên|n" (n = thứ tự trong nhóm trùng cùng thuốc + tên, theo id nguồn); MAPPING → số đăng ký thuốc
+/// (mỗi thuốc một dòng, gộp các hoạt chất). `sourceHash` = băm nội
 /// dung nguồn lúc lưu; lệch với nội dung hiện tại thì FE nhắc xem lại ghi chú. `version` cho khoá lạc quan.
 model InteractionNote {
   id            String   @id @default(uuid(7)) @db.Uuid
@@ -1988,9 +2004,10 @@ model DqgAccount {
 }
 
 /// Kết nối chi nhánh với CSDL Dược. Huỷ kết nối = đặt `disconnectedAt` (giữ `openingSentAt` để kết nối lại không gửi tồn đầu lần nữa).
+/// `accountId` null = tài khoản đã bị xoá khỏi hệ thống (chỉ xảy ra khi chi nhánh đã ngắt kết nối); kết nối lại sẽ gán tài khoản mới.
 model BranchDqgConnection {
   branchId            String         @id @db.Uuid
-  accountId           String         @db.Uuid
+  accountId           String?        @db.Uuid
   connectionType      DqgAccountKind
   practiceLicenseCode String         @db.VarChar(50)
   /// Mã cơ sở trên cổng (tuỳ chọn, không gửi lên phiếu).
@@ -2005,7 +2022,7 @@ model BranchDqgConnection {
   updatedBy           String?        @db.Uuid
 
   branch  Branch     @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  account DqgAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  account DqgAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
 
   @@index([accountId])
   @@map("branch_dqg_connections")

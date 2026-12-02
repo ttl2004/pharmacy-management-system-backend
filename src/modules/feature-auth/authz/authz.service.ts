@@ -18,7 +18,7 @@ import { AbstractBaseService } from 'src/providers/abstract-base/abstract-base.s
 import { UserRepository } from '../user/repositories/user.repository';
 import { LoginRequest } from './dtos/login.request';
 
-import { Auth, Gender, UserStatus } from '@prisma/client';
+import { Auth, Gender, SessionRevokeReason, UserStatus } from '@prisma/client';
 import { JwtUser } from './types/authz.types';
 import { AuthzRepository } from './repositories/authz.repository';
 import { PrismaService } from 'src/common/databases/prisma.service';
@@ -128,7 +128,8 @@ export class AuthzService extends AbstractBaseService<Auth> {
     }
   }
 
-  async login(dto: LoginRequest, ctx: RequestContext) {
+  /** `previousRefreshToken`: RT cũ của chính trình duyệt này (cookie/body) — xem `TokenService.login`. */
+  async login(dto: LoginRequest, ctx: RequestContext, previousRefreshToken?: string) {
     const authz = await this.getAuthzByUsername(dto.username);
     // Trả cùng thông báo và đều so sánh bcrypt khi tên đăng nhập không tồn tại hoặc mật khẩu sai.
     const dummyHash = '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
@@ -139,7 +140,7 @@ export class AuthzService extends AbstractBaseService<Auth> {
       throw authError(ErrorCode.LOGIN_INVALID);
     }
     try {
-      return await this.tokens.login(authz, ctx);
+      return await this.tokens.login(authz, ctx, previousRefreshToken);
     } catch (error) {
       // Mật khẩu/trạng thái đổi trong lúc bcrypt chạy: tính như đăng nhập thất bại.
       if (isLoginInvalid(error)) this.recordLoginFailureDetached(user, ctx);
@@ -204,7 +205,7 @@ export class AuthzService extends AbstractBaseService<Auth> {
     await this.sessionTransactions.forUser(user.userId, async (tx) => {
       await tx.refreshToken.updateMany({
         where: { userId: user.userId, revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: new Date(), revokeReason: SessionRevokeReason.LOGOUT_ALL },
       });
       if (isStaffRole(user.role)) {
         await this.security.record(
@@ -224,6 +225,13 @@ export class AuthzService extends AbstractBaseService<Auth> {
   }
   async logout(sid: string, token: string | undefined) {
     await this.tokens.logout(sid, token);
+  }
+  listSessions(user: JwtUser) {
+    return this.tokens.listSessions(user);
+  }
+  /** Trả `true` nếu `sid` là phiên hiện tại (controller xoá cookie refresh như đăng xuất). */
+  revokeSession(user: JwtUser, sid: string, ctx: RequestContext) {
+    return this.tokens.revokeSession(user, sid, ctx);
   }
   async getAuthzByUsername(username: string) {
     return this.authzRepository.findByUsernameWithUser(username);

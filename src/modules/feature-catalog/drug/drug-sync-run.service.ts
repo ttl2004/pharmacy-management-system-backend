@@ -4,6 +4,7 @@ import { PrismaService } from 'src/common/databases/prisma.service';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
+import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
 import { DqgRuntimeSettingsService } from 'src/providers/csdl-duoc/dqg-runtime-settings.service';
 import { DRUG_FIELD_LABELS } from '../drug-conflict/drug-conflict.constants';
 import { DrugSyncApplyService } from './drug-sync-apply.service';
@@ -59,10 +60,16 @@ export class DrugSyncRunService {
     private readonly prisma: PrismaService,
     private readonly apply: DrugSyncApplyService,
     private readonly dqgSettings: DqgRuntimeSettingsService,
+    private readonly accounts: DqgAccountService,
   ) {}
 
-  /** Tạo run QUEUED. Khoá advisory để hai request đồng thời không cùng tạo; đang có run chưa kết thúc → 1608. */
+  /**
+   * Tạo run QUEUED. Khoá advisory để hai request đồng thời không cùng tạo; đang có run chưa kết thúc → 1608.
+   * Người bấm (`createdBy`) được kiểm tra kết nối + tài khoản CSDL Dược ngay lúc bấm, lỗi thì báo luôn thay vì để đợt
+   * thất bại sau đó; run do lịch tự động (`createdBy` null) không kiểm tra, lỗi thì ghi vào lịch sử như thường.
+   */
   async create(dto: CreateDrugSyncRequest, createdBy: string | null): Promise<{ runId: string }> {
+    if (createdBy !== null) await this.accounts.assertChainReachable();
     const run = await this.prisma.$transaction(async (tx) => {
       await lockAdvisoryKeys(tx, ['drug-sync-run:create']);
       const open = await tx.drugSyncRun.count({ where: { status: { in: OPEN_STATUSES }, parentRunId: null } });
@@ -318,14 +325,17 @@ export class DrugSyncRunService {
     return this.get(id);
   }
 
-  /** Tiếp tục run PAUSED: trả về bước đã dừng, worker nhặt lại trong ≤ 10 giây (heartbeat rỗng). */
+  /** Tiếp tục run PAUSED (kiểm tra tài khoản + kết nối trước): trả về bước đã dừng, worker nhặt lại trong ≤ 10 giây (heartbeat rỗng). */
   async resume(id: string) {
+    // Chỉ đợt đang tạm dừng mới kiểm tra (đợt khác trả lỗi sai trạng thái như cũ); tài khoản/kết nối hỏng thì giữ nguyên tạm dừng.
+    const run = await this.findOrThrow(id);
+    if (run.status === 'PAUSED' && run.kind !== 'UNITS') await this.accounts.assertChainReachable();
     await this.prisma.$transaction(async (tx) => {
       await lockAdvisoryKeys(tx, ['drug-sync-run:create']);
       const affected = await tx.$executeRaw`
         UPDATE "drug_sync_runs"
         SET "status" = COALESCE("resumeStatus", 'QUEUED'::"DrugSyncStatus"), "resumeStatus" = NULL,
-            "pausedAt" = NULL, "heartbeatAt" = NULL
+            "pausedAt" = NULL, "heartbeatAt" = NULL, "error" = NULL
         WHERE "id" = ${id}::uuid AND "status" = 'PAUSED'`;
       if (!affected) {
         await this.findOrThrow(id);

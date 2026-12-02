@@ -1,21 +1,24 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, SessionRevokeReason } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 
 export abstract class SessionStore {
   abstract isActive(sid: string): Promise<boolean>;
   abstract activate(sid: string, userId: string, ttl: number): Promise<void>;
-  abstract revoke(sid: string): Promise<void>;
-  abstract revokeAllByUser(userId: string): Promise<void>;
+  abstract revoke(sid: string, reason: SessionRevokeReason): Promise<void>;
+  abstract revokeAllByUser(userId: string, reason: SessionRevokeReason): Promise<void>;
+  /** Lý do phiên `sid` bị thu hồi — CHỈ gọi ở nhánh từ chối (sau khi `isActive` trả false), không ở đường thành công. */
+  abstract revokeReasonOf(sid: string): Promise<SessionRevokeReason | null>;
 }
 
 /**
- * Transaction ghi lên phiên đăng nhập của MỘT người dùng: đăng nhập, đổi mật khẩu, đăng xuất mọi nơi.
+ * Transaction ghi lên phiên đăng nhập của MỘT người dùng: đăng nhập, đổi mật khẩu, đăng xuất mọi nơi, đăng xuất một
+ * thiết bị.
  *
  * Khoá advisory theo `userId`: thao tác trên cùng một người dùng chạy nối tiếp — hai lần đăng nhập song song không
- * để lọt hai phiên cùng sống (luật một máy), "đăng xuất mọi nơi" không bỏ sót phiên vừa tạo — còn người dùng khác
- * nhau chạy song song. Khoá nằm trong Postgres nên vẫn đúng khi chạy nhiều instance (riêng cache phiên của
+ * cùng đếm thấy 4 phiên rồi cùng cấp thêm (vượt giới hạn `MAX_SESSIONS_PER_USER`), "đăng xuất mọi nơi"/đổi mật khẩu
+ * không bỏ sót phiên vừa tạo — còn người dùng khác nhau chạy song song. Khoá nằm trong Postgres nên vẫn đúng khi chạy nhiều instance (riêng cache phiên của
  * `DbSessionStore` thì chỉ của một instance).
  *
  * Không gọi lồng `forUser` cho cùng người dùng: transaction trong mở trên kết nối khác và chờ khoá của transaction
@@ -85,18 +88,34 @@ export class DbSessionStore extends SessionStore {
     this.cache.delete(sid);
     return Promise.resolve();
   }
-  /** Thu hồi một phiên — một câu lệnh, không cần khoá: phiên đã thu hồi không bao giờ sống lại. */
-  async revoke(sid: string) {
+  /**
+   * Thu hồi một phiên — một câu lệnh, không cần khoá: phiên đã thu hồi không bao giờ sống lại, và bớt một phiên thì
+   * không thể làm lần đăng nhập đang đếm vượt giới hạn.
+   */
+  async revoke(sid: string, reason: SessionRevokeReason) {
     try {
-      await this.prisma.refreshToken.updateMany({ where: { sid, revokedAt: null }, data: { revokedAt: new Date() } });
+      await this.prisma.refreshToken.updateMany({
+        where: { sid, revokedAt: null },
+        data: { revokedAt: new Date(), revokeReason: reason },
+      });
     } finally {
       this.cache.delete(sid);
       this.transactions.changed();
     }
   }
-  async revokeAllByUser(userId: string) {
+  async revokeAllByUser(userId: string, reason: SessionRevokeReason) {
     await this.transactions.forUser(userId, (tx) =>
-      tx.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+      tx.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokeReason: reason },
+      }),
     );
+  }
+  async revokeReasonOf(sid: string): Promise<SessionRevokeReason | null> {
+    const token = await this.prisma.refreshToken.findFirst({
+      where: { sid, revokedAt: { not: null } },
+      select: { revokeReason: true },
+    });
+    return token?.revokeReason ?? null;
   }
 }

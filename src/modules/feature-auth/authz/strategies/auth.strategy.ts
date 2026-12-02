@@ -2,14 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
-import { UserStatus } from '@prisma/client';
+import { SessionRevokeReason, UserStatus } from '@prisma/client';
 import { AuthRole } from 'src/common/types/common.enum';
 import { ErrorCode } from 'src/common/types/error-code';
 import { UserRepository } from '../../user/repositories/user.repository';
 import { AuthJwtPayload, JwtUser } from '../types/authz.types';
 import { AuthConfig } from '../auth.config';
 import { SessionStore } from '../session.store';
-import { authError } from '../auth.error';
+import { authError, sessionRevokedError } from '../auth.error';
 
 @Injectable()
 export class AuthzStrategy extends PassportStrategy(Strategy, AUTH_JWT) {
@@ -37,9 +37,12 @@ export class AuthzStrategy extends PassportStrategy(Strategy, AUTH_JWT) {
     ) {
       throw authError(ErrorCode.INVALID_TOKEN);
     }
-    if (!(await this.sessions.isActive(payload.sid))) throw authError(ErrorCode.SESSION_REVOKED);
+    if (!(await this.sessions.isActive(payload.sid))) {
+      // Chỉ tra lý do ở nhánh từ chối: đường thành công của `isActive` không thêm truy vấn nào.
+      throw sessionRevokedError(await this.sessions.revokeReasonOf(payload.sid));
+    }
     const user = await this.users.findByIdWithRole(payload.sub);
-    if (!user || user.status !== UserStatus.ACTIVE) throw authError(ErrorCode.SESSION_REVOKED);
+    if (!user || user.status !== UserStatus.ACTIVE) throw sessionRevokedError(SessionRevokeReason.USER_INACTIVE);
     return {
       userId: user.id,
       sid: payload.sid,

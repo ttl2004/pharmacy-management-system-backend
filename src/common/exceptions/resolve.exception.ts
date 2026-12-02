@@ -66,13 +66,20 @@ export class ResolveExceptionFilter implements ExceptionFilter {
     } else if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
       const body = exception.getResponse();
-      const details = typeof body === 'object' ? (body as { code?: unknown; message?: string | string[] }) : undefined;
-      message = Array.isArray(details?.message) ? details.message.join('; ') : (details?.message ?? exception.message);
+      const parsed =
+        typeof body === 'object'
+          ? (body as { code?: unknown; message?: string | string[]; details?: unknown })
+          : undefined;
+      message = Array.isArray(parsed?.message) ? parsed.message.join('; ') : (parsed?.message ?? exception.message);
       errorCode = this.getErrorCodeFromHttpException(exception);
       // Exception tự mang mã lỗi riêng (ví dụ authError) thì mã đó thắng mã suy ra từ loại HTTP.
-      if (typeof details?.code === 'number') {
-        code = details.code as ErrorCode;
+      if (typeof parsed?.code === 'number') {
+        code = parsed.code as ErrorCode;
         errorCode = code;
+        // Chỉ exception tự mang mã lỗi mới được kèm `details` (vd. lý do thu hồi phiên của SESSION_REVOKED).
+        if (parsed.details && typeof parsed.details === 'object' && !Array.isArray(parsed.details)) {
+          details = parsed.details as Record<string, unknown>;
+        }
       }
       if (statusCode === 429) {
         errorCode = ErrorCode.HTTP_TOO_MANY_REQUESTS;
@@ -92,15 +99,18 @@ export class ResolveExceptionFilter implements ExceptionFilter {
       );
     }
 
-    response.status(statusCode).header('content-type', 'application/json').send({
-      timestamp: new Date().toISOString(),
-      path: request.url,
-      message: message,
-      errorCode: errorCode,
-      code,
-      statusCode,
-      // Chỉ thêm khoá `details` khi lỗi có kèm dữ liệu: body các lỗi khác giữ nguyên như cũ.
-      ...(details !== undefined && { details }),
-    });
+    response
+      .status(statusCode)
+      .header('content-type', 'application/json')
+      .send({
+        timestamp: new Date().toISOString(),
+        path: request.url,
+        message: message,
+        errorCode: errorCode,
+        code,
+        statusCode,
+        // Chỉ thêm khoá `details` khi lỗi có kèm dữ liệu: body các lỗi khác giữ nguyên như cũ.
+        ...(details !== undefined && { details }),
+      });
   }
 }

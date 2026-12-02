@@ -75,3 +75,45 @@ describe('PasswordService.change security events', () => {
     expect(right.security.record).not.toHaveBeenCalled();
   });
 });
+
+describe('PasswordService — thu hồi mọi phiên kèm lý do', () => {
+  it('đổi mật khẩu: thu hồi MỌI phiên của user (mọi thiết bị, kể cả phiên đang gọi) với lý do PASSWORD_CHANGED', async () => {
+    const { service, tx, user } = make('SALES_STAFF');
+    // Mô phỏng 3 thiết bị đang đăng nhập + 1 phiên của người khác.
+    const rows = [
+      { userId: 'u1', sid: 's1', revokedAt: null as Date | null, revokeReason: null as string | null },
+      { userId: 'u1', sid: 's2', revokedAt: null as Date | null, revokeReason: null as string | null },
+      { userId: 'u1', sid: 's3', revokedAt: null as Date | null, revokeReason: null as string | null },
+      { userId: 'u2', sid: 'x1', revokedAt: null as Date | null, revokeReason: null as string | null },
+    ];
+    tx.refreshToken.updateMany.mockImplementation(
+      ({ where, data }: { where: { userId: string }; data: { revokedAt: Date; revokeReason: string } }) => {
+        const hit = rows.filter((r) => r.userId === where.userId && r.revokedAt === null);
+        hit.forEach((r) => Object.assign(r, data));
+        return Promise.resolve({ count: hit.length });
+      },
+    );
+
+    await service.change(user as never, { currentPassword: 'mat-khau-cu-1', newPassword: 'mat-khau-moi-1' }, CTX);
+
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'PASSWORD_CHANGED' },
+    });
+    expect(rows.filter((r) => r.userId === 'u1').map((r) => r.revokeReason)).toEqual([
+      'PASSWORD_CHANGED',
+      'PASSWORD_CHANGED',
+      'PASSWORD_CHANGED',
+    ]);
+    expect(rows[3].revokedAt).toBeNull();
+  });
+
+  it('resetPassword (nội bộ): thu hồi mọi phiên với lý do PASSWORD_RESET', async () => {
+    const { service, tx } = make('SALES_STAFF');
+    await service.resetPassword('u1', 'mat-khau-moi-1');
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) as Date, revokeReason: 'PASSWORD_RESET' },
+    });
+  });
+});

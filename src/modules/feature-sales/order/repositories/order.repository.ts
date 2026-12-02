@@ -56,6 +56,7 @@ const ORDER_DETAIL_SELECT = {
       baseQuantity: true,
       unitPrice: true,
       totalPrice: true,
+      forWhom: true,
       batches: {
         orderBy: { id: 'asc' },
         select: {

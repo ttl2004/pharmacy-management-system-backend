@@ -21,6 +21,8 @@ export interface SellableUnit {
 export interface RequestedLine {
   productUnitId: string;
   quantity: number;
+  /** Nhãn "Mua cho" của dòng; rỗng/thiếu = không gắn. */
+  forWhom?: string;
 }
 
 /** Bảng giá áp lên đơn: giá theo đơn vị bán + cách xử lý hàng ngoài bảng. */
@@ -60,6 +62,8 @@ export interface OrderLine {
   baseQuantity: number;
   unitPrice: number;
   totalPrice: bigint;
+  /** Nhãn "Mua cho" chép tại thời điểm bán (null = không gắn). */
+  forWhom: string | null;
   requiresPrescription: boolean;
   /** Thuốc kiểm soát — đơn phải gắn khách có SĐT. */
   isControlled: boolean;
@@ -113,6 +117,7 @@ export function buildOrderLines(
       baseQuantity,
       unitPrice,
       totalPrice: BigInt(line.quantity) * BigInt(unitPrice),
+      forWhom: line.forWhom?.trim() || null,
       requiresPrescription: unit.product.requiresPrescription,
       isControlled: unit.product.isControlled ?? false,
     };

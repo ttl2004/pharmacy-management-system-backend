@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -15,6 +15,8 @@ import {
   ReplaceOrderItemsRequest,
   VoidPaidOrderRequest,
 } from './dtos/order.request';
+import { AttachOrderCustomerRequest } from './dtos/order-health.request';
+import { OrderCustomerService } from './order-customer.service';
 import { OrderVoidAndPreviewService } from './order-void-and-preview.service';
 import { OrderService } from './order.service';
 import { PosProductService } from './pos-product.service';
@@ -26,7 +28,7 @@ import { PosProductService } from './pos-product.service';
   status: 400,
   description:
     '1600 không tồn tại · 1601 mã giao dịch trùng · 1602 SĐT thuộc nhân viên/tài khoản khoá, chi nhánh không hợp lệ · 1700 thiếu hàng · ' +
-    '1701 sai trạng thái · 1704 lô đã giữ bị khoá/hết hạn · 1706 chi nhánh ngừng · 1800 thiếu đơn thuốc · 1801 sản phẩm ngừng bán',
+    '1701 sai trạng thái · 1704 lô đã giữ bị khoá/hết hạn · 1706 chi nhánh ngừng · 1800 thiếu đơn thuốc · 1801 sản phẩm ngừng bán · 1902 chưa đồng ý lưu thông tin sức khỏe',
 })
 @ApiResponse({ status: 403, description: '1500 thiếu quyền · 1506 ngoài phạm vi chi nhánh' })
 @UseGuards(AuthzGuard, PermissionGuard)
@@ -35,6 +37,7 @@ export class OrderController {
     private readonly orderService: OrderService,
     private readonly posProductService: PosProductService,
     private readonly afterSale: OrderVoidAndPreviewService,
+    private readonly orderCustomer: OrderCustomerService,
   ) {}
 
   @RequirePermissions('order:read')
@@ -97,6 +100,21 @@ export class OrderController {
     @CurrentActor() actor: RequestActor,
   ) {
     return this.orderService.replacePosItems(id, dto, actor);
+  }
+
+  @RequirePermissions('order:create')
+  @Patch(':id/customer')
+  @ApiOperation({
+    description:
+      'Gắn SĐT cho đơn khách lẻ (mọi trạng thái, kể cả đã huỷ). Tìm hoặc tạo khách theo SĐT, chuyển bệnh sử khai kèm đơn về khách, ' +
+      'gắn khách vào chi nhánh của đơn. Đơn đã có khách -> 409 (1904). Trả `{ orderId, customer: { id, code, name, phone }, movedHealthRecords }`.',
+  })
+  attachCustomer(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: AttachOrderCustomerRequest,
+    @CurrentActor() actor: RequestActor,
+  ) {
+    return this.orderCustomer.attach(id, dto, actor);
   }
 
   @RequirePermissions('order:pay')

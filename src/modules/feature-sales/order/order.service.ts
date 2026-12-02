@@ -48,6 +48,8 @@ import {
 } from './dtos/order.request';
 import { SalesRollupRepository } from '../../feature-report/sales-rollup.repository';
 import { OrderDetail, OrderHead, OrderRepository, PosCustomer } from './repositories/order.repository';
+import { assertCanDeclareHealth, saveOrderHealthRecords } from './order-health-records';
+import { resolvePosCustomer } from './order-pos-customer';
 import { linkCustomerToBranch } from 'src/modules/feature-customer/core/customer-branch-link';
 import { CUSTOMER_AUDIT_ENTITY } from 'src/modules/feature-customer/core/customer.constants';
 import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
@@ -76,7 +78,7 @@ function prescriptionData(prescription: PrescriptionRequest | undefined) {
  * Phần chung của mọi dòng nhật ký đơn: nhãn + từ khoá = mã đơn (D8), phạm vi = chi nhánh đơn. Không bao giờ đưa tên
  * hay SĐT khách vào nhãn/từ khoá.
  */
-function orderAudit(order: { id: string; code: string; branchId: string }) {
+export function orderAudit(order: { id: string; code: string; branchId: string }) {
   return {
     entityType: SALES_AUDIT_ENTITY.ORDER,
     entityId: order.id,
@@ -188,6 +190,9 @@ export class OrderService {
   async createPos(dto: CreatePosOrderRequest, actor: RequestActor): Promise<OrderDetail> {
     const branchId = resolveWriteBranch(resolveBranchScope(actor.user), dto.branchId);
     const actorId = actor.user.userId;
+    const healthRecords = dto.healthRecords ?? [];
+    // Khai bệnh sử kèm đơn cần quyền riêng - kiểm trước khi mở transaction.
+    if (healthRecords.length > 0) await assertCanDeclareHealth(this.permissions, actor);
 
     return this.transactions.run(async (ctx) => {
       const { tx } = ctx;
@@ -239,6 +244,18 @@ export class OrderService {
         createdBy: actorId,
       });
       await this.saveLines(ctx, { orderId: id, branchId, actorId }, lines);
+      // Bệnh sử khai kèm đơn: cùng transaction, đồng ý + bản ghi + nhật ký cùng thành công hoặc cùng rollback.
+      const healthEntries =
+        healthRecords.length > 0
+          ? await saveOrderHealthRecords(tx, {
+              orderId: id,
+              branchId,
+              customerId: customer?.id ?? null,
+              records: healthRecords,
+              consent: dto.healthConsent,
+              actor,
+            })
+          : [];
 
       const order = { id, code, branchId };
       const entries: AuditEntry[] = [
@@ -258,7 +275,7 @@ export class OrderService {
           },
         },
       ];
-      entries.push(...overrideEntries(order, approval));
+      entries.push(...overrideEntries(order, approval), ...healthEntries);
       // Hồ sơ khách do hệ thống tạo cũng phải có dấu vết: ai tạo, ở quầy nào. SĐT che, không ghi tên (PII).
       if (customer?.created) {
         entries.push({
@@ -540,6 +557,7 @@ export class OrderService {
       baseQuantity: line.baseQuantity,
       unitPrice: line.unitPrice,
       totalPrice: line.totalPrice,
+      forWhom: line.forWhom,
       createdBy: target.actorId,
     }));
     await this.orders.createItems(ctx.tx, rows);
@@ -606,15 +624,7 @@ export class OrderService {
     name: string | undefined,
     actorId: string,
   ): Promise<PosCustomer> {
-    const customer = await this.orders.upsertCustomerByPhone(tx, {
-      phone,
-      name: name ?? `Khách ${phone}`,
-      actorId,
-    });
-    if (customer.isDeleted || customer.status !== RecordStatus.ACTIVE) {
-      throw invalidReference('khách hàng đã ngừng hoạt động hoặc đã bị xoá');
-    }
-    return customer;
+    return resolvePosCustomer(this.orders, tx, { phone, name, actorId });
   }
 
   private unitIdsOf(dto: { items: { productUnitId: string }[] }): string[] {

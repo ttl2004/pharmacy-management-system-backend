@@ -13,7 +13,8 @@ export const SECURITY_EVENTS = {
   'AUTH.BRUTE_FORCE_SUSPECTED': { severity: 2, outcome: 'DENIED' },
   'AUTH.REFRESH_DENIED_INACTIVE': { severity: 1, outcome: 'DENIED' },
   'AUTH.LOGOUT_ALL': { severity: 0, outcome: 'SUCCESS' },
-  /** Người dùng tự đăng xuất một thiết bị khác của mình (`metadata.revokedSessionId`). */
+  /** Người dùng tự đăng xuất một thiết bị khác của mình (`metadata.revokedSessionId`, `device`, `ip`
+   * của phiên bị đăng xuất; dữ liệu cũ chỉ có `revokedSessionId`). */
   'AUTH.SESSION_REVOKED_BY_USER': { severity: 0, outcome: 'SUCCESS' },
   /** Đăng nhập khi đã đủ số phiên tối đa: mọi phiên cũ bị thu hồi (`metadata.limit`, `metadata.revokedCount`). */
   'AUTH.SESSION_LIMIT_EXCEEDED': { severity: 1, outcome: 'SUCCESS' },

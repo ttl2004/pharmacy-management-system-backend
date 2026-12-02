@@ -14,6 +14,7 @@ function makeService(overrides: { prisma?: Record<string, unknown>; tx?: Record<
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       create: jest.fn(),
       count: jest.fn().mockResolvedValue(0),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
     ...overrides.tx,
   };
@@ -370,10 +371,20 @@ describe('TokenService.revokeSession', () => {
   it('thu hồi phiên khác của chính mình: REVOKED_BY_USER, khoá theo người dùng, ghi SESSION_REVOKED_BY_USER cùng tx', async () => {
     const { service, tx, transactions, security } = makeService();
     tx.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    tx.refreshToken.findFirst.mockResolvedValue({
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+      ip: '203.0.113.7',
+    });
 
     await expect(service.revokeSession(ME as never, 's-khac', CTX)).resolves.toBe(false);
 
     expect(transactions.forUser).toHaveBeenCalledWith('u1', expect.any(Function));
+    // Đọc thiết bị/IP của đúng phiên sắp thu hồi (cùng điều kiện, trong tx), không đọc tokenHash.
+    expect(tx.refreshToken.findFirst).toHaveBeenCalledWith({
+      where: { sid: 's-khac', ...LIVE },
+      select: { userAgent: true, ip: true },
+    });
     expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
       where: { sid: 's-khac', ...LIVE },
       data: { revokedAt: expect.any(Date) as Date, revokeReason: 'REVOKED_BY_USER' },
@@ -386,8 +397,25 @@ describe('TokenService.revokeSession', () => {
           actorRoleCode: 'SALES_STAFF',
           sessionId: 's-hien-tai',
           context: CTX,
-          metadata: { revokedSessionId: 's-khac' },
+          metadata: { revokedSessionId: 's-khac', device: 'Chrome · Windows', ip: '203.0.113.7' },
         },
+      ],
+      tx,
+    );
+  });
+
+  it('phiên bị thu hồi không có userAgent/ip: device "Thiết bị không xác định", ip null', async () => {
+    const { service, tx, security } = makeService();
+    tx.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    tx.refreshToken.findFirst.mockResolvedValue({ userAgent: null, ip: null });
+
+    await service.revokeSession(ME as never, 's-khac', CTX);
+
+    expect(security.record).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          metadata: { revokedSessionId: 's-khac', device: 'Thiết bị không xác định', ip: null },
+        }),
       ],
       tx,
     );
@@ -410,6 +438,7 @@ describe('TokenService.revokeSession', () => {
     tx.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
     await expect(service.revokeSession(ME as never, 's-hien-tai', CTX)).resolves.toBe(true);
+    expect(tx.refreshToken.findFirst).not.toHaveBeenCalled();
     expect(tx.refreshToken.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { revokedAt: expect.any(Date) as Date, revokeReason: 'LOGOUT' } }),
     );
@@ -421,5 +450,6 @@ describe('TokenService.revokeSession', () => {
     tx.refreshToken.updateMany.mockResolvedValue({ count: 1 });
     await service.revokeSession({ ...ME, role: 'CUSTOMER' } as never, 's-khac', CTX);
     expect(security.record).not.toHaveBeenCalled();
+    expect(tx.refreshToken.findFirst).not.toHaveBeenCalled();
   });
 });

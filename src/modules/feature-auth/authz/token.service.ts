@@ -227,23 +227,29 @@ export class TokenService {
   /**
    * Đăng xuất một thiết bị của CHÍNH người gọi. `sid` không thuộc người gọi, đã thu hồi hoặc hết hạn → 404 chung.
    * `sid` là phiên hiện tại thì như đăng xuất (`LOGOUT`, không ghi sự kiện); phiên khác thì `REVOKED_BY_USER` và
-   * nhân viên ghi `AUTH.SESSION_REVOKED_BY_USER` cùng transaction. Trả `true` nếu đã thu hồi phiên hiện tại.
+   * nhân viên ghi `AUTH.SESSION_REVOKED_BY_USER` cùng transaction
+   * (metadata: `revokedSessionId`, `device`, `ip` của phiên bị đăng xuất). Trả `true` nếu đã thu hồi phiên hiện tại.
    * Phiên hiện tại đã bị thu hồi xen giữa (sau AuthzGuard) cũng là 404 — controller tự so `sid === user.sid` để vẫn
    * xoá cookie refresh trong trường hợp đó.
    */
   async revokeSession(user: JwtUser, sid: string, ctx: RequestContext): Promise<boolean> {
     const current = sid === user.sid;
+    const record = !current && isStaffRole(user.role);
     await this.transactions.forUser(user.userId, async (tx) => {
       const now = new Date();
+      const where = { sid, userId: user.userId, revokedAt: null, expiresAt: { gt: now } };
+      // Đọc thiết bị/IP của phiên sắp bị đăng xuất trong cùng transaction (đang giữ khoá theo người dùng) để sự kiện
+      // ghi được "đã đăng xuất máy nào" thay vì chỉ mã phiên. Không khớp dòng nào thì updateMany bên dưới vẫn báo 404.
+      const target = record ? await tx.refreshToken.findFirst({ where, select: { userAgent: true, ip: true } }) : null;
       const revoked = await tx.refreshToken.updateMany({
-        where: { sid, userId: user.userId, revokedAt: null, expiresAt: { gt: now } },
+        where,
         data: {
           revokedAt: now,
           revokeReason: current ? SessionRevokeReason.LOGOUT : SessionRevokeReason.REVOKED_BY_USER,
         },
       });
       if (!revoked.count) throw sessionNotFoundError();
-      if (!current && isStaffRole(user.role)) {
+      if (record) {
         await this.security.record(
           [
             {
@@ -252,7 +258,11 @@ export class TokenService {
               actorRoleCode: user.role,
               sessionId: user.sid,
               context: ctx,
-              metadata: { revokedSessionId: sid },
+              metadata: {
+                revokedSessionId: sid,
+                device: describeUserAgent(target?.userAgent),
+                ip: target?.ip ?? null,
+              },
             },
           ],
           tx,

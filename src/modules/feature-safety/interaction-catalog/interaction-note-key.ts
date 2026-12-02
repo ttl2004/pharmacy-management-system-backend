@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 
 /** Loại dòng danh mục có thể gắn ghi chú. */
-export const NOTE_KINDS = ['DRUG', 'PAIR', 'DISEASE', 'FOOD'] as const;
+export const NOTE_KINDS = ['DRUG', 'PAIR', 'DISEASE', 'FOOD', 'MAPPING'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 
 const SEP = '|';
@@ -28,6 +28,9 @@ export function parseItemKey(refKey: string): { drugId: string; name: string; n:
   const n = Number(rawN);
   return { drugId: refKey.slice(0, first), name: refKey.slice(first + 1, last), n };
 }
+
+/** Ánh xạ thuốc → hoạt chất: một dòng = một thuốc (số đăng ký); các hoạt chất của thuốc gộp chung trong dòng đó. */
+export const mappingKey = (registrationNumber: string): string => registrationNumber.trim();
 
 export function parsePairKey(refKey: string): [string, string] | null {
   const parts = refKey.split(SEP);

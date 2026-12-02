@@ -84,6 +84,7 @@ describe('DqgConnectionService: chỉ SUPER_ADMIN được ghi kết nối', () 
     ],
     ['POST connections/:branchId', (s: DqgConnectionService) => s.connect(BRANCH, connectDto, actorOf(AuthRole.ADMIN))],
     ['DELETE connections/:branchId', (s: DqgConnectionService) => s.disconnect(BRANCH, actorOf(AuthRole.ADMIN))],
+    ['DELETE connections/chain-account', (s: DqgConnectionService) => s.deleteChainAccount(actorOf(AuthRole.ADMIN))],
   ])('ADMIN gọi %s → PERMISSION_DENIED', async (_name, call) => {
     const { service, accounts } = build();
     await expect(call(service)).rejects.toMatchObject({ response: { code: ErrorCode.PERMISSION_DENIED } });

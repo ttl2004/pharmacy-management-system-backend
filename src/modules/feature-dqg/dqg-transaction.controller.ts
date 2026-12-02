@@ -43,7 +43,7 @@ export class DqgTransactionController {
     return this.transactions.scan();
   }
 
-  @RequirePermissions('dqg:write')
+  @RequirePermissions('dqg:send')
   @Post('send')
   @HttpCode(200)
   @ApiOperation({
@@ -55,7 +55,7 @@ export class DqgTransactionController {
     return this.transactions.sendMany(dto, actor);
   }
 
-  @RequirePermissions('dqg:read')
+  @RequirePermissions('dqg:send')
   @Post('check')
   @HttpCode(200)
   @ApiOperation({
@@ -74,7 +74,7 @@ export class DqgTransactionController {
     return this.transactions.detail(id, actor);
   }
 
-  @RequirePermissions('dqg:write')
+  @RequirePermissions('dqg:send')
   @Post(':id/send')
   @HttpCode(200)
   @ApiOperation({
@@ -86,7 +86,7 @@ export class DqgTransactionController {
     return this.transactions.send(id, actor);
   }
 
-  @RequirePermissions('dqg:read')
+  @RequirePermissions('dqg:send')
   @Post(':id/check')
   @HttpCode(200)
   @ApiOperation({ description: 'Hỏi trạng thái ngay một phiếu đang chờ kết quả từ CSDL Dược.' })

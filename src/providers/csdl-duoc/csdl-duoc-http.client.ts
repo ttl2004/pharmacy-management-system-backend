@@ -45,6 +45,14 @@ export class CsdlDuocHttpError extends ErrorException {
     super({ code: ErrorCode.DRUG_SOURCE_UNAVAILABLE, message });
   }
 
+  /**
+   * Lỗi tạm thời phía kết nối / nguồn: mất mạng, timeout, dữ liệu trả về hỏng, 429, 5xx. Sau khi hết lượt thử lại thì
+   * "mất kết nối", khác với lỗi tài khoản (401/4xx) hay lỗi dữ liệu gửi đi.
+   */
+  get isTransient(): boolean {
+    return this.status === null || this.status === 429 || this.status >= 500;
+  }
+
   /** Lỗi do dữ liệu gửi đi (4xx trừ 401/429): gửi lại y nguyên không thể khá hơn. */
   get isClientError(): boolean {
     return (
@@ -99,6 +107,19 @@ export class CsdlDuocHttpClient {
   /** Đăng nhập thử bằng tài khoản/mật khẩu chưa lưu; không cache token. Sai tài khoản ném `CsdlDuocLoginError`. */
   async testLogin(username: string, password: string): Promise<void> {
     await this.login(username, password);
+  }
+
+  /**
+   * Kiểm tra nhanh trước khi bắt đầu việc dài: đăng nhập bằng tài khoản ĐÃ LƯU, một lần duy nhất (không thử lại, chờ tối đa
+   * một lần timeout), không cache token. Mất kết nối → `CsdlDuocHttpError`; bị từ chối → `CsdlDuocLoginError`.
+   */
+  async checkStoredAccount(accountId: string): Promise<void> {
+    const account = await this.prisma.dqgAccount.findUnique({
+      where: { id: accountId },
+      select: { username: true, passwordEnc: true },
+    });
+    if (!account) throw new CsdlDuocLoginError('Tài khoản CSDL Dược không tồn tại');
+    await this.login(account.username, this.crypto.decrypt(account.passwordEnc), 0);
   }
 
   /**
@@ -162,7 +183,7 @@ export class CsdlDuocHttpClient {
   }
 
   /** `POST /auth/login` (form-urlencoded, mật khẩu Base64). 4xx = tài khoản bị từ chối; lỗi khác là tạm thời. */
-  private async login(username: string, password: string): Promise<CachedToken> {
+  private async login(username: string, password: string, retries = MAX_RETRIES): Promise<CachedToken> {
     let body: unknown;
     try {
       body = await this.fetchJson(
@@ -175,7 +196,7 @@ export class CsdlDuocHttpClient {
             password: Buffer.from(password, 'utf8').toString('base64'),
           }).toString(),
         },
-        MAX_RETRIES,
+        retries,
       );
     } catch (error) {
       if (error instanceof CsdlDuocHttpError && error.status !== null && error.status >= 400 && error.status < 500) {

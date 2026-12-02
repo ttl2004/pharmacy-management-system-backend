@@ -209,6 +209,7 @@ describe('DqgPayloadBuilder.buildGroup() - phiếu kiểm kho', () => {
     );
     expect(builds[0].payload).toBeNull();
     expect(builds[0].warnings.length).toBeGreaterThanOrEqual(2);
+    expect(builds[0].warnings.join('\n')).not.toContain('Bỏ dòng');
   });
 
   it('phiếu kiểm bị huỷ → không có phiếu', async () => {

@@ -1,3 +1,4 @@
+import { CsdlDuocHttpError, CsdlDuocLoginError } from 'src/providers/csdl-duoc/csdl-duoc-http.client';
 import { DrugSyncWorker, mergeDonePages } from './drug-sync.worker';
 import { RunInterruptedError, WarningSink } from './drug-sync.shared';
 
@@ -15,6 +16,7 @@ function build(statuses: Status[], count = 1) {
       updateMany: jest.fn<Promise<{ count: number }>, [UpdateArg]>().mockResolvedValue({ count }),
     },
     drugSyncItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    $executeRaw: jest.fn().mockResolvedValue(1),
   };
   const apply = { snapshotQuietly: jest.fn().mockResolvedValue(undefined) };
   const worker = new DrugSyncWorker(
@@ -195,5 +197,57 @@ describe('DrugSyncWorker.recordUnits()', () => {
     await expect(call).rejects.toBeInstanceOf(RunInterruptedError);
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(tx.drugSyncRunItem.createMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('DrugSyncWorker: mất kết nối CSDL Dược giữa chừng', () => {
+  const run = (over: Record<string, unknown> = {}) => ({ id: 'r1', kind: 'INCREMENTAL', createdBy: 'user-1', ...over });
+  const should = (worker: DrugSyncWorker, r: unknown, error: unknown) =>
+    (worker as unknown as { shouldPauseOnConnectionLoss: (...a: unknown[]) => boolean }).shouldPauseOnConnectionLoss(
+      r,
+      error,
+    );
+  const lost = () => new CsdlDuocHttpError('Không gọi được CSDL Dược (https://x)');
+
+  it('đợt thuốc do người bấm + mất kết nối (kể cả 429/5xx hết lượt thử) → tạm dừng', () => {
+    const { worker } = build(['FETCHING']);
+    expect(should(worker, run(), lost())).toBe(true);
+    expect(should(worker, run(), new CsdlDuocHttpError('HTTP 503', 503))).toBe(true);
+    expect(should(worker, run(), new CsdlDuocHttpError('HTTP 429', 429))).toBe(true);
+    expect(should(worker, run({ kind: 'FULL' }), lost())).toBe(true);
+  });
+
+  it('lỗi mất kết nối bọc trong lỗi khác (bước đơn vị tính của đợt thuốc) vẫn nhận ra', () => {
+    const { worker } = build(['FETCHING']);
+    const wrapped = new Error('Đồng bộ đơn vị tính thất bại: x', { cause: lost() });
+    expect(should(worker, run(), wrapped)).toBe(true);
+  });
+
+  it('không tạm dừng: đợt do lịch (không người tiếp tục), đợt đơn vị tính, lỗi tài khoản / dữ liệu / lỗi khác', () => {
+    const { worker } = build(['FETCHING']);
+    expect(should(worker, run({ createdBy: null }), lost())).toBe(false);
+    expect(should(worker, run({ kind: 'UNITS' }), lost())).toBe(false);
+    expect(should(worker, run(), new CsdlDuocLoginError('từ chối', 401))).toBe(false);
+    expect(should(worker, run(), new CsdlDuocHttpError('HTTP 400', 400))).toBe(false);
+    expect(should(worker, run(), new Error('lỗi khác'))).toBe(false);
+  });
+
+  it('tự tạm dừng: đặt PAUSED kèm lý do, giữ bảng tạm và chụp snapshot', async () => {
+    const { worker, prisma, apply } = build(['PAUSED']);
+    await (worker as unknown as { pauseOnConnectionLoss: (...a: unknown[]) => Promise<void> }).pauseOnConnectionLoss(
+      run(),
+      lost(),
+      new WarningSink(),
+      Promise.resolve(),
+    );
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const sql = (prisma.$executeRaw.mock.calls[0] as unknown as [string[], ...unknown[]])[0].join(' ');
+    expect(sql).toContain("'PAUSED'");
+    expect(sql).toContain('"resumeStatus" = "status"');
+    const message = String((prisma.$executeRaw.mock.calls[0] as unknown[])[1]);
+    expect(message).toContain('tự tạm dừng');
+    expect(message).toContain('Tiếp tục');
+    expect(prisma.drugSyncItem.deleteMany).not.toHaveBeenCalled();
+    expect(apply.snapshotQuietly).toHaveBeenCalledWith('r1');
   });
 });

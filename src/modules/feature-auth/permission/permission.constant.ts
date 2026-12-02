@@ -98,6 +98,7 @@ export const PERMISSION_CATALOG = [
   { code: 'customer:create', name: 'Tạo khách hàng', module: 'customer', sortOrder: 2 },
   { code: 'customer:update', name: 'Sửa khách hàng', module: 'customer', sortOrder: 3 },
   { code: 'customer:delete', name: 'Ngừng hoạt động / xoá khách hàng', module: 'customer', sortOrder: 4 },
+  { code: 'customer:manage', name: 'Đổi SĐT, ngừng hoạt động khách hàng', module: 'customer', sortOrder: 5 },
   { code: 'customer-debt:read', name: 'Xem công nợ khách hàng', module: 'customer-debt', sortOrder: 1 },
   { code: 'supplier-debt:read', name: 'Xem công nợ nhà cung cấp', module: 'supplier-debt', sortOrder: 1 },
   {

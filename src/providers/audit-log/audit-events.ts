@@ -23,6 +23,14 @@ export const AUDIT_EVENTS = {
   'ORDER.VOID_PAID': { action: 'STATUS_CHANGE', severity: 2, reasonRequired: true },
   'PAYMENT.REFUNDED': { action: 'STATUS_CHANGE', severity: 1, reasonRequired: true },
   'CUSTOMER.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'CUSTOMER.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  /** Đổi SĐT = đổi khoá tra cứu toàn chuỗi nên nâng mức 1. */
+  'CUSTOMER.PHONE_CHANGED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  'CUSTOMER.ACTIVATED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },
+  'CUSTOMER.DEACTIVATED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },
+  'CUSTOMER.DELETED': { action: 'DELETE', severity: 1, reasonRequired: false },
+  /** Nhóm khách và ghi chú riêng của một chi nhánh. */
+  'CUSTOMER.BRANCH_PROFILE_UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.CONFIRMED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },

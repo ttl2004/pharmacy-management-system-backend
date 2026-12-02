@@ -364,6 +364,66 @@ export class DqgConnectionService {
     return this.chainAccountView(updated, true);
   }
 
+  /**
+   * Xoá tài khoản chuỗi đã lưu trong hệ thống (không đụng tới tài khoản trên CSDL Dược). Chặn khi còn chi nhánh đang kết nối
+   * bằng tài khoản này (1630) hoặc còn phiếu đã gửi chưa có kết quả (1627). Kết nối của chi nhánh đã ngắt được giữ lại (mốc
+   * tồn đầu đã gửi...) nhưng không còn trỏ vào tài khoản; nhập tài khoản mới rồi kết nối lại là dùng tiếp. Chỉ SUPER_ADMIN.
+   */
+  async deleteChainAccount(actor: RequestActor): Promise<void> {
+    assertSuperAdmin(actor);
+    const chain = await this.accounts.getChainAccount();
+    if (!chain) {
+      throw new ErrorException({
+        code: ErrorCode.DQG_CHAIN_ACCOUNT_MISSING,
+        message: 'Chưa có tài khoản CSDL Dược của chuỗi để xoá',
+      });
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await lockAdvisoryKeys(tx, ['dqg-account']);
+      const active = await tx.branchDqgConnection.findMany({
+        where: { accountId: chain.id, disconnectedAt: null },
+        select: { branch: { select: { code: true, name: true } } },
+        orderBy: { branch: { code: 'asc' } },
+      });
+      if (active.length > 0) {
+        const names = active.map((c) => c.branch.name).join(', ');
+        throw new ErrorException({
+          code: ErrorCode.DQG_CHAIN_ACCOUNT_IN_USE,
+          message: `Còn ${active.length} chi nhánh đang kết nối CSDL Dược bằng tài khoản này (${names}). Ngắt kết nối các chi nhánh trước khi xoá.`,
+          details: { branchCount: active.length },
+        });
+      }
+      const inFlight = await tx.dqgSubmission.count({
+        where: { status: { in: ['SENDING', 'ACCEPTED'] }, branch: { dqgConnection: { accountId: chain.id } } },
+      });
+      if (inFlight > 0) {
+        throw new ErrorException({
+          code: ErrorCode.DQG_CHAIN_ACCOUNT_IN_FLIGHT,
+          message: `Còn ${inFlight} phiếu đã gửi nhưng chưa có kết quả từ CSDL Dược. Vào Nhật ký liên thông bấm "Kiểm tra tất cả phiếu đang chờ" rồi xoá lại.`,
+        });
+      }
+      const { count } = await tx.dqgAccount.deleteMany({ where: { id: chain.id } });
+      if (count === 0) {
+        throw new ErrorException({
+          code: ErrorCode.DQG_CHAIN_ACCOUNT_MISSING,
+          message: 'Tài khoản CSDL Dược của chuỗi vừa được xoá, hãy tải lại trang',
+        });
+      }
+      // Không ghi tên đăng nhập đầy đủ vào nhật ký.
+      await this.audit.record(tx, auditActorOf(actor), [
+        {
+          event: 'DQG_ACCOUNT.DELETED',
+          entityType: 'dqg_accounts',
+          entityId: chain.id,
+          entityLabel: chain.usernameMasked,
+          branchIds: [],
+          before: { usernameMasked: chain.usernameMasked },
+        },
+      ]);
+    });
+    this.accounts.forgetToken(chain.id);
+  }
+
   /** Đăng nhập thử, không lưu, không cache token. Sai thông tin → 1620; lỗi mạng/5xx → lỗi kết nối CSDL Dược. */
   async testChainAccount(dto: TestDqgChainAccountRequest, actor: RequestActor): Promise<{ ok: true }> {
     assertSuperAdmin(actor);
@@ -422,7 +482,9 @@ export class DqgConnectionService {
       select: { accountId: true, connectionType: true },
     });
     const own =
-      current?.connectionType === DqgAccountKind.RETAIL ? await this.accounts.getById(current.accountId) : null;
+      current?.connectionType === DqgAccountKind.RETAIL && current.accountId
+        ? await this.accounts.getById(current.accountId)
+        : null;
     if (own) return own;
     throw this.badRequest('Hệ thống chỉ hỗ trợ kết nối kiểu chuỗi nhà thuốc');
   }
@@ -478,7 +540,8 @@ export class DqgConnectionService {
 
     return branches.map((branch): DqgBranchConnectionDto => {
       const conn = branch.dqgConnection;
-      if (!conn || conn.disconnectedAt) {
+      // Kết nối đang bật mà không còn tài khoản (tài khoản đã bị xoá) cũng coi như chưa kết nối.
+      if (!conn || conn.disconnectedAt || !conn.account) {
         return {
           branchId: branch.id,
           branchName: branch.name,

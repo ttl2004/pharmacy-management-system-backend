@@ -211,6 +211,11 @@ export class DqgAccountService {
     this.http.invalidateToken(accountId);
   }
 
+  /** Quên token đã cache của tài khoản (sau khi xoá tài khoản). */
+  forgetToken(accountId: string): void {
+    this.http.invalidateToken(accountId);
+  }
+
   /** Đăng nhập thử; sai tài khoản/mật khẩu thành `DQG_LOGIN_FAILED`, lỗi tạm thời giữ nguyên (`DRUG_SOURCE_UNAVAILABLE`). */
   async verifyLogin(username: string, password: string): Promise<void> {
     try {

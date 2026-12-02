@@ -1989,9 +1989,10 @@ model DqgAccount {
 }
 
 /// Kết nối chi nhánh với CSDL Dược. Huỷ kết nối = đặt `disconnectedAt` (giữ `openingSentAt` để kết nối lại không gửi tồn đầu lần nữa).
+/// `accountId` null = tài khoản đã bị xoá khỏi hệ thống (chỉ xảy ra khi chi nhánh đã ngắt kết nối); kết nối lại sẽ gán tài khoản mới.
 model BranchDqgConnection {
   branchId            String         @id @db.Uuid
-  accountId           String         @db.Uuid
+  accountId           String?        @db.Uuid
   connectionType      DqgAccountKind
   practiceLicenseCode String         @db.VarChar(50)
   /// Mã cơ sở trên cổng (tuỳ chọn, không gửi lên phiếu).
@@ -2006,7 +2007,7 @@ model BranchDqgConnection {
   updatedBy           String?        @db.Uuid
 
   branch  Branch     @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  account DqgAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  account DqgAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
 
   @@index([accountId])
   @@map("branch_dqg_connections")

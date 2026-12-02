@@ -325,8 +325,11 @@ export class DrugSyncRunService {
     return this.get(id);
   }
 
-  /** Tiếp tục run PAUSED: trả về bước đã dừng, worker nhặt lại trong ≤ 10 giây (heartbeat rỗng). */
+  /** Tiếp tục run PAUSED (kiểm tra tài khoản + kết nối trước): trả về bước đã dừng, worker nhặt lại trong ≤ 10 giây (heartbeat rỗng). */
   async resume(id: string) {
+    // Chỉ đợt đang tạm dừng mới kiểm tra (đợt khác trả lỗi sai trạng thái như cũ); tài khoản/kết nối hỏng thì giữ nguyên tạm dừng.
+    const run = await this.findOrThrow(id);
+    if (run.status === 'PAUSED' && run.kind !== 'UNITS') await this.accounts.assertChainReachable();
     await this.prisma.$transaction(async (tx) => {
       await lockAdvisoryKeys(tx, ['drug-sync-run:create']);
       const affected = await tx.$executeRaw`

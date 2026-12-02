@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import type { PrismaService } from 'src/common/databases/prisma.service';
+import { ErrorCode } from 'src/common/types/error-code';
 import { CsdlDuocHttpError } from 'src/providers/csdl-duoc/csdl-duoc-http.client';
 import { createTestPrisma, resetSchema } from 'src/test-support/db-test';
 import { DrugSyncRunService } from './drug-sync-run.service';
@@ -12,6 +13,7 @@ describe('Đồng bộ CSDL Dược: mất kết nối (db)', () => {
   let worker: DrugSyncWorker;
   let runs: DrugSyncRunService;
   const snapshotQuietly = jest.fn().mockResolvedValue(undefined);
+  const assertChainReachable = jest.fn().mockResolvedValue(undefined);
 
   beforeAll(async () => {
     prisma = await createTestPrisma();
@@ -30,13 +32,14 @@ describe('Đồng bộ CSDL Dược: mất kết nối (db)', () => {
       p,
       {} as never,
       { get: jest.fn().mockResolvedValue({ syncHistoryRetentionDays: 30 }) } as never,
-      {} as never,
+      { assertChainReachable } as never,
     );
   });
   afterAll(async () => prisma.$disconnect());
   beforeEach(async () => {
     await resetSchema(prisma);
     snapshotQuietly.mockClear();
+    assertChainReachable.mockReset().mockResolvedValue(undefined);
   });
 
   const pause = (run: Awaited<ReturnType<typeof prisma.drugSyncRun.create>>) =>
@@ -87,6 +90,32 @@ describe('Đồng bộ CSDL Dược: mất kết nối (db)', () => {
     expect(after.pausedAt).toBeNull();
     expect(after.heartbeatAt).toBeNull(); // heartbeat rỗng = worker nhặt lại ngay
     expect(after.error).toBeNull();
+  });
+
+  it('bấm Tiếp tục khi tài khoản đã mất/hỏng: báo lỗi, đợt vẫn PAUSED (giữ bước và lý do)', async () => {
+    const run = await prisma.drugSyncRun.create({
+      data: {
+        kind: 'INCREMENTAL',
+        status: 'FETCHING',
+        createdBy: '11111111-1111-4111-8111-111111111111',
+        heartbeatAt: new Date(),
+      },
+    });
+    await pause(run);
+    assertChainReachable.mockRejectedValue(new Error('Chưa có tài khoản'));
+    await expect(runs.resume(run.id)).rejects.toThrow('Chưa có tài khoản');
+    const after = await prisma.drugSyncRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(after.status).toBe('PAUSED');
+    expect(after.resumeStatus).toBe('FETCHING');
+    expect(after.error).toContain('Mất kết nối CSDL Dược');
+  });
+
+  it('đợt không phải PAUSED: vẫn báo sai trạng thái (không gọi kiểm tra tài khoản)', async () => {
+    const run = await prisma.drugSyncRun.create({
+      data: { kind: 'FULL', status: 'SUCCEEDED', finishedAt: new Date() },
+    });
+    await expect(runs.resume(run.id)).rejects.toMatchObject({ errorCode: ErrorCode.DRUG_SYNC_RUN_STATE_INVALID });
+    expect(assertChainReachable).not.toHaveBeenCalled();
   });
 
   it('đợt đã bị huỷ ngay lúc đó: không bị kéo sang PAUSED', async () => {

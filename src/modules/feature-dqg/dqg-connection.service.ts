@@ -11,6 +11,7 @@ import { DqgAccountService, maskUsername, type DqgAccountView } from 'src/provid
 import { AuthRole } from 'src/common/types/common.enum';
 import { assertBranchInScope, resolveBranchScope } from 'src/modules/feature-auth/permission/branch-scope';
 import { permissionError } from 'src/modules/feature-auth/permission/permission.error';
+import { OPEN_STATUSES } from 'src/modules/feature-catalog/drug/drug-sync-run.service';
 import { DqgPayloadBuilder, hashPayload, OPENING_SLOT } from './dqg-payload.builder';
 import { DqgProducerService } from './dqg-producer.service';
 import {
@@ -366,7 +367,7 @@ export class DqgConnectionService {
 
   /**
    * Xoá tài khoản chuỗi đã lưu trong hệ thống (không đụng tới tài khoản trên CSDL Dược). Chặn khi còn chi nhánh đang kết nối
-   * bằng tài khoản này (1630) hoặc còn phiếu đã gửi chưa có kết quả (1627). Kết nối của chi nhánh đã ngắt được giữ lại (mốc
+   * bằng tài khoản này (1630), còn đợt đồng bộ thuốc chạy/tạm dừng (1631) hoặc còn phiếu đã gửi chưa có kết quả (1627). Kết nối của chi nhánh đã ngắt được giữ lại (mốc
    * tồn đầu đã gửi...) nhưng không còn trỏ vào tài khoản; nhập tài khoản mới rồi kết nối lại là dùng tiếp. Chỉ SUPER_ADMIN.
    */
   async deleteChainAccount(actor: RequestActor): Promise<void> {
@@ -391,6 +392,15 @@ export class DqgConnectionService {
           code: ErrorCode.DQG_CHAIN_ACCOUNT_IN_USE,
           message: `Còn ${active.length} chi nhánh đang kết nối CSDL Dược bằng tài khoản này (${names}). Ngắt kết nối các chi nhánh trước khi xoá.`,
           details: { branchCount: active.length },
+        });
+      }
+      // Đợt đồng bộ thuốc đang chạy hoặc tạm dừng cần tài khoản này để tải tiếp; xoá thì đợt đó sẽ thất bại khi bấm tiếp tục.
+      const openSync = await tx.drugSyncRun.count({ where: { status: { in: OPEN_STATUSES }, parentRunId: null } });
+      if (openSync > 0) {
+        throw new ErrorException({
+          code: ErrorCode.DQG_CHAIN_ACCOUNT_SYNC_OPEN,
+          message:
+            'Đang có đợt đồng bộ thuốc từ CSDL Dược chạy hoặc tạm dừng. Hãy đợi đợt chạy xong hoặc dừng hẳn đợt đó rồi xoá lại.',
         });
       }
       const inFlight = await tx.dqgSubmission.count({

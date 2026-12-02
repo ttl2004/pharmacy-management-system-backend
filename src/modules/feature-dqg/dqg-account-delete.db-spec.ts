@@ -90,6 +90,23 @@ describe('DqgConnectionService.deleteChainAccount() (db)', () => {
     expect(kept.openingSentAt?.toISOString()).toBe(sentAt.toISOString());
   });
 
+  it.each(['PAUSED', 'FETCHING'] as const)('còn đợt đồng bộ thuốc %s → 1631, tài khoản còn nguyên', async (status) => {
+    await prisma.drugSyncRun.create({ data: { kind: 'FULL', status } });
+    expect(await code(service.deleteChainAccount(superAdmin))).toBe(ErrorCode.DQG_CHAIN_ACCOUNT_SYNC_OPEN);
+    expect(await prisma.dqgAccount.count()).toBe(1);
+  });
+
+  it('đợt đồng bộ đã kết thúc hoặc bị dừng → vẫn xoá được', async () => {
+    await prisma.drugSyncRun.createMany({
+      data: [
+        { kind: 'FULL', status: 'FAILED' },
+        { kind: 'INCREMENTAL', status: 'CANCELLED' },
+      ],
+    });
+    await service.deleteChainAccount(superAdmin);
+    expect(await prisma.dqgAccount.count()).toBe(0);
+  });
+
   it('còn phiếu đã gửi chưa có kết quả → 1627', async () => {
     await connect(branchA, { disconnectedAt: new Date() });
     await prisma.dqgSubmission.create({

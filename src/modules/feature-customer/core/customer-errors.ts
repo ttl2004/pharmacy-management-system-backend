@@ -27,11 +27,13 @@ export function customerPhoneExists(customer: Pick<Customer, 'id' | 'code' | 'na
   });
 }
 
-/** 409: khách đã có đơn nên không xoá được, chỉ ngừng hoạt động. */
-export function customerInUse(orderCount: number) {
+/** 409: khách đã có đơn hoặc bệnh sử nên không xoá được, chỉ ngừng hoạt động (bệnh sử là bảng chỉ thêm, FK Restrict). */
+export function customerInUse(orderCount: number, healthRecordCount = 0) {
+  const usage =
+    orderCount > 0 ? `${orderCount} đơn hàng` : `${healthRecordCount} bản bệnh sử`;
   return new ConflictException({
     code: ErrorCode.CUSTOMER_IN_USE,
-    message: `Khách hàng đã có ${orderCount} đơn hàng, không thể xoá - hãy chuyển sang ngừng hoạt động`,
-    details: { orderCount },
+    message: `Khách hàng đã có ${usage}, không thể xoá - hãy chuyển sang ngừng hoạt động`,
+    details: { orderCount, healthRecordCount },
   });
 }

@@ -189,7 +189,9 @@ export class CustomerService {
       if (!existing) throw customerNotFound();
 
       const orderCount = await this.customers.countOrders(tx, id);
-      if (orderCount > 0) throw customerInUse(orderCount);
+      // Bệnh sử chỉ thêm, FK Restrict: không chặn ở đây thì xoá khách sẽ nổ 500.
+      const healthRecordCount = await this.customers.countHealthRecords(tx, id);
+      if (orderCount > 0 || healthRecordCount > 0) throw customerInUse(orderCount, healthRecordCount);
 
       // Ghi nhật ký TRƯỚC khi xoá, cùng transaction (nhật ký theo entityId, không có FK nên còn lại sau khi xoá).
       await this.audit.record(tx, auditActorOf(actor), [

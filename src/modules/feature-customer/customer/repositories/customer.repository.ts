@@ -98,6 +98,11 @@ export class CustomerRepository {
     return tx.order.count({ where: { customerId: id } });
   }
 
+  /** Số bản bệnh sử của khách (kể cả bản đã đánh dấu không còn đúng): còn bản nào thì không xoá được khách. */
+  countHealthRecords(tx: Prisma.TransactionClient, id: string): Promise<number> {
+    return tx.healthRecord.count({ where: { customerId: id } });
+  }
+
   findBranchLinkWith(tx: Prisma.TransactionClient, customerId: string, branchId: string): Promise<CustomerBranch | null> {
     return tx.customerBranch.findUnique({ where: { customerId_branchId: { customerId, branchId } } });
   }

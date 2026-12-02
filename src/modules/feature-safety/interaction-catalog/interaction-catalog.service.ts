@@ -29,16 +29,9 @@ import {
   parsePairKey,
   sourceHash,
 } from './interaction-note-key';
+import { type NoteView, pairHash, toNoteView } from './interaction-note-view';
 
-export interface NoteView {
-  content: string;
-  version: number;
-  updatedById: string;
-  updatedByName: string;
-  updatedAt: Date;
-  /** true = nội dung nguồn đã đổi kể từ lúc lưu ghi chú → nên xem lại. */
-  stale: boolean;
-}
+export type { NoteView };
 
 export interface CatalogPage<T> {
   hits: (T & { noteKey: string; note: NoteView | null })[];
@@ -56,7 +49,7 @@ interface KeyedRow<T> {
 
 const hashes = {
   drug: (r: DrugItem) => sourceHash(r.name),
-  pair: (r: PairItem) => sourceHash(r.level, r.interaction, r.management),
+  pair: (r: PairItem) => pairHash(r),
   disease: (r: DiseaseItem) => sourceHash(r.severity, r.description),
   food: (r: FoodItem) => sourceHash(r.severity, r.description, r.management, r.mechanism),
   // Kết quả ghép các hoạt chất là "nội dung" của một thuốc: đổi hoạt chất được ghép / trạng thái xem lại thì ghi chú cần được xem lại.
@@ -146,7 +139,7 @@ export class InteractionCatalogService {
         const created = await this.prisma.interactionNote.create({
           data: { kind: dto.kind, refKey: dto.refKey, content, sourceHash: hash, updatedAt: new Date(), ...author },
         });
-        return toView(created, hash);
+        return toNoteView(created, hash);
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           throw this.conflict(await this.prisma.interactionNote.findUnique({ where }));
@@ -170,7 +163,7 @@ export class InteractionCatalogService {
     });
     if (count === 0) throw this.conflict(await this.prisma.interactionNote.findUnique({ where }));
     const saved = await this.prisma.interactionNote.findUniqueOrThrow({ where });
-    return toView(saved, hash);
+    return toNoteView(saved, hash);
   }
 
   /**
@@ -256,6 +249,7 @@ export class InteractionCatalogService {
       limit: query.limit,
       search: query.search?.trim() || undefined,
       level: level && levels?.includes(level) ? level : undefined,
+      goodsOnly: query.goodsOnly,
     };
   }
 
@@ -272,7 +266,7 @@ export class InteractionCatalogService {
     return {
       hits: keyed.map(({ row, key, hash }) => {
         const note = byKey.get(key);
-        return { ...row, noteKey: key, note: note ? toView(note, hash) : null };
+        return { ...row, noteKey: key, note: note ? toNoteView(note, hash) : null };
       }),
       total,
       page: query.page,
@@ -322,25 +316,4 @@ export class InteractionCatalogService {
       details: { currentVersion: current?.version ?? 0, updatedByName: current?.updatedByName ?? null },
     });
   }
-}
-
-function toView(
-  n: {
-    content: string;
-    version: number;
-    updatedById: string;
-    updatedByName: string;
-    updatedAt: Date;
-    sourceHash: string;
-  },
-  currentHash: string,
-): NoteView {
-  return {
-    content: n.content,
-    version: n.version,
-    updatedById: n.updatedById,
-    updatedByName: n.updatedByName,
-    updatedAt: n.updatedAt,
-    stale: n.sourceHash !== currentHash,
-  };
 }

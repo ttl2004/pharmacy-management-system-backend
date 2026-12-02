@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { containsPattern, escapeLike } from 'src/common/utils/like-pattern.util';
+import { goodsRegistrationNumbers } from './goods-registration-filter.sql';
 
 export interface DrugItem {
   ddinterId: string;
@@ -66,6 +67,8 @@ export interface Paging {
   limit: number;
   search?: string;
   level?: string;
+  /** Chỉ thuốc có trong hàng hoá (danh sách ánh xạ). */
+  goodsOnly?: boolean;
 }
 
 export interface PageRows<T> {
@@ -135,13 +138,16 @@ export class InteractionCatalogRepository {
    * hoạt chất của thuốc: MATCHED = hoạt chất nào cũng đã có mã DDInter, UNMATCHED = còn ít nhất một hoạt chất chưa khớp,
    * REVIEW = có hoạt chất cần xem lại. Phân trang theo thuốc: chọn trang số đăng ký trước, rồi mới lấy hoạt chất của chúng.
    */
-  async listMappings({ page, limit, search, level }: Paging): Promise<PageRows<MappingItem>> {
-    const like = search ? containsPattern(search) : null;
-    const where = like
-      ? Prisma.sql`WHERE registration_number IN (
+  async listMappings({ page, limit, search, level, goodsOnly }: Paging): Promise<PageRows<MappingItem>> {
+    const filters: Prisma.Sql[] = [];
+    if (search) {
+      const like = containsPattern(search);
+      filters.push(Prisma.sql`registration_number IN (
           SELECT registration_number FROM national_drug_ddinter_mapping
-          WHERE registration_number ILIKE ${like} OR drug_name ILIKE ${like} OR ingredient_name ILIKE ${like})`
-      : Prisma.empty;
+          WHERE registration_number ILIKE ${like} OR drug_name ILIKE ${like} OR ingredient_name ILIKE ${like})`);
+    }
+    if (goodsOnly) filters.push(Prisma.sql`registration_number IN (${goodsRegistrationNumbers})`);
+    const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}` : Prisma.empty;
     const having =
       level === 'MATCHED'
         ? Prisma.sql`HAVING NOT bool_or(ddinter_id IS NULL)`

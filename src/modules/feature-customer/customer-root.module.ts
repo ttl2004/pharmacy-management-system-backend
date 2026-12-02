@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
+import { CustomerAddressModule } from './customer-address/customer-address.module';
+import { CustomerGroupModule } from './customer-group/customer-group.module';
 import { CustomerModule } from './customer/customer.module';
 
 /**
  * Gốc của module khách hàng. Mỗi nhóm chức năng thêm một module con vào `imports` (khách, nhóm khách, địa chỉ,
- * bệnh sử...) - `AppModule` chỉ import đúng module này. Task nhóm khách và địa chỉ sẽ thêm module của chúng ở đây.
+ * bệnh sử...) - `AppModule` chỉ import đúng module này.
  */
 @Module({
-  imports: [CustomerModule],
+  imports: [CustomerModule, CustomerGroupModule, CustomerAddressModule],
 })
 export class CustomerRootModule {}

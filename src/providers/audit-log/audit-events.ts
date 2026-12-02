@@ -31,6 +31,13 @@ export const AUDIT_EVENTS = {
   'CUSTOMER.DELETED': { action: 'DELETE', severity: 1, reasonRequired: false },
   /** Nhóm khách và ghi chú riêng của một chi nhánh. */
   'CUSTOMER.BRANCH_PROFILE_UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  /** Nhóm khách của một chi nhánh và địa chỉ nhận hàng của khách (dùng chung toàn chuỗi). */
+  'CUSTOMER_GROUP.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_GROUP.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_GROUP.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
+  'CUSTOMER_ADDRESS.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_ADDRESS.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  'CUSTOMER_ADDRESS.DELETED': { action: 'DELETE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.CREATED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.UPDATED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'GOODS_RECEIPT.CONFIRMED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },

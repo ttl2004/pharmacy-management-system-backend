@@ -211,6 +211,32 @@ export class DqgAccountService {
     this.http.invalidateToken(accountId);
   }
 
+  /**
+   * Kiểm tra nhanh tài khoản chuỗi + kết nối tới CSDL Dược trước khi bắt đầu đồng bộ (không thử lại, chờ tối đa ~15 giây):
+   * chưa có tài khoản → 1640; bị từ chối đăng nhập → 1620; mất kết nối → DRUG_SOURCE_UNAVAILABLE (1607).
+   */
+  async assertChainReachable(): Promise<void> {
+    const chain = await this.getChainAccount();
+    if (!chain) {
+      throw new ErrorException({
+        code: ErrorCode.DQG_ACCOUNT_NOT_CONFIGURED,
+        message: 'Chưa có tài khoản chuỗi CSDL Dược: kết nối tài khoản ở màn Kết nối CSDL Dược trước khi đồng bộ',
+      });
+    }
+    try {
+      await this.http.checkStoredAccount(chain.id);
+    } catch (error) {
+      if (error instanceof CsdlDuocLoginError) {
+        throw new ErrorException({
+          code: ErrorCode.DQG_LOGIN_FAILED,
+          message:
+            'CSDL Dược từ chối đăng nhập bằng tài khoản đã lưu. Cập nhật tài khoản ở Cài đặt → Liên thông CSDL Dược rồi thử lại.',
+        });
+      }
+      throw error;
+    }
+  }
+
   /** Quên token đã cache của tài khoản (sau khi xoá tài khoản). */
   forgetToken(accountId: string): void {
     this.http.invalidateToken(accountId);

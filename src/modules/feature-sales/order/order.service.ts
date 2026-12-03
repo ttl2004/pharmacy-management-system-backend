@@ -25,7 +25,7 @@ import { branchWhere, resolveWriteBranch } from 'src/modules/feature-inventory/c
 import { InventoryTransactions, InventoryTxContext } from 'src/modules/feature-inventory/core/inventory-transactions';
 import { badRequest, inventoryError, invalidReference } from 'src/modules/feature-inventory/core/inventory.error';
 import { ApplicableBook, PriceBookService } from 'src/modules/feature-catalog/price-book/price-book.service';
-import { AuditActor, auditActorOf, jobActor } from 'src/providers/audit-log/audit-actor';
+import { AuditActor, auditActorOf, jobActor, systemActor } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { AuditEntry, AuditJson } from 'src/providers/audit-log/audit-log.types';
 import { buildOrderLines, deletedPriceBookError, OrderLine, orderTotals, toBookPricing } from '../core/order-lines';
@@ -37,7 +37,7 @@ import {
   SALES_AUDIT_ENTITY,
 } from '../core/sales.constants';
 import { HANDLE_OTHERS_PERMISSION, isOwnOrder, onBehalfOfMetadata } from '../core/order-ownership';
-import { orderErrors, salesError } from '../core/sales.error';
+import { orderErrors } from '../core/sales.error';
 import {
   CancelOrderRequest,
   CreatePosOrderRequest,
@@ -65,12 +65,18 @@ const CANCELLABLE: Record<OrderChannel, readonly OrderStatus[]> = {
 
 const ABANDONED_REASON = `Tự huỷ: đơn tại quầy chưa thu sau ${POS_ABANDON_MINUTES} phút kể từ lúc lập`;
 
-/** Cột đơn thuốc từ DTO; không gửi thì `{}` để giữ nguyên giá trị cũ khi sửa đơn. */
+/** Lỗi tạm thời khi thu: webhook ngân hàng gặp câu này thì để nhà cung cấp gửi lại. */
+export const ORDER_CHANGED_WHILE_PAYING = 'Đơn vừa được sửa trong lúc thu tiền, vui lòng thử lại';
+
+/**
+ * Cột đơn thuốc từ DTO; không gửi object thì `{}` để giữ nguyên giá trị cũ khi sửa đơn. Có object thì ghi đè cả ba cột
+ * (mọi trường đều tuỳ chọn, thiếu = xoá).
+ */
 function prescriptionData(prescription: PrescriptionRequest | undefined) {
   if (!prescription) return {};
   return {
-    prescriptionCode: prescription.code,
-    prescriberName: prescription.prescriberName,
+    prescriptionCode: prescription.code ?? null,
+    prescriberName: prescription.prescriberName ?? null,
     prescriptionImageUrl: prescription.imageUrl ?? null,
   };
 }
@@ -379,8 +385,45 @@ export class OrderService {
 
   /** Thu tiền một lần (S4–S6): ghi thanh toán đủ tổng, trừ kho từ phần đã giữ, đơn COMPLETED. */
   async payPos(id: string, dto: PayOrderRequest, actor: RequestActor): Promise<OrderDetail> {
-    const scope = resolveBranchScope(actor.user);
     const actorId = actor.user.userId;
+    return this.completePayment(id, dto, {
+      scopeWhere: branchWhere(resolveBranchScope(actor.user)),
+      actorIdOf: () => actorId,
+      authorize: (head) => this.assertCanHandle(head, actor),
+      audit: auditActorOf(actor),
+    });
+  }
+
+  /**
+   * Thu tiền do webhook ngân hàng (PHA-51): cùng luật với `payPos`, không có người thao tác. Cột trỏ tới `users` ghi
+   * người lập đơn; nhật ký ghi tác nhân hệ thống. `expectedAmount` = số tiền đã nhận, tổng đơn đổi giữa chừng thì thôi.
+   */
+  async payPosFromBank(
+    id: string,
+    dto: PayOrderRequest,
+    expectedAmount: bigint,
+    requestId: string | null,
+  ): Promise<OrderDetail> {
+    return this.completePayment(id, dto, {
+      scopeWhere: {},
+      actorIdOf: (head) => (head.createdBy ?? head.staffId) as string,
+      authorize: async () => {},
+      audit: { ...systemActor(), requestId },
+      expectedAmount,
+    });
+  }
+
+  private async completePayment(
+    id: string,
+    dto: PayOrderRequest,
+    payer: {
+      scopeWhere: Prisma.OrderWhereInput;
+      actorIdOf: (head: OrderHead) => string;
+      authorize: (head: OrderHead) => Promise<void>;
+      audit: AuditActor;
+      expectedAmount?: bigint;
+    },
+  ): Promise<OrderDetail> {
     const now = new Date();
     // Tra tương tác TRƯỚC transaction: không giữ khoá DB trong lúc chờ câu tra cứu.
     const precheck = await this.safety.precheck(await this.orders.findItemBuyers(id));
@@ -389,8 +432,9 @@ export class OrderService {
       return await this.transactions.run(async (ctx) => {
         const { tx } = ctx;
         // Kiểm phạm vi/kênh/trạng thái để báo lỗi rõ ràng; số liệu ghi sổ đọc lại sau khi chiếm.
-        const preHead = await this.loadEditablePos(tx, id, branchWhere(scope));
-        await this.assertCanHandle(preHead, actor);
+        const preHead = await this.loadEditablePos(tx, id, payer.scopeWhere);
+        await payer.authorize(preHead);
+        const actorId = payer.actorIdOf(preHead);
         const claimed = await this.orders.claim(
           tx,
           id,
@@ -406,12 +450,10 @@ export class OrderService {
         if (!claimed) throw orderErrors.wrongState();
         // Đọc lại SAU khi chiếm: bản đọc trước có thể cũ nếu một request sửa đơn vừa commit ngay trước lúc ta chiếm.
         const head = await this.mustHead(tx, id);
-        if (head.prescriptionLineCount > 0 && (!head.prescriptionCode || !head.prescriberName)) {
-          throw salesError(ErrorCode.PRESCRIPTION_REQUIRED);
-        }
         // Giỏ phải đúng như lúc kiểm tra tương tác; rồi mọi cảnh báo nghiêm trọng phải đã được dược sĩ duyệt (1804).
-        if (!sameBuyerLines(await this.orders.findItemBuyers(id, tx), precheck.lines)) {
-          throw badRequest('Đơn vừa được sửa trong lúc thu tiền, vui lòng thử lại');
+        const amountChanged = payer.expectedAmount !== undefined && head.totalAmount !== payer.expectedAmount;
+        if (amountChanged || !sameBuyerLines(await this.orders.findItemBuyers(id, tx), precheck.lines)) {
+          throw badRequest(ORDER_CHANGED_WHILE_PAYING);
         }
         this.safety.assertPayAllowed(precheck, head.interactionOverride);
         // M1: chốt chặn cuối — đơn khách lẻ không được thu tiền nếu có thuốc kiểm soát (dữ liệu cũ, đường sửa khác).
@@ -435,7 +477,7 @@ export class OrderService {
         // Cuối cùng, để dòng tổng hợp theo (chi nhánh, ngày) bị khoá càng ngắn càng tốt tới lúc commit.
         await this.rollup.applyOrder(tx, id, 1, head.totalAmount);
 
-        await this.audit.record(tx, auditActorOf(actor), [
+        await this.audit.record(tx, payer.audit, [
           {
             event: 'ORDER.PAID',
             ...orderAudit(head),

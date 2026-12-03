@@ -28,7 +28,7 @@ import { PosProductService } from './pos-product.service';
   status: 400,
   description:
     '1600 không tồn tại · 1601 mã giao dịch trùng · 1602 SĐT thuộc nhân viên/tài khoản khoá, chi nhánh không hợp lệ · 1700 thiếu hàng · ' +
-    '1701 sai trạng thái · 1704 lô đã giữ bị khoá/hết hạn · 1706 chi nhánh ngừng · 1800 thiếu đơn thuốc · 1801 sản phẩm ngừng bán · 1902 chưa đồng ý lưu thông tin sức khỏe',
+    '1701 sai trạng thái · 1704 lô đã giữ bị khoá/hết hạn · 1706 chi nhánh ngừng · 1801 sản phẩm ngừng bán · 1902 chưa đồng ý lưu thông tin sức khỏe',
 })
 @ApiResponse({ status: 403, description: '1500 thiếu quyền · 1506 ngoài phạm vi chi nhánh' })
 @UseGuards(AuthzGuard, PermissionGuard)

@@ -109,6 +109,38 @@ describe('StockLedgerDocumentsService.list', () => {
     expect(b.repository.countTakeItems).toHaveBeenCalledWith([]);
   });
 
+  it('lọc ngày: số mặt hàng kiểm kho vẫn đếm đủ dòng phiếu', async () => {
+    const take = group(1, { refType: 'STOCK_ADJUSTMENT', type: 'STOCK_TAKE', refId: DOC, itemCount: 1 });
+    const { service, repository } = build({ groups: [take] });
+    repository.countTakeItems.mockImplementation((ids: string[]) => Promise.resolve(new Map(ids.map((id) => [id, 5]))));
+    const page = await service.list({ limit: 20, fromDate: '2026-12-03' } as never, ADMIN);
+    expect(page.items[0].itemCount).toBe(5);
+    expect(repository.countTakeItems).toHaveBeenCalledWith([DOC]);
+  });
+
+  it('document.cancelled/cancelledAt lấy từ chứng từ gốc; thiếu chứng từ → false/null', async () => {
+    const a = group(1);
+    const b = group(2);
+    const { service, repository } = build({ groups: [a, b] });
+    repository.findDocRefs.mockResolvedValue(
+      new Map([
+        [
+          `GOODS_RECEIPT:${a.refId}`,
+          {
+            code: 'PN1',
+            screen: 'goods_receipt',
+            date: '2026-12-03',
+            cancelled: true,
+            cancelledAt: '2026-12-03T01:00:00.000Z',
+          },
+        ],
+      ]),
+    );
+    const items = (await service.list({ limit: 20 } as never, ADMIN)).items;
+    expect(items[0].document).toMatchObject({ cancelled: true, cancelledAt: '2026-12-03T01:00:00.000Z' });
+    expect(items[1].document).toMatchObject({ cancelled: false, cancelledAt: null });
+  });
+
   it('tra cứu phụ mỗi loại đúng 1 lần cho cả trang (không N+1)', async () => {
     const { service, repository } = build({ groups: [group(1), group(2), group(3)] });
     await service.list({ limit: 20 } as never, ADMIN);

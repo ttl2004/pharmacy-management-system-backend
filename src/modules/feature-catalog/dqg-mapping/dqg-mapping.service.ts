@@ -64,7 +64,7 @@ export interface DqgMappingRow {
   strength: string | null;
   registrationNumber: string | null;
   nationalDrugId: string | null;
-  units: { unitId: string; unitName: string; factor: number; nationalUnitId: string | null }[];
+  units: { unitId: string; unitName: string; factor: number; nationalUnitId: string | null; inherited: boolean }[];
   isFullyMapped: boolean;
   /** Lý do chưa ghép đủ (null khi đã ghép đủ) — FE dùng để giải thích; `UNIT_NOT_IN_PACKAGING` gồm cả thuốc chưa có quy cách đóng gói (cần đồng bộ lại danh mục). */
   mappingProblem: DqgMappingProblem | null;
@@ -286,6 +286,9 @@ export class DqgMappingService {
       const wanted = new Map<string, string>();
       for (const item of dto.units) {
         if (!unitRows.has(item.unitId)) throw this.invalidReference('Có đơn vị không thuộc hàng hoá này');
+        // Sheet gửi lại toàn bộ: mã trùng mã kế thừa (product_units còn null) coi như không đổi — không kiểm, không chép cứng.
+        const row = unitRows.get(item.unitId)!;
+        if (row.nationalUnitCode === null && row.unit.nationalUnitCode === item.nationalUnitId) continue;
         wanted.set(item.unitId, item.nationalUnitId);
       }
       const activeCodes = new Set(
@@ -417,6 +420,8 @@ export class DqgMappingService {
           factor: row.conversionRate,
           // Mã ở product_units, thiếu thì mã của đơn vị tính — giống cách builder gửi.
           nationalUnitId: row.nationalUnitCode ?? row.unit.nationalUnitCode,
+          // true = chưa có mã riêng ở product_units, đang hiện mã kế thừa từ đơn vị tính.
+          inherited: row.nationalUnitCode === null && row.unit.nationalUnitCode !== null,
         })),
         isFullyMapped: mappingProblem === null,
         mappingProblem,

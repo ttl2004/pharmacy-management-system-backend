@@ -22,6 +22,20 @@ export interface LedgerDqgSubmission {
 const ERROR_STATUSES: readonly DqgSubmissionStatus[] = ['REJECTED', 'ERROR', 'FAILED'];
 const IN_FLIGHT_STATUSES: readonly DqgSubmissionStatus[] = ['SENDING', 'ACCEPTED'];
 
+/** Trạng thái của một lượt gửi (slot) riêng lẻ — cùng quy tắc với `summarizeLedgerDqg` nhưng cho đúng một lượt. */
+export type LedgerDqgSlotStatus = 'SENT' | 'SENDING' | 'PENDING' | 'ERROR' | 'DISCONNECTED';
+
+/** SKIPPED → null (lượt bị bỏ); chi nhánh đã ngắt kết nối mà lượt chưa xong (PENDING/SENDING) → DISCONNECTED. */
+export function slotStatusOf(sub: LedgerDqgSubmission, disconnected: boolean): LedgerDqgSlotStatus | null {
+  if (sub.status === 'SKIPPED') return null;
+  let status: LedgerDqgSlotStatus = 'SENT';
+  if (ERROR_STATUSES.includes(sub.status)) status = 'ERROR';
+  else if (IN_FLIGHT_STATUSES.includes(sub.status)) status = 'SENDING';
+  else if (sub.status === 'PENDING' || sub.dirty) status = 'PENDING';
+  if (disconnected && (status === 'PENDING' || status === 'SENDING')) return 'DISCONNECTED';
+  return status;
+}
+
 /**
  * Gộp các lượt gửi của một phiếu: Lỗi > Đang gửi (SENDING, hoặc ACCEPTED = CSDL đã nhận, chờ kết quả) > Chưa gửi
  * (PENDING hoặc `dirty` = chứng từ đổi, sẽ gửi lại) > Đã gửi. Mọi lượt SKIPPED → Ngoài phạm vi; không có lượt nào → null.

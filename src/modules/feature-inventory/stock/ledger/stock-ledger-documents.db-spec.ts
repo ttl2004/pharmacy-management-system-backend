@@ -106,6 +106,7 @@ describe.each(TUNINGS)('Sổ kho gom theo phiếu (db) — %s', (_name, tuning) 
     refItemId?: string;
     createdAt: Date;
     createdBy?: string;
+    note?: string;
   }) {
     await prisma.stockMovement.create({
       data: { ...row, balanceAfter: row.balanceAfter ?? 1000 + Math.abs(row.quantity) },
@@ -836,7 +837,13 @@ describe.each(TUNINGS)('Sổ kho gom theo phiếu (db) — %s', (_name, tuning) 
         });
       }
       const drugLine = result.lines.find((l) => l.product.code === 'THUOC1')!;
-      expect(drugLine.dqgLine).toEqual({ sent: true, reason: null, reasonText: null, basis: 'CURRENT' });
+      expect(drugLine.dqgLine).toEqual({
+        sent: true,
+        reason: null,
+        reasonText: null,
+        basis: 'CURRENT',
+        slotStatus: 'PENDING',
+      });
       expect(drugLine.batch).toMatchObject({ batchNumber: 'LO-D1', expiryDate: '2030-01-01' });
       const goodsLine = result.lines.find((l) => l.product.code === 'SP03')!;
       expect(goodsLine.dqgLine).toMatchObject({ sent: false, reason: 'NOT_DRUG' });
@@ -1057,9 +1064,16 @@ describe.each(TUNINGS)('Sổ kho gom theo phiếu (db) — %s', (_name, tuning) 
       for (const group of ['TRANSFER_OUT', 'TRANSFER_IN']) {
         const result = await detailOf(b0, 'STOCK_TRANSFER', transfer.id, group);
         expect(result.lines).toHaveLength(1);
-        expect(result.lines[0].dqgLine).toMatchObject({ sent: false, reason: 'NET_ZERO', basis: 'SENT' });
+        expect(result.lines[0].dqgLine).toMatchObject({ sent: false, reason: 'NET_ZERO', basis: 'SKIPPED' });
         expect(result.document.dqg).toEqual({ status: 'OUT_OF_SCOPE', sent: 0, total: 0 });
+        // Huỷ gộp vào dòng gốc: chứng từ đã huỷ; bút toán hoàn về chi nhánh gửi là bút toán đảo.
+        expect(result.document.document).toMatchObject({ cancelled: true, cancelledAt: at(3).toISOString() });
+        expect(result.lines[0].isReversal).toBe(group === 'TRANSFER_IN');
       }
+      const listed = await documents.list({ limit: 50, refType: 'STOCK_TRANSFER', refId: transfer.id } as never, admin);
+      expect(listed.items.every((i) => i.document.cancelled && i.document.cancelledAt === at(3).toISOString())).toBe(
+        true,
+      );
       // Chưa có lượt gửi: vẫn tính ròng đúng theo dữ liệu hiện tại.
       await prisma.dqgSubmission.deleteMany({ where: { refId: transfer.id } });
       const current = await detailOf(b0, 'STOCK_TRANSFER', transfer.id, 'TRANSFER_OUT');
@@ -1067,6 +1081,39 @@ describe.each(TUNINGS)('Sổ kho gom theo phiếu (db) — %s', (_name, tuning) 
       // Phiếu chuyển bình thường (không hoàn) vẫn gửi: bút toán đi lẻ.
       const normal = await detailOf(b0, 'STOCK_TRANSFER', ids.transfer, 'TRANSFER_OUT');
       expect(normal.lines[0].dqgLine).toMatchObject({ sent: false, reason: 'NOT_DRUG' });
+      expect(normal.document.document).toMatchObject({ cancelled: false, cancelledAt: null });
+      expect(normal.lines[0].isReversal).toBe(false);
+    });
+
+    it('phiếu điều chỉnh đã huỷ: bút toán ghi chú "Huỷ phiếu:" là đảo, bút toán gốc thì không', async () => {
+      const adj = await prisma.stockAdjustment.create({
+        data: {
+          code: 'XH-HUY',
+          branchId: b0,
+          type: 'DISPOSE',
+          status: 'CANCELLED',
+          reason: 'hết hạn',
+          cancelReason: 'nhầm',
+          cancelledAt: at(8),
+        },
+      });
+      const common = {
+        branchId: b0,
+        productId: drugProductId,
+        batchId: drugBatchId,
+        unitCost: 800,
+        refType: 'STOCK_ADJUSTMENT' as const,
+        refId: adj.id,
+        type: 'DISPOSE' as const,
+      };
+      await mv({ ...common, quantity: -2, createdAt: at(6), note: 'Huỷ phiếu: gõ tay trùng tiền tố' });
+      await mv({ ...common, quantity: 2, createdAt: at(8), note: 'Huỷ phiếu: nhầm' });
+      const result = await detailOf(b0, 'STOCK_ADJUSTMENT', adj.id, 'DISPOSE');
+      expect(result.document.document).toMatchObject({ cancelled: true, cancelledAt: at(8).toISOString() });
+      expect(result.lines.map((l) => [l.quantity, l.isReversal])).toEqual([
+        [-2, false],
+        [2, true],
+      ]);
     });
 
     const sentPayload = (batchNo = 'LO-D1') => ({
@@ -1095,7 +1142,13 @@ describe.each(TUNINGS)('Sổ kho gom theo phiếu (db) — %s', (_name, tuning) 
     it('dqgLine theo phiếu ĐÃ GỬI: dòng có trong payload là sent dù dữ liệu hiện tại đã đổi; lệch payload → NOT_IN_SENT_PAYLOAD', async () => {
       const sub = await importSub('COMPLETED', sentPayload());
       await prisma.drug.updateMany({ data: { source: 'MANUAL' } }); // hiện tại sẽ là NOT_DQG
-      expect(await drugLineOf()).toEqual({ sent: true, reason: null, reasonText: null, basis: 'SENT' });
+      expect(await drugLineOf()).toEqual({
+        sent: true,
+        reason: null,
+        reasonText: null,
+        basis: 'SENT',
+        slotStatus: 'SENT',
+      });
       const result = await detailOf(b0, 'GOODS_RECEIPT', ids.drugDoc, 'IMPORT');
       expect(result.lines.find((l) => l.product.code === 'SP03')?.dqgLine).toMatchObject({
         sent: false,
@@ -1109,10 +1162,16 @@ describe.each(TUNINGS)('Sổ kho gom theo phiếu (db) — %s', (_name, tuning) 
 
       await prisma.dqgSubmission.update({ where: { id: sub.id }, data: { status: 'SKIPPED', payload: undefined } });
       await prisma.$executeRaw`UPDATE "dqg_submissions" SET "payload" = NULL WHERE "id" = ${sub.id}::uuid`;
-      expect(await drugLineOf()).toMatchObject({ sent: false, reason: 'NOT_IN_SENT_PAYLOAD', basis: 'SENT' });
+      expect(await drugLineOf()).toMatchObject({ sent: false, reason: 'NOT_IN_SENT_PAYLOAD', basis: 'SKIPPED' });
 
       await prisma.dqgSubmission.update({ where: { id: sub.id }, data: { status: 'PENDING' } });
-      expect(await drugLineOf()).toEqual({ sent: true, reason: null, reasonText: null, basis: 'CURRENT' });
+      expect(await drugLineOf()).toEqual({
+        sent: true,
+        reason: null,
+        reasonText: null,
+        basis: 'CURRENT',
+        slotStatus: 'PENDING',
+      });
     });
 
     it('trạng thái dqg: nhóm trước lúc kết nối = BEFORE_CONNECTION', async () => {

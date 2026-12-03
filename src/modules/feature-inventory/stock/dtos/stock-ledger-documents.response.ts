@@ -39,6 +39,17 @@ export class LedgerDocumentRef {
     description: 'Ngày để lọc danh sách màn đích (giờ VN)',
   })
   date: string | null;
+  @ApiProperty({
+    description:
+      'Chứng từ gốc đã huỷ (phiếu nhập, hoá đơn, chuyển kho, phiếu điều chỉnh); loại không có khái niệm huỷ (tồn đầu hàng) = false',
+  })
+  cancelled: boolean;
+  @ApiPropertyOptional({
+    nullable: true,
+    example: '2026-12-03T08:15:00.000Z',
+    description: 'Thời điểm huỷ (ISO); null khi chưa huỷ',
+  })
+  cancelledAt: string | null;
 }
 
 export class LedgerDqgState {
@@ -60,7 +71,11 @@ export class LedgerDocumentRow {
   @ApiProperty({ example: 'Nhập hàng' }) typeLabel: string;
   @ApiProperty({ type: LedgerDocumentRef }) document: LedgerDocumentRef;
   @ApiProperty({ type: BranchRef }) branch: BranchRef;
-  @ApiProperty({ description: 'Số mặt hàng khác nhau (kiểm kho: mọi dòng phiếu, kể cả dòng khớp)' }) itemCount: number;
+  @ApiProperty({
+    description:
+      'Số mặt hàng khác nhau (kiểm kho: mọi dòng phiếu, kể cả dòng khớp — chỉ khi không lọc hàng/ngày; có lọc thì chỉ đếm phần trong phạm vi lọc)',
+  })
+  itemCount: number;
   @ApiProperty({ description: 'Tổng số lượng CÓ DẤU (đơn vị gốc). Kiểm kho khớp hoàn toàn = 0' }) totalQuantity: number;
   @ApiPropertyOptional({
     nullable: true,
@@ -116,10 +131,18 @@ export class LedgerDqgLine {
   reason: string | null;
   @ApiPropertyOptional({ nullable: true, example: 'Hàng hoá, không phải thuốc' }) reasonText: string | null;
   @ApiProperty({
-    enum: ['SENT', 'CURRENT'],
-    description: 'SENT = theo phiếu đã gửi (dữ liệu lúc gửi) · CURRENT = theo dữ liệu hiện tại (chưa gửi)',
+    enum: ['SENT', 'SKIPPED', 'CURRENT'],
+    description:
+      'SENT = theo phiếu đã gửi (có payload, dữ liệu lúc gửi) · SKIPPED = lượt gửi bị bỏ qua (phiếu không có dòng hợp lệ để gửi) · CURRENT = theo dữ liệu hiện tại (chưa gửi)',
   })
   basis: string;
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ['SENT', 'SENDING', 'PENDING', 'ERROR', 'DISCONNECTED'],
+    description:
+      'Trạng thái của CHÍNH lượt gửi (slot) chứa dòng — phiếu nhiều slot (chuyển kho, xuất dùng nội bộ) có thể slot này đã gửi, slot kia lỗi dù `document.dqg` là ERROR. COMPLETED→SENT · SENDING/ACCEPTED→SENDING · PENDING hoặc chứng từ đổi→PENDING · REJECTED/ERROR/FAILED→ERROR · chi nhánh đã ngắt kết nối mà lượt chưa xong→DISCONNECTED. Chưa có lượt gửi và dòng sẽ được gửi→PENDING. null = dòng không được gửi hoặc lượt SKIPPED',
+  })
+  slotStatus: string | null;
 }
 
 export class LedgerDetailLine {
@@ -139,6 +162,11 @@ export class LedgerDetailLine {
     number | null;
   @ApiPropertyOptional({ nullable: true, description: 'Chỉ phiếu kiểm kho: tồn thực đếm' }) actualQuantity:
     number | null;
+  @ApiProperty({
+    description:
+      'Bút toán đảo do huỷ chứng từ (huỷ phiếu nhập: IMPORT âm; huỷ hoá đơn: RETURN_IN; huỷ chuyển kho đang đi đường: TRANSFER_IN hoàn về chi nhánh gửi; huỷ phiếu điều chỉnh đã xác nhận). FE có thể làm mờ/gắn nhãn "đảo"',
+  })
+  isReversal: boolean;
   @ApiPropertyOptional({
     type: LedgerDqgLine,
     nullable: true,

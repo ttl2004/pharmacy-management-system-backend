@@ -11,7 +11,13 @@ import { StockLedgerDocumentDetailQuery, StockLedgerDocumentsQuery } from '../dt
 import { decodeLedgerCursor, encodeLedgerCursor } from './ledger-cursor';
 import { dqgSummaryByGroup, slotOfMovement, type LedgerDqgSummary } from './ledger-dqg';
 import { evaluateLedgerDqgLines, type LedgerDqgLineInput } from './ledger-dqg-line';
-import { documentLabelPrefix, ledgerTypeOf, ledgerTypesOfFilter, STOCK_LEDGER_TYPE_LABEL } from './ledger-type';
+import {
+  documentLabelPrefix,
+  isReversalMovement,
+  ledgerTypeOf,
+  ledgerTypesOfFilter,
+  STOCK_LEDGER_TYPE_LABEL,
+} from './ledger-type';
 import {
   LedgerDetailMovement,
   LedgerDocSubmission,
@@ -70,6 +76,7 @@ export class StockLedgerDocumentsService {
     const last = page[page.length - 1];
     const showCost = await canSeeCost(this.permissions, actor.user);
     return {
+      // Lọc hàng: itemCount nhóm kiểm kho chỉ đếm hàng đó; lọc ngày vẫn đếm đủ dòng phiếu (mọi bút toán cùng lúc xác nhận).
       items: await this.present(page, showCost, !query.productId),
       nextCursor: hasMore && last ? encodeLedgerCursor({ at: last.at, key: last.key }) : null,
     };
@@ -126,6 +133,7 @@ export class StockLedgerDocumentsService {
       actualQuantity: number | null;
       slot: string | null;
       missingCountData: boolean;
+      isReversal: boolean;
     }
     const drafts: Draft[] = shown.map(({ m, slot }) => ({
       id: m.id,
@@ -140,6 +148,17 @@ export class StockLedgerDocumentsService {
       actualQuantity: group === 'STOCK_TAKE' ? m.balanceAfter : null,
       slot,
       missingCountData: false,
+      isReversal: isReversalMovement({
+        refType,
+        docCancelled: document.document.cancelled,
+        type: m.type,
+        quantity: m.quantity,
+        branchId,
+        note: m.note,
+        at: m.createdAt,
+        cancelledAt: document.document.cancelledAt ? new Date(document.document.cancelledAt) : null,
+        transferFromBranchId: transferFrom,
+      }),
     }));
     // Kiểm kho: dòng khớp sổ (chênh 0) không có bút toán nên lấy từ dòng phiếu — tồn hệ thống = tồn lô lúc xác nhận;
     // thực đếm = hệ thống + chênh (đúng cách builder tính). Phiếu cũ thiếu số → builder bỏ dòng (MISSING_COUNT_DATA).
@@ -162,6 +181,7 @@ export class StockLedgerDocumentsService {
           actualQuantity: actual,
           slot: 'TAKE',
           missingCountData: missing,
+          isReversal: false,
         });
       }
     }
@@ -210,6 +230,7 @@ export class StockLedgerDocumentsService {
         unitCost: showCost ? d.unitCost : null,
         systemQuantity: d.systemQuantity,
         actualQuantity: d.actualQuantity,
+        isReversal: d.isReversal,
         dqgLine: dqgResult?.get(d.id) ?? null,
       })),
     };
@@ -257,6 +278,8 @@ export class StockLedgerDocumentsService {
           label: doc ? `${prefix} ${doc.code}` : prefix,
           screen: doc?.screen ?? null,
           date: doc?.date ?? null,
+          cancelled: doc?.cancelled ?? false,
+          cancelledAt: doc?.cancelledAt ?? null,
         },
         branch: branch ?? { id: g.branchId, code: '', name: '' },
         itemCount: takeCounts.get(g.refId) ?? g.itemCount,

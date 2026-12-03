@@ -47,12 +47,28 @@ export interface LedgerDocRef {
   screen: DqgDocScreen | null;
   /** YYYY-MM-DD (giờ VN) theo đúng cột ngày bộ lọc của màn đích. */
   date: string | null;
+  /** Chứng từ gốc đã huỷ (phiếu nhập/hoá đơn/chuyển kho/phiếu điều chỉnh); loại không có khái niệm huỷ → false. */
+  cancelled: boolean;
+  /** Thời điểm huỷ (ISO); null khi chưa huỷ hoặc loại chứng từ không có. */
+  cancelledAt: string | null;
 }
+
+const NOT_CANCELLED = { cancelled: false, cancelledAt: null } as const;
+/** Trạng thái huỷ của chứng từ: `status` = CANCELLED (cột `cancelledAt` có thể null ở dữ liệu cũ). */
+const cancelStateOf = (row: { status: string; cancelledAt: Date | null }) => ({
+  cancelled: row.status === 'CANCELLED',
+  cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
+});
 
 /** Loại hiển thị của một bút toán theo SQL: ADJUST tách theo loại phiếu điều chỉnh (thiếu phiếu → kiểm kho). */
 const LEDGER_TYPE_SQL = Prisma.sql`(CASE WHEN m."type" = 'ADJUST'
   THEN (CASE WHEN a."type" = 'OTHER' THEN 'INTERNAL_USE' ELSE 'STOCK_TAKE' END)
   ELSE m."type"::text END)`;
+
+const ADJUSTMENT_JOIN_SQL = Prisma.sql`LEFT JOIN "stock_adjustments" a ON m."refType" = 'STOCK_ADJUSTMENT' AND a."id" = m."refId"`;
+
+/** Điều kiện lọc có dùng bí danh `a` (loại hiển thị tách ADJUST) → truy vấn cửa sổ cần JOIN phiếu. */
+const needsAdjustmentJoin = (f: LedgerPageFilter) => !!f.types?.some((t) => movementTypeOf(t) === 'ADJUST');
 
 const LINE_PRODUCT_SELECT = {
   id: true,
@@ -79,6 +95,7 @@ const DETAIL_MOVEMENT_SELECT = {
   balanceAfter: true,
   unitCost: true,
   batchId: true,
+  note: true,
   product: { select: LINE_PRODUCT_SELECT },
   batch: { select: LINE_BATCH_SELECT },
 } satisfies Prisma.StockMovementSelect;
@@ -173,7 +190,10 @@ export class StockLedgerDocumentsRepository {
     const conds = this.movementConds(f);
     const upper = f.cursor?.at;
     for (let window = ledgerWindowTuning.initial; ; window *= ledgerWindowTuning.growth) {
-      const lower = window <= ledgerWindowTuning.max ? await this.findWindowLowerBound(conds, upper, window) : null;
+      const lower =
+        window <= ledgerWindowTuning.max
+          ? await this.findWindowLowerBound(conds, upper, window, needsAdjustmentJoin(f))
+          : null;
       const page = await this.queryGroups(f, conds, lower);
       if (lower === null || page.length >= f.take) return page;
     }
@@ -192,7 +212,11 @@ export class StockLedgerDocumentsRepository {
       // `m."type" IN` thu hẹp theo loại gốc; điều kiện loại hiển thị lọc tiếp phần tách ADJUST.
       const base = [...new Set(f.types.map(movementTypeOf))];
       mv.push(Prisma.sql`m."type" IN (${Prisma.join(base.map((t) => Prisma.sql`${t}::"StockMovementType"`))})`);
-      mv.push(Prisma.sql`${LEDGER_TYPE_SQL} IN (${Prisma.join(f.types.map((t) => Prisma.sql`${t}`))})`);
+      // Loại hiển thị chỉ cần khi có ADJUST (tách theo phiếu); loại khác `m."type"` đã đủ — bỏ để không kéo JOIN phiếu
+      // vào truy vấn cửa sổ, planner dùng được index `[type, createdAt, id]` để đọc ngược theo thời gian.
+      if (base.includes('ADJUST')) {
+        mv.push(Prisma.sql`${LEDGER_TYPE_SQL} IN (${Prisma.join(f.types.map((t) => Prisma.sql`${t}`))})`);
+      }
     }
     return mv;
   }
@@ -202,13 +226,14 @@ export class StockLedgerDocumentsRepository {
     conds: Prisma.Sql[],
     upper: Date | undefined,
     window: number,
+    joinAdjustment: boolean,
   ): Promise<Date | null> {
     const where = [...conds];
     if (upper) where.push(Prisma.sql`m."createdAt" <= ${upper}::timestamptz`);
     const rows = await this.prisma.$queryRaw<{ at: Date }[]>(Prisma.sql`
       SELECT m."createdAt" AS "at"
       FROM "stock_movements" m
-      LEFT JOIN "stock_adjustments" a ON m."refType" = 'STOCK_ADJUSTMENT' AND a."id" = m."refId"
+      ${joinAdjustment ? ADJUSTMENT_JOIN_SQL : Prisma.empty}
       ${where.length ? Prisma.sql`WHERE ${Prisma.join(where, ' AND ')}` : Prisma.empty}
       ORDER BY m."createdAt" DESC, m."id" DESC
       OFFSET ${window - 1} LIMIT 1`);
@@ -344,22 +369,25 @@ export class StockLedgerDocumentsRepository {
       query(idsOf('GOODS_RECEIPT'), (ids) =>
         this.prisma.goodsReceipt.findMany({
           where: { id: { in: ids } },
-          select: { id: true, code: true, createdAt: true, receivedAt: true },
+          select: { id: true, code: true, createdAt: true, receivedAt: true, status: true, cancelledAt: true },
         }),
       ),
       query(idsOf('ORDER'), (ids) =>
-        this.prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, code: true, createdAt: true } }),
+        this.prisma.order.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, code: true, createdAt: true, status: true, cancelledAt: true },
+        }),
       ),
       query(idsOf('STOCK_TRANSFER'), (ids) =>
         this.prisma.stockTransfer.findMany({
           where: { id: { in: ids } },
-          select: { id: true, code: true, createdAt: true },
+          select: { id: true, code: true, createdAt: true, status: true, cancelledAt: true },
         }),
       ),
       query(idsOf('STOCK_ADJUSTMENT'), (ids) =>
         this.prisma.stockAdjustment.findMany({
           where: { id: { in: ids } },
-          select: { id: true, code: true, type: true, documentDate: true },
+          select: { id: true, code: true, type: true, documentDate: true, status: true, cancelledAt: true },
         }),
       ),
       query(idsOf('OPENING_STOCK'), (ids) =>
@@ -372,22 +400,35 @@ export class StockLedgerDocumentsRepository {
         code: r.code,
         screen: 'goods_receipt',
         date: todayInVietnam(r.receivedAt ?? r.createdAt),
+        ...cancelStateOf(r),
       });
     }
     for (const o of orders) {
-      map.set(`ORDER:${o.id}`, { code: o.code, screen: 'sales_order', date: todayInVietnam(o.createdAt) });
+      map.set(`ORDER:${o.id}`, {
+        code: o.code,
+        screen: 'sales_order',
+        date: todayInVietnam(o.createdAt),
+        ...cancelStateOf(o),
+      });
     }
     for (const t of transfers) {
-      map.set(`STOCK_TRANSFER:${t.id}`, { code: t.code, screen: 'stock_transfer', date: todayInVietnam(t.createdAt) });
+      map.set(`STOCK_TRANSFER:${t.id}`, {
+        code: t.code,
+        screen: 'stock_transfer',
+        date: todayInVietnam(t.createdAt),
+        ...cancelStateOf(t),
+      });
     }
     for (const a of adjustments) {
       map.set(`STOCK_ADJUSTMENT:${a.id}`, {
         code: a.code,
         screen: SCREEN_OF_ADJUSTMENT[a.type],
         date: todayInVietnam(a.documentDate),
+        ...cancelStateOf(a),
       });
     }
-    for (const p of products) map.set(`OPENING_STOCK:${p.id}`, { code: p.code, screen: null, date: null });
+    for (const p of products)
+      map.set(`OPENING_STOCK:${p.id}`, { code: p.code, screen: null, date: null, ...NOT_CANCELLED });
     return map;
   }
 

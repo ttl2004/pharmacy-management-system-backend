@@ -87,3 +87,42 @@ export function documentLabelPrefix(refType: StockRefType, type: StockLedgerType
       }
   }
 }
+
+/**
+ * Bút toán đảo do huỷ chứng từ, theo đúng cách các service huỷ ghi sổ (chỉ xét khi chứng từ gốc đã huỷ):
+ * - phiếu nhập: IMPORT âm ("Đảo bút toán nhập do huỷ phiếu");
+ * - hoá đơn: RETURN_IN (chỉ `restock` khi huỷ hoá đơn đã thu ghi loại này — không có luồng khách trả riêng);
+ * - chuyển kho: TRANSFER_IN tại chi nhánh GỬI ("Hoàn hàng do huỷ điều chuyển"; phiếu đã huỷ không thể nhận nên không lẫn với nhận hàng);
+ * - phiếu điều chỉnh đã xác nhận: ghi chú "Huỷ phiếu: …" và createdAt ≥ cancelledAt − 1s.
+ */
+export function isReversalMovement(input: {
+  refType: StockRefType;
+  docCancelled: boolean;
+  type: string;
+  quantity: number;
+  branchId: string;
+  note: string | null;
+  /** Thời điểm bút toán và thời điểm huỷ chứng từ (chỉ dùng cho phiếu điều chỉnh). */
+  at?: Date;
+  cancelledAt?: Date | null;
+  transferFromBranchId: string | null;
+}): boolean {
+  if (!input.docCancelled) return false;
+  switch (input.refType) {
+    case 'GOODS_RECEIPT':
+      return input.type === 'IMPORT' && input.quantity < 0;
+    case 'ORDER':
+      return input.type === 'RETURN_IN';
+    case 'STOCK_TRANSFER':
+      return input.type === 'TRANSFER_IN' && input.branchId === input.transferFromBranchId;
+    case 'STOCK_ADJUSTMENT':
+      // Ghi chú do service huỷ đặt cùng giao dịch với `cancelledAt`: bút toán gốc (lý do người dùng tự gõ trùng tiền tố)
+      // có thời điểm trước lúc huỷ nên không bị gắn nhầm. Dung sai 1 giây.
+      return (
+        (input.note ?? '').startsWith('Huỷ phiếu:') &&
+        (!input.at || !input.cancelledAt || input.at.getTime() >= input.cancelledAt.getTime() - 1000)
+      );
+    default:
+      return false;
+  }
+}

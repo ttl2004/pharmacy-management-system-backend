@@ -182,14 +182,18 @@ export class StockController {
       '',
       'Phiếu kiểm kho (`group=STOCK_TAKE`) liệt kê ĐỦ mọi dòng phiếu: dòng lệch từ bút toán, dòng khớp từ dòng phiếu',
       '(`quantity` 0, `balanceAfter` = tồn hệ thống); mọi dòng có `systemQuantity`/`actualQuantity`.',
-      '`dqgLine.basis`: SENT = theo phiếu ĐÃ GỬI (dòng có trong payload đã gửi hay không); CURRENT = tính theo dữ liệu hiện tại (chưa gửi).',
+      '`dqgLine.basis`: SENT = theo phiếu ĐÃ GỬI có payload (dòng có trong payload hay không); SKIPPED = lượt gửi bị bỏ qua (phiếu không có dòng hợp lệ để gửi); CURRENT = tính theo dữ liệu hiện tại (chưa gửi).',
       'Chi nhánh đã ngắt kết nối: dòng chưa có phiếu đã gửi → `dqgLine` null. Số lượng ròng gửi CSDL Dược tính theo slot của bộ dựng phiếu',
       '(vd chuyển kho huỷ gộp bút toán đi + hoàn của chi nhánh gửi).',
+      'Mỗi dòng có `isReversal` = bút toán đảo do huỷ chứng từ; `document.cancelled/cancelledAt` = trạng thái huỷ của chứng từ gốc.',
       'Chi nhánh ngoài phạm vi → 1506; không có nhóm → 1600.',
     ].join('\n'),
   })
   @ApiOkResponse({ type: LedgerDocumentDetail })
-  @ApiResponse({ status: 404, description: '1600 không có nhóm sổ kho này' })
+  @ApiResponse({
+    status: 400,
+    description: '1600 không có nhóm sổ kho này (lỗi nghiệp vụ trả HTTP 400, mã trong body)',
+  })
   movementDocumentDetail(@Query() query: StockLedgerDocumentDetailQuery, @CurrentActor() actor: RequestActor) {
     return this.ledgerDocuments.detail(query, actor);
   }

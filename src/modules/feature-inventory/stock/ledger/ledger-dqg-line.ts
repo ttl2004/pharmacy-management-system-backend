@@ -1,6 +1,11 @@
 import { checkDqgLine, DQG_LINE_REASON_TEXT, type DqgLineInput } from '../../../feature-dqg/dqg-line.rule';
 import { SLOTS } from '../../../feature-dqg/dqg-payload.builder';
-import { LEDGER_DQG_EXTRA_REASON_TEXT, type LedgerDqgLineReason } from './ledger-dqg';
+import {
+  LEDGER_DQG_EXTRA_REASON_TEXT,
+  slotStatusOf,
+  type LedgerDqgLineReason,
+  type LedgerDqgSlotStatus,
+} from './ledger-dqg';
 import type { LedgerDocSubmission } from './stock-ledger-documents.repository';
 
 /** Một bút toán của chứng từ đã xếp vào slot của builder. `at` null = dòng kiểm kho khớp (không có bút toán). */
@@ -19,15 +24,26 @@ export interface LedgerDqgLineInput {
   missingCountData?: boolean;
 }
 
+export type LedgerDqgLineBasis = 'SENT' | 'SKIPPED' | 'CURRENT';
+
 export interface LedgerDqgLineResult {
   sent: boolean;
   reason: LedgerDqgLineReason | null;
   reasonText: string | null;
-  /** SENT = theo phiếu đã gửi (dữ liệu lúc gửi); CURRENT = tính theo dữ liệu hiện tại (chưa gửi). */
-  basis: 'SENT' | 'CURRENT';
+  /**
+   * SENT = theo phiếu đã gửi (có payload); SKIPPED = lượt gửi bị bỏ qua (phiếu không có dòng hợp lệ để gửi);
+   * CURRENT = tính theo dữ liệu hiện tại (chưa gửi).
+   */
+  basis: LedgerDqgLineBasis;
+  /**
+   * Trạng thái của CHÍNH lượt gửi (slot) chứa dòng — phiếu nhiều slot có thể mỗi slot một trạng thái. null = dòng không
+   * được gửi, lượt SKIPPED hoặc chưa có lượt gửi nhưng không áp dụng.
+   */
+  slotStatus: LedgerDqgSlotStatus | null;
 }
 
-const fail = (reason: LedgerDqgLineReason, basis: 'SENT' | 'CURRENT'): LedgerDqgLineResult => ({
+const fail = (reason: LedgerDqgLineReason, basis: LedgerDqgLineBasis): LedgerDqgLineResult => ({
+  slotStatus: null,
   sent: false,
   reason,
   reasonText:
@@ -52,7 +68,7 @@ const fail = (reason: LedgerDqgLineReason, basis: 'SENT' | 'CURRENT'): LedgerDqg
  * - phiếu kiểm kho (slot TAKE): mọi dòng (kể cả khớp) đều gửi; kiểm khớp hoàn toàn không bút toán thì xét theo `confirmedAt`.
  *
  * Phiếu đã gửi (lượt ở slot có payload và không PENDING/SKIPPED): `sent` = dòng có trong `payload.items` (khoá drug_id +
- * batch_no + expiry_date), basis SENT; slot SKIPPED → mọi dòng không gửi. Lý do ưu tiên lấy từ luật hiện tại nếu có.
+ * batch_no + expiry_date), basis SENT; slot SKIPPED → mọi dòng không gửi, basis SKIPPED. Lý do ưu tiên lấy từ luật hiện tại nếu có.
  * Chi nhánh đã ngắt kết nối (`disconnected`): dòng không có phiếu đã gửi làm cơ sở → null.
  */
 export function evaluateLedgerDqgLines(
@@ -93,6 +109,7 @@ export function evaluateLedgerDqgLines(
   for (const l of lines) {
     const failure = current(l);
     const sub = options.submissions?.get(l.slot);
+    const slotStatus = sub ? slotStatusOf(sub, options.disconnected === true) : null;
     const drugCode = l.line.drug?.code;
     if (sub && sub.status !== 'PENDING' && (sub.status === 'SKIPPED' || sub.items !== null)) {
       const inPayload =
@@ -104,14 +121,22 @@ export function evaluateLedgerDqgLines(
       result.set(
         l.key,
         inPayload
-          ? { sent: true, reason: null, reasonText: null, basis: 'SENT' }
-          : fail(failure?.reason ?? 'NOT_IN_SENT_PAYLOAD', 'SENT'),
+          ? { sent: true, reason: null, reasonText: null, basis: 'SENT', slotStatus }
+          : fail(failure?.reason ?? 'NOT_IN_SENT_PAYLOAD', sub.status === 'SKIPPED' ? 'SKIPPED' : 'SENT'),
       );
       continue;
     }
     result.set(
       l.key,
-      options.disconnected ? null : (failure ?? { sent: true, reason: null, reasonText: null, basis: 'CURRENT' }),
+      options.disconnected
+        ? null
+        : (failure ?? {
+            sent: true,
+            reason: null,
+            reasonText: null,
+            basis: 'CURRENT',
+            slotStatus: slotStatus ?? 'PENDING',
+          }),
     );
   }
   return result;

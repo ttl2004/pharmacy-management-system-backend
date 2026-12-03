@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ProductType } from '@prisma/client';
 import { invalidReference } from 'src/modules/feature-inventory/core/inventory.error';
+import { buyersByProduct, type CartBuyerLine, sharesBuyer } from './buyer-groups';
 import { buildDrugWarnings, buildInteractionCheck, emptyCheckResult } from './interaction-knowledge';
 import {
   type CartProductRow,
@@ -18,6 +19,16 @@ const SEVERITY_LABEL: Record<InteractionSeverity, string> = {
   unknown: 'Chưa rõ mức độ',
 };
 
+type Buyers = ReturnType<typeof buyersByProduct>;
+
+/** Cảnh báo khi đang gộp, chưa tính `crossPerson` / `approvalKey`. */
+type DraftWarning = Omit<SafetyWarning, 'crossPerson' | 'approvalKey'>;
+
+/** Chặn bán và cần dược sĩ duyệt: mức nghiêm trọng và có thể cùng một người dùng. */
+export function isBlockingWarning(warning: SafetyWarning): boolean {
+  return warning.severity === 'major' && !warning.crossPerson;
+}
+
 /** Hàng thuốc trong giỏ kèm số đăng ký của thuốc trong danh mục. Hàng thường (GOODS) không tra tương tác. */
 interface CartDrug extends ProductRef {
   registrationNumber: string | null;
@@ -34,7 +45,7 @@ export class SafetyCheckService {
 
   constructor(private readonly repository: InteractionKnowledgeRepository) {}
 
-  async check(productIds: string[]): Promise<SafetyCheckResult> {
+  async check(productIds: string[], lines: CartBuyerLine[] = []): Promise<SafetyCheckResult> {
     const uniqueIds = [...new Set(productIds)];
     const rows = await this.repository.loadForCheck(uniqueIds);
     const drugs = toCartDrugs(uniqueIds, rows.products);
@@ -49,13 +60,16 @@ export class SafetyCheckService {
       result = buildInteractionCheck([...productsByNumber.keys()], rows.mapping, rows.interactions);
     }
 
+    const buyers = buyersByProduct(lines);
     const warnings = [
-      ...drugDrugWarnings(result, productsByNumber),
-      ...duplicateWarnings(result, productsByNumber),
-      ...sameDrugWarnings(productsByNumber),
-    ].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+      ...drugDrugWarnings(result, productsByNumber, buyers),
+      ...duplicateWarnings(result, productsByNumber, buyers),
+      ...sameDrugWarnings(productsByNumber, buyers),
+    ]
+      .map(finalizeWarning)
+      .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
 
-    const majorWarningIds = warnings.filter((w) => w.severity === 'major').map((w) => w.id);
+    const majorWarningIds = warnings.filter(isBlockingWarning).map((w) => w.id);
     return {
       warnings,
       hasMajor: majorWarningIds.length > 0,
@@ -130,13 +144,22 @@ function productsOf(numbers: string[], productsByNumber: Map<string, ProductRef[
 function drugDrugWarnings(
   result: InteractionCheckResult,
   productsByNumber: Map<string, ProductRef[]>,
-): SafetyWarning[] {
-  const byId = new Map<string, SafetyWarning>();
+  buyers: Buyers,
+): DraftWarning[] {
+  const byId = new Map<string, DraftWarning>();
   for (const pair of result.interactions) {
-    const products = productsOf([pair.drug1.registrationNumber, pair.drug2.registrationNumber], productsByNumber);
+    const first = productsOf([pair.drug1.registrationNumber], productsByNumber);
+    const second = productsOf([pair.drug2.registrationNumber], productsByNumber);
+    const products = uniqueProducts([...first, ...second]);
+    // Xét theo TỪNG cặp hàng nguồn trước khi gộp: hai hàng cùng một bên không phải là một cặp tương tác.
+    const active = activeProducts(
+      first.flatMap((a) => second.map((b): [ProductRef, ProductRef] => [a, b])),
+      buyers,
+    );
     const existing = byId.get(pair.id);
     if (existing) {
       existing.products = uniqueProducts([...existing.products, ...products]);
+      existing.activeProductIds = [...new Set([...existing.activeProductIds, ...active])];
       continue;
     }
     byId.set(pair.id, {
@@ -148,6 +171,7 @@ function drugDrugWarnings(
       description: pair.description,
       management: pair.management,
       summary: `${SEVERITY_LABEL[pair.severity]}: ${products.map((p) => p.name).join(' + ')} (${pair.ingredient1} – ${pair.ingredient2})`,
+      activeProductIds: active,
     });
   }
   return [...byId.values()];
@@ -157,7 +181,8 @@ function drugDrugWarnings(
 function duplicateWarnings(
   result: InteractionCheckResult,
   productsByNumber: Map<string, ProductRef[]>,
-): SafetyWarning[] {
+  buyers: Buyers,
+): DraftWarning[] {
   return result.duplicates.map((duplicate) => {
     const products = productsOf(
       duplicate.drugs.map((drug) => drug.registrationNumber),
@@ -172,12 +197,13 @@ function duplicateWarnings(
       description: '',
       management: '',
       summary: `Trùng hoạt chất ${duplicate.ingredient}: ${products.map((p) => p.name).join(' + ')}`,
+      activeProductIds: activeProducts(allPairs(products), buyers),
     };
   });
 }
 
 /** Hai hàng hoá khác nhau cùng trỏ tới MỘT thuốc (cùng số đăng ký) — phần tra tương tác không thấy vì chỉ nhận số đăng ký. */
-function sameDrugWarnings(productsByNumber: Map<string, ProductRef[]>): SafetyWarning[] {
+function sameDrugWarnings(productsByNumber: Map<string, ProductRef[]>, buyers: Buyers): DraftWarning[] {
   return [...productsByNumber.entries()]
     .filter(([, products]) => products.length >= 2)
     .map(([number, products]) => ({
@@ -189,7 +215,28 @@ function sameDrugWarnings(productsByNumber: Map<string, ProductRef[]>): SafetyWa
       description: '',
       management: '',
       summary: `Trùng thuốc (cùng số đăng ký ${number}): ${products.map((p) => p.name).join(' + ')}`,
+      activeProductIds: activeProducts(allPairs(products), buyers),
     }));
+}
+
+function allPairs(products: ProductRef[]): [ProductRef, ProductRef][] {
+  const unique = uniqueProducts(products);
+  return unique.flatMap((a, i) => unique.slice(i + 1).map((b): [ProductRef, ProductRef] => [a, b]));
+}
+
+function activeProducts(pairs: [ProductRef, ProductRef][], buyers: Buyers): string[] {
+  const active = pairs.filter(([a, b]) => sharesBuyer(a.productId, b.productId, buyers));
+  return [...new Set(active.flatMap(([a, b]) => [a.productId, b.productId]))];
+}
+
+function finalizeWarning(draft: DraftWarning): SafetyWarning {
+  const productIds = draft.products.map((p) => p.productId).sort();
+  return {
+    ...draft,
+    crossPerson: draft.activeProductIds.length === 0,
+    // Tập "cùng người" nằm trong khoá: thêm một cặp cùng người vào cảnh báo đã duyệt thì phải duyệt lại.
+    approvalKey: `${draft.id}|${productIds.join(',')}|${[...draft.activeProductIds].sort().join(',')}`,
+  };
 }
 
 function uncheckedProducts(

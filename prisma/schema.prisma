@@ -1436,7 +1436,11 @@ model Order {
   prescriptionCode     String?       @db.VarChar(50)
   prescriberName       String?       @db.VarChar(150)
   prescriptionImageUrl String?       @db.Text
-  note                 String?       @db.Text
+  /// Ngày kê, nơi khám, chẩn đoán trên đơn thuốc (đều tuỳ chọn). Chẩn đoán là dữ liệu sức khoẻ.
+  prescribedAt          DateTime?    @db.Date
+  prescriptionFacility  String?      @db.VarChar(200)
+  prescriptionDiagnosis String?      @db.VarChar(500)
+  note                String?       @db.Text
   cancelReason         String?       @db.Text
   confirmedAt          DateTime?     @db.Timestamptz(3)
   completedAt          DateTime?     @db.Timestamptz(3)

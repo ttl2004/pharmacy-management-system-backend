@@ -35,5 +35,7 @@ import { PosProductRepository } from './repositories/pos-product.repository';
     OrderVoidAndPreviewService,
     OrderCustomerService,
   ],
+  // `feature-payment` thu tiền đơn tại quầy khi webhook ngân hàng khớp.
+  exports: [OrderService],
 })
 export class OrderModule {}

@@ -55,13 +55,14 @@ const sellable = {
 };
 
 describe('OrderService', () => {
-  const tx = {};
+  // `customerBranch`: createPos gắn khách vào chi nhánh ngay trong transaction.
+  const tx = { customerBranch: { createMany: jest.fn().mockResolvedValue({ count: 1 }) } };
   const ctx = { tx, afterCommit: jest.fn() };
   const orders = {
     findHead: jest.fn(),
     findDetail: jest.fn().mockResolvedValue({ id: 'o1' }),
     findBranch: jest.fn().mockResolvedValue({ id: 'b1', status: RecordStatus.ACTIVE }),
-    upsertWalkInCustomer: jest.fn(),
+    upsertCustomerByPhone: jest.fn(),
     findSellableUnits: jest.fn().mockResolvedValue([sellable]),
     createHeader: jest.fn().mockResolvedValue({ id: 'o1' }),
     createItems: jest.fn(),
@@ -71,8 +72,9 @@ describe('OrderService', () => {
     findAbandonedPos: jest.fn(),
     findPage: jest.fn().mockResolvedValue({ hits: [], total: 0 }),
     lockAndCountPendingPos: jest.fn().mockResolvedValue(0),
-    findItemProductIds: jest.fn().mockResolvedValue(['p1']),
+    findItemBuyers: jest.fn(),
   };
+  const buyers = (...productIds: string[]) => productIds.map((productId) => ({ productId, forWhom: null }));
   const transactions = { run: jest.fn((work: (c: typeof ctx) => unknown) => work(ctx)) };
   const stock = {
     reserve: jest.fn(),
@@ -91,6 +93,7 @@ describe('OrderService', () => {
     warningIds: ['ddi:DD1:DD2'],
     warningSummaries: ['Nghiêm trọng: A + B'],
     manual: false,
+    items: [],
     byUserId: 'ph1',
     byUserName: 'Dược sĩ B',
     requestedBy: 'u1',
@@ -98,8 +101,14 @@ describe('OrderService', () => {
   };
   const safety = {
     approvalForOrder: jest.fn().mockReturnValue(null),
-    precheck: jest.fn((productIds: string[]) =>
-      Promise.resolve({ available: true, productIds, majorWarningIds: [], majorSummaries: [] }),
+    precheck: jest.fn((lines: { productId: string }[]) =>
+      Promise.resolve({
+        available: true,
+        lines,
+        productIds: lines.map((line) => line.productId),
+        majorKeys: [],
+        majorSummaries: [],
+      }),
     ),
     assertPayAllowed: jest.fn(),
   };
@@ -123,7 +132,7 @@ describe('OrderService', () => {
     orders.claim.mockResolvedValue(1);
     orders.lockAndCountPendingPos.mockResolvedValue(0);
     permissions.getGrantedCodes.mockResolvedValue(new Set());
-    orders.findItemProductIds.mockResolvedValue(['p1']);
+    orders.findItemBuyers.mockResolvedValue(buyers('p1'));
     safety.approvalForOrder.mockReturnValue(null);
   });
 
@@ -165,12 +174,11 @@ describe('OrderService', () => {
     });
   });
 
-  it('createPos: SĐT thuộc nhân viên → 1602, không tạo đơn', async () => {
-    orders.upsertWalkInCustomer.mockResolvedValue({
-      id: 'staff',
-      isCustomer: false,
+  it('createPos: SĐT của khách đã ngừng hoạt động → 1602, không tạo đơn', async () => {
+    orders.upsertCustomerByPhone.mockResolvedValue({
+      id: 'c9',
       isDeleted: false,
-      status: 'ACTIVE',
+      status: 'INACTIVE',
       created: false,
     });
     await expect(
@@ -180,17 +188,16 @@ describe('OrderService', () => {
   });
 
   it('createPos: SĐT mới → hệ thống tạo hồ sơ tên mặc định, gắn vào đơn và ghi nhật ký tạo hồ sơ', async () => {
-    orders.upsertWalkInCustomer.mockResolvedValue({
+    orders.upsertCustomerByPhone.mockResolvedValue({
       id: 'c1',
-      isCustomer: true,
       isDeleted: false,
       status: 'ACTIVE',
       created: true,
     });
     await service.createPos({ customerPhone: '0912345678', items: [{ productUnitId: 'pu1', quantity: 1 }] }, ss);
-    expect(orders.upsertWalkInCustomer).toHaveBeenCalledWith(tx, {
-      phoneNumber: '0912345678',
-      fullName: 'Khách 0912345678',
+    expect(orders.upsertCustomerByPhone).toHaveBeenCalledWith(tx, {
+      phone: '0912345678',
+      name: 'Khách 0912345678',
       actorId: 'u1',
     });
     expect(orders.createHeader).toHaveBeenCalledWith(tx, expect.objectContaining({ customerId: 'c1' }));
@@ -226,8 +233,8 @@ describe('OrderService', () => {
 
   it('createPos có phiếu duyệt: đối chiếu đúng người bán/chi nhánh/giỏ, lưu bản duyệt, ghi ORDER.INTERACTION_OVERRIDE', async () => {
     safety.approvalForOrder.mockReturnValue(approval);
-    await service.createPos({ items: [{ productUnitId: 'pu1', quantity: 1 }], interactionApprovalToken: 'token' }, ss);
-    expect(safety.approvalForOrder).toHaveBeenCalledWith('token', {
+    await service.createPos({ items: [{ productUnitId: 'pu1', quantity: 1 }], interactionApprovalTokens: ['token'] }, ss);
+    expect(safety.approvalForOrder).toHaveBeenCalledWith(['token'], {
       actorId: 'u1',
       branchId: 'b1',
       productIds: ['p1'],
@@ -253,7 +260,7 @@ describe('OrderService', () => {
   it('payPos: kiểm tra tương tác trước transaction, rồi kiểm bản duyệt của đơn', async () => {
     orders.findHead.mockResolvedValue(head({ interactionOverride: approval }));
     await service.payPos('o1', { method: PaymentMethod.CASH }, ss);
-    expect(safety.precheck).toHaveBeenCalledWith(['p1']);
+    expect(safety.precheck).toHaveBeenCalledWith(buyers('p1'));
     expect(safety.assertPayAllowed).toHaveBeenCalledWith(expect.objectContaining({ productIds: ['p1'] }), approval);
   });
 
@@ -269,15 +276,14 @@ describe('OrderService', () => {
 
   it('payPos: giỏ bị sửa giữa lúc kiểm tra và lúc thu → báo thử lại, không ghi thanh toán', async () => {
     orders.findHead.mockResolvedValue(head());
-    orders.findItemProductIds.mockResolvedValueOnce(['p1']).mockResolvedValueOnce(['p1', 'p2']);
+    orders.findItemBuyers.mockResolvedValueOnce(buyers('p1')).mockResolvedValueOnce(buyers('p1', 'p2'));
     await expect(service.payPos('o1', { method: PaymentMethod.CASH }, ss)).rejects.toThrow('vừa được sửa');
     expect(orders.createPayment).not.toHaveBeenCalled();
   });
 
   it('dòng CUSTOMER.CREATED che SĐT còn 4 số cuối', async () => {
-    orders.upsertWalkInCustomer.mockResolvedValue({
+    orders.upsertCustomerByPhone.mockResolvedValue({
       id: 'c1',
-      isCustomer: true,
       isDeleted: false,
       status: 'ACTIVE',
       created: true,
@@ -287,7 +293,7 @@ describe('OrderService', () => {
       ss,
     );
     const customer = recorded().entries.find((entry) => entry.event === 'CUSTOMER.CREATED');
-    expect(customer).toMatchObject({ entityType: 'users', entityId: 'c1', branchIds: ['b1'] });
+    expect(customer).toMatchObject({ entityType: 'customers', entityId: 'c1', branchIds: ['b1'] });
     expect(customer?.after).toMatchObject({ phoneNumber: '******5678' });
     // Không bao giờ có tên/SĐT khách ở nhãn, từ khoá hay bất kỳ chỗ nào của dòng nhật ký.
     const serialized = JSON.stringify(recorded().entries, (_k, v: unknown) =>
@@ -400,13 +406,12 @@ describe('OrderService', () => {
     expect(stock.consume).not.toHaveBeenCalled();
   });
 
-  it('payPos: có thuốc kê đơn mà thiếu đơn thuốc → 1800, không ghi thanh toán', async () => {
+  // PHA-51: thông tin bán thuốc kê đơn là tuỳ chọn.
+  it('payPos: có thuốc kê đơn mà không nhập đơn thuốc → vẫn thu được', async () => {
     orders.findHead.mockResolvedValue(head({ prescriptionLineCount: 1 }));
-    await expect(service.payPos('o1', { method: PaymentMethod.CASH }, ss)).rejects.toMatchObject({
-      errorCode: ErrorCode.PRESCRIPTION_REQUIRED,
-    });
-    expect(orders.createPayment).not.toHaveBeenCalled();
-    expect(rollup.applyOrder).not.toHaveBeenCalled();
+    await service.payPos('o1', { method: PaymentMethod.CASH }, ss);
+    expect(orders.createPayment).toHaveBeenCalled();
+    expect(rollup.applyOrder).toHaveBeenCalled();
   });
 
   it('payPos gọi applyOrder(tx, id, 1, totalAmount) trong cùng transaction, sau ghi thanh toán', async () => {

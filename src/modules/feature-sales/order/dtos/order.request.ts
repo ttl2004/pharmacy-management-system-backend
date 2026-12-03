@@ -51,18 +51,21 @@ export class OrderItemRequest {
   forWhom?: string;
 }
 
+/** Mọi trường tuỳ chọn (PHA-51): gửi object thì ghi đè cả ba cột đơn thuốc. */
 export class PrescriptionRequest {
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)
-  @ApiProperty({ example: 'DT-2026-0001' })
-  code: string;
+  @ApiPropertyOptional({ example: 'DT-2026-0001' })
+  code?: string;
 
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(150)
-  @ApiProperty({ example: 'BS. Nguyễn Văn A' })
-  prescriberName: string;
+  @ApiPropertyOptional({ example: 'BS. Nguyễn Văn A' })
+  prescriberName?: string;
 
   @IsOptional()
   @IsUrl()
@@ -83,7 +86,7 @@ class OrderLinesRequest {
   @IsOptional()
   @ValidateNested()
   @Type(() => PrescriptionRequest)
-  @ApiPropertyOptional({ type: PrescriptionRequest, description: 'Bắt buộc trước khi thu tiền nếu có thuốc kê đơn' })
+  @ApiPropertyOptional({ type: PrescriptionRequest, description: 'Thông tin đơn thuốc (tuỳ chọn)' })
   prescription?: PrescriptionRequest;
 
   @IsOptional()

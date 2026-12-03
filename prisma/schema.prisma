@@ -1456,6 +1456,7 @@ model Order {
   payments      Payment[]
   /// Bệnh sử khai trong đơn (đơn khách lẻ: chưa có customerId, chuyển về khách khi gắn SĐT).
   healthRecords HealthRecord[]
+  bankTransactions BankTransaction[]
 
   @@index([branchId, status])
   @@index([branchId, createdAt])
@@ -1543,6 +1544,85 @@ model Payment {
   @@index([orderId])
   @@index([paidAt])
   @@map("payments")
+}
+
+// ===== Tài khoản nhận tiền & giao dịch ngân hàng (PHA-51) =====
+
+enum PaymentProvider {
+  MANUAL
+  SEPAY
+  PAY2S
+}
+
+enum BankTransactionStatus {
+  /// Đã lưu, chưa xử lý xong (nhà cung cấp gửi lại thì xử lý tiếp).
+  RECEIVED
+  MATCHED
+  UNMATCHED
+  RESOLVED
+}
+
+enum BankTransactionReason {
+  NO_ORDER_CODE
+  ORDER_NOT_FOUND
+  AMOUNT_MISMATCH
+  ORDER_NOT_PENDING
+  ACCOUNT_MISMATCH
+  PAY_FAILED
+}
+
+/// Tài khoản ngân hàng nhận tiền chuyển khoản, dùng chung cả chuỗi. Unique (bankCode, accountNumber) khi chưa xoá: viết tay trong migration.
+model PaymentAccount {
+  id                String          @id @default(uuid()) @db.Uuid
+  isDeleted         Boolean         @default(false)
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  createdBy         String?         @db.Uuid
+  updatedAt         DateTime?       @db.Timestamptz(3)
+  updatedBy         String?         @db.Uuid
+  /// Mã ngân hàng dùng cho VietQR, vd VCB.
+  bankCode          String          @db.VarChar(20)
+  bankName          String          @db.VarChar(100)
+  accountNumber     String          @db.VarChar(19)
+  accountHolder     String          @db.VarChar(100)
+  provider          PaymentProvider @default(MANUAL)
+  /// SHA-256 (hex) của khoá webhook; không lưu khoá gốc.
+  webhookSecretHash String?         @db.VarChar(64)
+  isDefault         Boolean         @default(false)
+  isActive          Boolean         @default(true)
+
+  transactions BankTransaction[]
+
+  @@map("payment_accounts")
+}
+
+/// Giao dịch tiền vào do SePay / Pay2S báo qua webhook. Partial unique (orderId) khi MATCHED: viết tay trong migration.
+model BankTransaction {
+  id            String                 @id @default(uuid()) @db.Uuid
+  createdAt     DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime?              @db.Timestamptz(3)
+  accountId     String                 @db.Uuid
+  provider      PaymentProvider
+  providerTxnId String                 @db.VarChar(80)
+  amount        BigInt
+  content       String                 @db.Text
+  accountNumber String                 @db.VarChar(50)
+  transactedAt  DateTime               @db.Timestamptz(3)
+  raw           Json
+  status        BankTransactionStatus  @default(RECEIVED)
+  reason        BankTransactionReason?
+  reasonDetail  String?                @db.VarChar(500)
+  orderId       String?                @db.Uuid
+  resolvedAt    DateTime?              @db.Timestamptz(3)
+  resolvedBy    String?                @db.Uuid
+  resolveNote   String?                @db.VarChar(500)
+
+  account PaymentAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  order   Order?         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([accountId, providerTxnId])
+  @@index([status, createdAt])
+  @@index([orderId])
+  @@map("bank_transactions")
 }
 
 /// Tổng hợp doanh thu theo (chi nhánh, ngày VN, kênh). Cập nhật trong transaction thu tiền / huỷ hoá đơn; đối soát hằng đêm.

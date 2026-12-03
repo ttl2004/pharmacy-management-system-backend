@@ -30,7 +30,7 @@ export class ManualDrugInput {
   @ApiProperty({ description: 'Hoạt chất, nhiều hoạt chất nối bằng "; "' })
   ingredients: string;
 
-  @IsOptional() @IsString() @MaxLength(100) @ApiPropertyOptional({ nullable: true })
+  @IsOptional() @IsString() @MaxLength(2000) @ApiPropertyOptional({ nullable: true })
   strength?: string | null;
 
   @IsOptional() @IsString() @MaxLength(250) @ApiPropertyOptional({ nullable: true, description: 'Dạng bào chế nguyên văn' })

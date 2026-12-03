@@ -47,13 +47,12 @@ type Field = (typeof FIELDS)[number];
 type Cols = Pick<MappedDrugColumns, Field>;
 type Plain = string | number | boolean | null;
 
-/** Độ dài tối đa của cột `varchar` trong `drugs` (cột `text` không giới hạn). */
+/** Độ dài tối đa của cột `varchar` trong `drugs` (cột `text` như `strength` không giới hạn, không cắt). */
 const MAX_LEN: Partial<Record<Field | 'code' | 'oldRegistrationNumber', number>> = {
   code: 50,
   name: 250,
   registrationNumber: 50,
   oldRegistrationNumber: 50,
-  strength: 100,
   drugGroup: 100,
   countryOfOrigin: 100,
   route: 100,
@@ -138,7 +137,25 @@ export function decide(
   return { final: final as unknown as Cols, conflicts, source: sourceNorm, changed };
 }
 
-interface BatchStats {
+/**
+ * Một cột đổi: `from` = giá trị trong máy trước khi áp, `to` = giá trị NGUỒN lần này (chuỗi đầy đủ, không cắt).
+ * `conflict: true` = máy giữ giá trị nhập tay khác nguồn nên `to` chưa được áp (xem màn xung đột).
+ */
+export type ChangeEntry = { from: string | null; to: string | null; conflict?: true };
+
+export function buildChanges(local: LocalDrug, decision: Decision): Record<string, ChangeEntry> {
+  const conflictFields = new Set<string>(decision.conflicts.map((c) => c.field));
+  const changes: Record<string, ChangeEntry> = {};
+  for (const field of decision.changed) {
+    const from = norm(local[field]);
+    const to = decision.source[field];
+    if (from === to) continue;
+    changes[field] = conflictFields.has(field) ? { from, to, conflict: true } : { from, to };
+  }
+  return changes;
+}
+
+export interface BatchStats {
   inserted: number;
   updated: number;
   unchanged: number;
@@ -146,6 +163,22 @@ interface BatchStats {
   conflicts: number;
   /** Dòng chi tiết của lô, ghi cùng transaction với lô. */
   items: Prisma.DrugSyncRunItemCreateManyInput[];
+  /** Cảnh báo của lô: người gọi ghi trong CÙNG transaction (`WarningSink.writeInTx`) rồi `commit` sau khi transaction xong. */
+  warnings: string[];
+  /** Mã đơn vị quốc gia chưa có mà lô này đã cảnh báo: chỉ nhập vào tập chung sau khi lô commit. */
+  unknownUnits: string[];
+}
+
+/** Sau khi transaction của lô/trang đã commit: nhập cảnh báo vào bộ gom và mã đơn vị đã cảnh báo vào tập chung. */
+export function settleBatch(
+  ctx: ApplyContext,
+  unknownUnits: Set<string>,
+  ...parts: { warnings: string[]; unknownUnits: string[] }[]
+): void {
+  for (const part of parts) {
+    ctx.warnings.commit(part.warnings);
+    for (const code of part.unknownUnits) unknownUnits.add(code);
+  }
 }
 
 export interface ApplyContext {
@@ -205,7 +238,18 @@ export class DrugSyncApplyService {
     unknownUnits: Set<string>,
     options?: { recordItems?: boolean },
   ): Promise<BatchStats> {
-    if (!batch.length) return { inserted: 0, updated: 0, unchanged: 0, promoted: 0, conflicts: 0, items: [] };
+    if (!batch.length) {
+      return {
+        inserted: 0,
+        updated: 0,
+        unchanged: 0,
+        promoted: 0,
+        conflicts: 0,
+        items: [],
+        warnings: [],
+        unknownUnits: [],
+      };
+    }
     const stats = await this.applyBatch(tx, ctx, batch, unitCodes, unknownUnits);
     if (options?.recordItems !== false && stats.items.length) {
       await tx.drugSyncRunItem.createMany({ data: stats.items });
@@ -230,9 +274,11 @@ export class DrugSyncApplyService {
       if (!batch.length) break;
       last = batch[batch.length - 1].code;
 
+      let stats!: BatchStats;
       await this.prisma.$transaction(
         async (tx) => {
-          const stats = await this.applyStagedRows(tx, ctx, batch, unitCodes, unknownUnits);
+          stats = await this.applyStagedRows(tx, ctx, batch, unitCodes, unknownUnits);
+          await ctx.warnings.writeInTx(tx, run.id, stats.warnings);
           const { count } = await tx.drugSyncRun.updateMany({
             where: { id: run.id, status: { in: ['FETCHING', 'APPLYING'] } },
             data: {
@@ -249,6 +295,7 @@ export class DrugSyncApplyService {
         },
         { timeout: APPLY_TX_TIMEOUT_MS },
       );
+      settleBatch(ctx, unknownUnits, stats);
       await sleep(BATCH_PAUSE_MS);
     }
   }
@@ -272,9 +319,11 @@ export class DrugSyncApplyService {
       if (!batch.length) break;
       last = batch[batch.length - 1].code;
 
+      let stats!: BatchStats;
       await this.prisma.$transaction(
         async (tx) => {
-          const stats = await this.applyBatch(tx, ctx, batch, unitCodes, unknownUnits);
+          stats = await this.applyBatch(tx, ctx, batch, unitCodes, unknownUnits);
+          await ctx.warnings.writeInTx(tx, run.id, stats.warnings);
           if (stats.items.length) await tx.drugSyncRunItem.createMany({ data: stats.items });
           // Ghi số liệu + con trỏ + heartbeat cùng transaction; run không còn APPLYING (huỷ/tạm dừng) thì rollback cả lô.
           const { count } = await tx.drugSyncRun.updateMany({
@@ -293,6 +342,7 @@ export class DrugSyncApplyService {
         },
         { timeout: APPLY_TX_TIMEOUT_MS },
       );
+      settleBatch(ctx, unknownUnits, stats);
       await sleep(BATCH_PAUSE_MS);
     }
   }
@@ -328,8 +378,19 @@ export class DrugSyncApplyService {
     unitCodes: ReadonlySet<string>,
     unknownUnits: Set<string>,
   ): Promise<BatchStats> {
-    const { stamp, actorId, warnings } = ctx;
-    const stats: BatchStats = { inserted: 0, updated: 0, unchanged: 0, promoted: 0, conflicts: 0, items: [] };
+    const { stamp, actorId } = ctx;
+    const warnings: string[] = [];
+    const newUnknown = new Set<string>();
+    const stats: BatchStats = {
+      inserted: 0,
+      updated: 0,
+      unchanged: 0,
+      promoted: 0,
+      conflicts: 0,
+      items: [],
+      warnings,
+      unknownUnits: [],
+    };
     const items = batch.map((row) => this.prepare(row, warnings));
 
     // 1) Xác định thuốc liên quan (chưa đọc giá trị L): theo code → MANUAL theo số ĐK (cả số cũ) → thêm mới.
@@ -351,14 +412,14 @@ export class DrugSyncApplyService {
         for (const id of manualByReg.get(normalizeRegistration(reg)) ?? []) candidates.add(id);
       }
       if (candidates.size > 1) {
-        warnings.add(
+        warnings.push(
           `Thuốc nguồn ${item.cols.code} (${item.cols.registrationNumber ?? '-'}) trùng ${candidates.size} thuốc MANUAL, không nâng cấp, thêm mới`,
         );
         insertItems.push(item);
       } else if (candidates.size === 1) {
         const [manualId] = [...candidates];
         if (usedManual.has(manualId)) {
-          warnings.add(
+          warnings.push(
             `Thuốc MANUAL ${manualId} khớp nhiều thuốc nguồn, chỉ nâng cấp cho thuốc đầu tiên; ${item.cols.code} thêm mới`,
           );
           insertItems.push(item);
@@ -495,6 +556,7 @@ export class DrugSyncApplyService {
           code: u.item.cols.code,
           drugId: u.local.id,
           changedFields: decisions[i].changed,
+          changes: buildChanges(u.local, decisions[i]) as Prisma.InputJsonValue,
           conflictCount: decisions[i].conflicts.length,
         });
       }
@@ -525,9 +587,9 @@ export class DrugSyncApplyService {
       let position = 0;
       for (const p of item.packagings) {
         if (!unitCodes.has(p.nationalUnitCode)) {
-          if (!unknownUnits.has(p.nationalUnitCode)) {
-            unknownUnits.add(p.nationalUnitCode);
-            warnings.add(
+          if (!unknownUnits.has(p.nationalUnitCode) && !newUnknown.has(p.nationalUnitCode)) {
+            newUnknown.add(p.nationalUnitCode);
+            warnings.push(
               `Bỏ quy cách đóng gói có unit_id ${p.nationalUnitCode} chưa có trong danh mục đơn vị quốc gia`,
             );
           }
@@ -543,22 +605,22 @@ export class DrugSyncApplyService {
     }
     if (packagings.length) await tx.drugPackaging.createMany({ data: packagings });
 
+    stats.unknownUnits = [...newUnknown];
     return stats;
   }
 
   /** Đọc bản đã map từ staging, cắt chuỗi vượt độ dài cột (kèm cảnh báo). */
-  private prepare(row: { code: string; payload: Prisma.JsonValue; hash: string }, warnings: WarningSink): PreparedDrug {
+  private prepare(row: { code: string; payload: Prisma.JsonValue; hash: string }, warnings: string[]): PreparedDrug {
     const staged = row.payload as unknown as StagedDrug;
     const cols = { ...staged.columns } as MappedDrugColumns;
     const clip = <K extends keyof typeof MAX_LEN>(key: K, value: string | null): string | null => {
       const max = MAX_LEN[key];
       if (value === null || max === undefined || value.length <= max) return value;
-      warnings.add(`Cắt ${key} của thuốc ${staged.columns.code} từ ${value.length} xuống ${max} ký tự`);
+      warnings.push(`Cắt ${key} của thuốc ${staged.columns.code} từ ${value.length} xuống ${max} ký tự`);
       return value.slice(0, max);
     };
     cols.name = clip('name', cols.name) as string;
     cols.registrationNumber = clip('registrationNumber', cols.registrationNumber);
-    cols.strength = clip('strength', cols.strength);
     cols.drugGroup = clip('drugGroup', cols.drugGroup);
     cols.countryOfOrigin = clip('countryOfOrigin', cols.countryOfOrigin);
     cols.route = clip('route', cols.route);
@@ -781,6 +843,8 @@ export class DrugSyncApplyService {
   async finalize(ctx: ApplyContext): Promise<void> {
     const { run, stamp, actorId } = ctx;
     const fullScope = run.kind === 'FULL' && !run.limit;
+    // Cảnh báo đã gom xong từ trước: ghi trước transaction để rollback (huỷ giữa chừng) không làm mất.
+    await ctx.warnings.flush(this.prisma, run.id);
     await this.prisma.$transaction(
       async (tx) => {
         let deactivated = 0;

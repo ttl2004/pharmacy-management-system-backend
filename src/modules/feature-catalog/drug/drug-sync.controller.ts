@@ -1,12 +1,18 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { AuthzGuard } from '../../feature-auth/authz/guards/auth.guard';
 import { RequirePermissions } from '../../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
 import { DrugSyncRunService } from './drug-sync-run.service';
-import { CreateDrugSyncRequest, DrugSyncRunItemsQuery, DrugSyncRunsQuery } from './dtos/drug-sync.request';
+import {
+  CreateDrugSyncRequest,
+  DrugSyncRunItemsQuery,
+  DrugSyncRunsQuery,
+  DrugSyncRunWarningsQuery,
+  DrugSyncRunWarningsResponse,
+} from './dtos/drug-sync.request';
 
 /**
  * Đồng bộ danh mục thuốc từ CSDL Dược chạy nền: tạo run, xem tiến độ / lịch sử, tạm dừng, tiếp tục, dừng.
@@ -68,10 +74,22 @@ export class DrugSyncController {
   @Get('runs/:id/items')
   @ApiOperation({
     description:
-      'Danh sách thuốc/đơn vị đã ghi của run, mới ghi trước. Lọc `action`, tìm theo mã/tên/số đăng ký. Trả `counts` theo từng kết quả.',
+      'Danh sách thuốc/đơn vị đã ghi của run, mới ghi trước. Lọc `action`, tìm theo mã/tên/số đăng ký. Trả `counts` theo từng kết quả. Mỗi dòng kèm `changes` `{ [cột]: { from, to, conflict? } }` cho UPDATED/PROMOTED của đợt mới: `from` = giá trị trong máy trước khi áp, `to` = giá trị NGUỒN (chuỗi đầy đủ), `conflict: true` = máy giữ giá trị nhập tay nên `to` chưa được áp; cột from = to bị bỏ. Đợt cũ hoặc dòng không đổi là `null`.',
   })
   items(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: DrugSyncRunItemsQuery) {
     return this.runs.items(id, query);
+  }
+
+  @RequirePermissions('drug:conflict:read')
+  @Get('runs/:id/warnings')
+  @ApiOperation({
+    description:
+      'Toàn bộ cảnh báo của run, theo thứ tự phát sinh, phân trang `page`/`limit`, tìm theo nội dung bằng `search`. ' +
+      'Đợt cũ đã được backfill từ cột cũ (tối đa 200 dòng đầu; số còn lại nằm ở `warningCount` của run).',
+  })
+  @ApiOkResponse({ type: DrugSyncRunWarningsResponse })
+  warnings(@Param('id', new ParseUUIDPipe()) id: string, @Query() query: DrugSyncRunWarningsQuery) {
+    return this.runs.warnings(id, query);
   }
 
   @RequirePermissions('drug:sync')

@@ -22,6 +22,7 @@ import { DatabaseModule } from './common/databases/database.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { CsdlDuocModule } from './providers/csdl-duoc/csdl-duoc.module';
 import { DqgConnectionModule } from './modules/feature-dqg/dqg-connection.module';
+import { PaymentModule } from './modules/feature-payment/payment.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { DqgConnectionModule } from './modules/feature-dqg/dqg-connection.module
     CsdlDuocModule,
     DqgConnectionModule,
     SystemSettingModule,
+    PaymentModule,
 
     // MailerModule,
   ],

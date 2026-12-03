@@ -124,7 +124,7 @@ export function dqgSummaryByGroup(
   return result;
 }
 
-/** Thêm hai lý do ngoài 6 lý do của builder mà chi tiết phiếu vẫn phải giải thích. */
+/** Thêm hai lý do ngoài 7 lý do của builder mà chi tiết phiếu vẫn phải giải thích. */
 export type LedgerDqgLineExtraReason = 'BEFORE_CONNECTION' | 'NET_ZERO' | 'MISSING_COUNT_DATA' | 'NOT_IN_SENT_PAYLOAD';
 export type LedgerDqgLineReason = DqgLineReason | LedgerDqgLineExtraReason;
 

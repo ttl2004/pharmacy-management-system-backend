@@ -1,11 +1,13 @@
 import { Prisma } from '@prisma/client';
 
-export type DqgMappingProblem = 'NOT_DQG' | 'MISSING_UNIT_CODE' | 'UNIT_NOT_IN_PACKAGING';
+export type DqgMappingProblem = 'NOT_DQG' | 'NO_PACKAGING' | 'MISSING_UNIT_CODE' | 'UNIT_NOT_IN_PACKAGING';
 
 /**
  * Định nghĩa DUY NHẤT của "thuốc chưa ghép mã đầy đủ" (khớp điều kiện bỏ dòng ở `DqgPayloadBuilder`): thuốc phải là DQG,
- * đơn vị cơ bản phải có mã quốc gia (mã ở `product_units`, không có thì lấy mã ở `units`) và mã đó phải thuộc quy cách
- * đóng gói của thuốc (thuốc không có quy cách nào coi như không khớp). Trả `null` = đã ghép đủ.
+ * thuốc phải có quy cách đóng gói (CSDL Dược kiểm `unit_id` theo packagings của từng thuốc; thuốc nguồn thiếu quy cách thì
+ * mã nào cũng bị từ chối nên không gửi được, người dùng không sửa được — `NO_PACKAGING`), đơn vị cơ bản phải có mã quốc gia
+ * (mã ở `product_units`, không có thì lấy mã ở `units`) và mã đó phải thuộc quy cách đóng gói của thuốc. Thứ tự kiểm:
+ * NOT_DQG, NO_PACKAGING, MISSING_UNIT_CODE, UNIT_NOT_IN_PACKAGING. Trả `null` = đã ghép đủ.
  * Bản SQL tương ứng: `UNMAPPED_DRUG_PREDICATE` — hai bản phải đổi cùng nhau.
  */
 export function dqgMappingProblem(input: {
@@ -14,6 +16,7 @@ export function dqgMappingProblem(input: {
   packagingCodes: readonly string[];
 }): DqgMappingProblem | null {
   if (input.source !== 'DQG') return 'NOT_DQG';
+  if (input.packagingCodes.length === 0) return 'NO_PACKAGING';
   if (!input.baseUnitCode) return 'MISSING_UNIT_CODE';
   if (!input.packagingCodes.includes(input.baseUnitCode)) return 'UNIT_NOT_IN_PACKAGING';
   return null;
@@ -28,7 +31,8 @@ export function baseUnitNationalCode(
 }
 
 /**
- * Điều kiện SQL (bí danh `p` = products, `d` = drugs) cho thuốc chưa ghép mã đầy đủ — cùng nghĩa với `dqgMappingProblem`.
+ * Điều kiện SQL (bí danh `p` = products, `d` = drugs) cho thuốc chưa ghép mã đầy đủ — cùng nghĩa với `dqgMappingProblem`
+ * (mọi lý do khác `null`, gồm cả `NO_PACKAGING`: không có dòng packagings thì EXISTS không khớp nên vẫn tính là chưa ghép đủ).
  * Dùng EXISTS nên hàng có nhiều đơn vị cơ bản chưa xoá (không hợp lệ) tính đã ghép nếu một trong số đó khớp; hàm TS và
  * builder đều lấy đơn vị cơ bản đầu tiên theo (isBaseUnit, conversionRate, createdAt, id) nên dữ liệu bình thường luôn khớp.
  */

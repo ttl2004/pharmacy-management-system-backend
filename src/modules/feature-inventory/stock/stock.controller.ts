@@ -177,8 +177,8 @@ export class StockController {
     summary: 'Chi tiết một phiếu trong sổ kho',
     description: [
       'Các dòng của nhóm: hàng, lô, SL có dấu, tồn lô sau, giá vốn (theo quyền), và `dqgLine` = dòng có được gửi CSDL Dược không',
-      '(null khi chi nhánh chưa kết nối). Lý do `dqgLine.reason`: NOT_DRUG, NOT_DQG, NO_LOT, CODE_TOO_LONG, MISSING_UNIT_CODE,',
-      'UNIT_NOT_IN_PACKAGING (6 lý do của bộ dựng phiếu) + BEFORE_CONNECTION, NET_ZERO.',
+      '(null khi chi nhánh chưa kết nối). Lý do `dqgLine.reason`: NOT_DRUG, NOT_DQG, NO_LOT, CODE_TOO_LONG, NO_PACKAGING,',
+      'MISSING_UNIT_CODE, UNIT_NOT_IN_PACKAGING (7 lý do của bộ dựng phiếu) + BEFORE_CONNECTION, NET_ZERO.',
       '',
       'Phiếu kiểm kho (`group=STOCK_TAKE`) liệt kê ĐỦ mọi dòng phiếu: dòng lệch từ bút toán, dòng khớp từ dòng phiếu',
       '(`quantity` 0, `balanceAfter` = tồn hệ thống); mọi dòng có `systemQuantity`/`actualQuantity`.',

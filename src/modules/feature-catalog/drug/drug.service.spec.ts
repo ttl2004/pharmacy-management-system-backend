@@ -29,6 +29,17 @@ describe('DrugService — danh sách', () => {
     );
   });
 
+  it('kèm số quy cách đóng gói của thuốc (`_count.packagings`) để form hàng hoá cảnh báo', async () => {
+    const { service, repository } = makeService();
+
+    await service.list({ page: 1, limit: 10 });
+
+    expect(repository.findManyWithPagination).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ relations: expect.objectContaining({ _count: { select: { packagings: true } } }) }),
+    );
+  });
+
   it('lọc theo trạng thái khi client gửi', async () => {
     const { service, repository } = makeService();
 

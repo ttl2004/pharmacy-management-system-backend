@@ -9,7 +9,8 @@ import { DrugRepository } from './repositories/drug.repository';
 
 /**
  * Hàng hoá đang dùng thuốc này — ADMIN thấy ngay thuốc đã có những quy cách nào trước khi tạo thêm (đi cùng câu truy vấn
- * danh sách, không thêm API).
+ * danh sách, không thêm API). `_count.packagings` = 0 là thuốc CSDL chưa có quy cách đóng gói (hàng vẫn lưu được nhưng dòng
+ * không gửi CSDL Dược được) — form hàng hoá dùng để cảnh báo.
  */
 const LINKED_PRODUCTS = {
   products: {
@@ -17,6 +18,7 @@ const LINKED_PRODUCTS = {
     orderBy: { code: 'asc' },
     select: { id: true, code: true, name: true, packagingSpec: true, status: true },
   },
+  _count: { select: { packagings: true } },
 } satisfies Prisma.DrugInclude;
 
 @Injectable()

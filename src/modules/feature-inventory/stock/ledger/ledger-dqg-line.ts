@@ -62,7 +62,7 @@ const fail = (reason: LedgerDqgLineReason, basis: LedgerDqgLineBasis): LedgerDqg
  * Dữ liệu hiện tại (basis CURRENT, lượt gửi chưa có / còn PENDING):
  * - bút toán trước lúc kết nối không được gửi (builder chỉ đọc bút toán từ `connectedAt`);
  * - dòng kiểm kho khớp thiếu tồn hệ thống/thực đếm bị bỏ;
- * - dòng phải qua `checkDqgLine` (6 lý do bỏ dòng);
+ * - dòng phải qua `checkDqgLine` (7 lý do bỏ dòng);
  * - phiếu thường: số lượng RÒNG theo (slot, lô) theo chiều của slot phải > 0. Ròng tính trên MỌI bút toán cùng slot
  *   (`extraRows` = bút toán của chứng từ nằm ngoài nhóm đang xem, vd chuyển kho huỷ gộp OUT + IN của chi nhánh gửi);
  * - phiếu kiểm kho (slot TAKE): mọi dòng (kể cả khớp) đều gửi; kiểm khớp hoàn toàn không bút toán thì xét theo `confirmedAt`.

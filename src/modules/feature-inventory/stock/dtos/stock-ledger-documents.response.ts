@@ -120,6 +120,7 @@ export class LedgerDqgLine {
       'NOT_DQG',
       'NO_LOT',
       'CODE_TOO_LONG',
+      'NO_PACKAGING',
       'MISSING_UNIT_CODE',
       'UNIT_NOT_IN_PACKAGING',
       'BEFORE_CONNECTION',

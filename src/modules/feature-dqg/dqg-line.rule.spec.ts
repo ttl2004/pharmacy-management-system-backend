@@ -27,6 +27,15 @@ describe('checkDqgLine — luật bỏ dòng khi gửi CSDL Dược', () => {
     ['NO_LOT (lô KHONG-LO)', (l: DqgLineInput) => (l.batchNumber = 'KHONG-LO'), 'NO_LOT'],
     ['CODE_TOO_LONG', (l: DqgLineInput) => (l.drug!.code = 'X'.repeat(21)), 'CODE_TOO_LONG'],
     ['MISSING_UNIT_CODE', (l: DqgLineInput) => (l.units = []), 'MISSING_UNIT_CODE'],
+    ['NO_PACKAGING', (l: DqgLineInput) => (l.drug!.packagings = []), 'NO_PACKAGING'],
+    [
+      'NO_PACKAGING (ưu tiên hơn thiếu mã đơn vị)',
+      (l: DqgLineInput) => {
+        l.drug!.packagings = [];
+        l.units = [];
+      },
+      'NO_PACKAGING',
+    ],
     [
       'UNIT_NOT_IN_PACKAGING',
       (l: DqgLineInput) => (l.drug!.packagings = [{ nationalUnitCode: 'VI' }]),

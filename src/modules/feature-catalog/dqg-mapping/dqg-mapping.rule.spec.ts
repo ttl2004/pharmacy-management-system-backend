@@ -9,11 +9,15 @@ describe('dqgMappingProblem', () => {
   it('đơn vị cơ bản chưa có mã → MISSING_UNIT_CODE', () => {
     expect(dqgMappingProblem({ source: 'DQG', baseUnitCode: null, packagingCodes: pack })).toBe('MISSING_UNIT_CODE');
   });
-  it('mã không thuộc quy cách (kể cả thuốc không có quy cách) → UNIT_NOT_IN_PACKAGING', () => {
+  it('thuốc không có quy cách → NO_PACKAGING, ưu tiên hơn thiếu mã / mã không khớp', () => {
+    expect(dqgMappingProblem({ source: 'DQG', baseUnitCode: 'U14', packagingCodes: [] })).toBe('NO_PACKAGING');
+    expect(dqgMappingProblem({ source: 'DQG', baseUnitCode: null, packagingCodes: [] })).toBe('NO_PACKAGING');
+    expect(dqgMappingProblem({ source: 'MANUAL', baseUnitCode: 'U14', packagingCodes: [] })).toBe('NOT_DQG');
+  });
+  it('mã không thuộc quy cách → UNIT_NOT_IN_PACKAGING', () => {
     expect(dqgMappingProblem({ source: 'DQG', baseUnitCode: 'U10', packagingCodes: pack })).toBe(
       'UNIT_NOT_IN_PACKAGING',
     );
-    expect(dqgMappingProblem({ source: 'DQG', baseUnitCode: 'U14', packagingCodes: [] })).toBe('UNIT_NOT_IN_PACKAGING');
   });
   it('đủ điều kiện → null', () => {
     expect(dqgMappingProblem({ source: 'DQG', baseUnitCode: 'U14', packagingCodes: pack })).toBeNull();

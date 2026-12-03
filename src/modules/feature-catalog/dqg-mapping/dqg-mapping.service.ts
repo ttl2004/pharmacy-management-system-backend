@@ -66,7 +66,7 @@ export interface DqgMappingRow {
   nationalDrugId: string | null;
   units: { unitId: string; unitName: string; factor: number; nationalUnitId: string | null; inherited: boolean }[];
   isFullyMapped: boolean;
-  /** Lý do chưa ghép đủ (null khi đã ghép đủ) — FE dùng để giải thích; `UNIT_NOT_IN_PACKAGING` gồm cả thuốc chưa có quy cách đóng gói (cần đồng bộ lại danh mục). */
+  /** Lý do chưa ghép đủ (null khi đã ghép đủ) — FE dùng để giải thích; `NO_PACKAGING` = CSDL Dược chưa có quy cách đóng gói của thuốc (không ghép mã được, chờ đồng bộ danh mục). */
   mappingProblem: DqgMappingProblem | null;
 }
 

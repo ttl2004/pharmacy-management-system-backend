@@ -438,6 +438,7 @@ export class DqgPayloadBuilder {
           NOT_DQG: 'thuốc tự thêm, không có trong danh mục CSDL Dược nên không gửi',
           NO_LOT: 'thuốc chưa quản lý theo lô, CSDL Dược bắt buộc có số lô nên không gửi',
           CODE_TOO_LONG: `mã thuốc "${drugCode}" dài quá 20 ký tự nên không gửi`,
+          NO_PACKAGING: `thuốc ${drugCode} chưa có quy cách đóng gói trên CSDL Dược nên không gửi`,
           MISSING_UNIT_CODE: 'đơn vị cơ bản chưa ghép mã đơn vị quốc gia nên không gửi',
           UNIT_NOT_IN_PACKAGING: `đơn vị ${check.unitId} không thuộc quy cách đóng gói của thuốc ${drugCode} nên không gửi`,
         };

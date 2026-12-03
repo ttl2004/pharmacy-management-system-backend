@@ -266,7 +266,7 @@ describe('DqgPayloadBuilder - ghép mã đơn vị cơ bản', () => {
     expect(items).toHaveLength(0);
   });
 
-  it('thuốc không có quy cách đóng gói → bỏ dòng', async () => {
+  it('thuốc không có quy cách đóng gói → bỏ dòng (lý do NO_PACKAGING)', async () => {
     const items = await keptItems({ drug: { code: 'D-x', source: 'DQG', packagings: [] } });
     expect(items).toHaveLength(0);
   });

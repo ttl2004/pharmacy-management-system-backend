@@ -48,7 +48,7 @@ export class SafetyController {
       'kiểm tra được. `hasMajor` = true thì phải có dược sĩ duyệt mới thu tiền được. Dữ liệu DDInter tra ngay trong BE.',
   })
   check(@Body() dto: SafetyCheckRequest) {
-    return this.safety.check(dto.productIds);
+    return this.safety.check(dto.productIds, dto.lines);
   }
 
   @Post('drug-warnings')
@@ -69,12 +69,14 @@ export class SafetyController {
   @HttpCode(200)
   @ApiBearerAuth(AUTH_JWT)
   @UseGuards(AuthzGuard, PermissionGuard, UserThrottlerGuard)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  // Duyệt từng cặp nên một giỏ có thể gọi vài lần liên tiếp.
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
     description:
-      'Dược sĩ duyệt tại quầy: nhập tài khoản + mật khẩu của mình kèm lý do. Người duyệt phải có quyền ' +
-      '`order:approve-interaction` và phụ trách chi nhánh bán. Trả `approvalToken` (hạn 10 phút) để gửi kèm khi ' +
-      'lập/sửa đơn. Không đọc được dữ liệu tương tác (1611) → phiếu "đã kiểm tra thủ công" (`manual: true`).',
+      'Dược sĩ duyệt tại quầy, theo từng cặp (`approvalKeys`) hoặc mọi cảnh báo đang chặn bán. Người đăng nhập có quyền ' +
+      '`order:approve-interaction` và phụ trách chi nhánh bán chỉ cần lý do; người khác gửi thêm tài khoản + mật khẩu ' +
+      'của dược sĩ. Trả `approvalToken` (hạn 10 phút) để gửi kèm khi lập/sửa đơn. Không đọc được dữ liệu tương tác ' +
+      '(1611) → phiếu "đã kiểm tra thủ công" (`manual: true`).',
   })
   approve(@Body() dto: CreateInteractionApprovalRequest, @CurrentActor() actor: RequestActor) {
     return this.approvals.approve(dto, actor);

@@ -1,17 +1,18 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-/** Nội dung phiếu duyệt dược sĩ cấp cho một giỏ hàng cụ thể. */
+/** Nội dung phiếu duyệt dược sĩ cấp cho một hoặc nhiều cặp cảnh báo. */
 export interface ApprovalTokenPayload {
   sellerId: string;
   branchId: string;
-  /** Hàng hoá của giỏ lúc duyệt, đã sắp xếp — giỏ đổi thì phiếu không còn dùng được. */
+  /** Hàng hoá của giỏ lúc duyệt, đã sắp xếp - chỉ ràng buộc phiếu duyệt thủ công. */
   productIds: string[];
-  warningIds: string[];
-  warningSummaries: string[];
+  /** Cặp được duyệt (rỗng khi duyệt thủ công). */
+  items: { approvalKey: string; warningId: string; summary: string; productIds: string[] }[];
   reason: string;
   manual: boolean;
   approverId: string;
   approverName: string;
+  approvedAt: string;
   /** Hết hạn (epoch ms). */
   expiresAt: number;
 }

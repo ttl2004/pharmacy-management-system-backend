@@ -14,7 +14,7 @@ function batchOf(id: string) {
       type: 'DRUG',
       trackBatches: true,
       drug: { code: `D-${id}`, source: 'DQG', packagings: [{ nationalUnitCode: 'U1' }] },
-      units: [{ nationalUnitCode: 'U1', unit: { nationalUnitCode: null } }],
+      units: [{ isBaseUnit: true, nationalUnitCode: 'U1', unit: { nationalUnitCode: null } }],
     },
   };
 }
@@ -239,5 +239,35 @@ describe('DqgPayloadBuilder.buildGroup() - phiếu kiểm kho', () => {
       ],
     );
     expect(moved).toHaveLength(1);
+  });
+});
+
+describe('DqgPayloadBuilder - ghép mã đơn vị cơ bản', () => {
+  const keptItems = async (product: object) => {
+    const builds = await build(
+      take({ items: [{ batchId: 'x', quantity: 0, systemQuantity: 1, actualQuantity: 1 }] }),
+      [],
+      (id) => ({ ...batchOf(id), product: { ...batchOf(id).product, ...product } }),
+    );
+    return builds[0].payload?.items ?? [];
+  };
+
+  it('mã chỉ có ở units (product_units không mã) → vẫn gửi với mã đó', async () => {
+    const items = await keptItems({
+      units: [{ isBaseUnit: true, nationalUnitCode: null, unit: { nationalUnitCode: 'U1' } }],
+    });
+    expect(items).toMatchObject([{ unit_id: 'U1' }]);
+  });
+
+  it('đơn vị cơ bản chưa có mã ở đâu cả → bỏ dòng', async () => {
+    const items = await keptItems({
+      units: [{ isBaseUnit: true, nationalUnitCode: null, unit: { nationalUnitCode: null } }],
+    });
+    expect(items).toHaveLength(0);
+  });
+
+  it('thuốc không có quy cách đóng gói → bỏ dòng', async () => {
+    const items = await keptItems({ drug: { code: 'D-x', source: 'DQG', packagings: [] } });
+    expect(items).toHaveLength(0);
   });
 });

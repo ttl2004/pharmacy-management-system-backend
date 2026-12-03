@@ -1,0 +1,42 @@
+import { Prisma } from '@prisma/client';
+
+export type DqgMappingProblem = 'NOT_DQG' | 'MISSING_UNIT_CODE' | 'UNIT_NOT_IN_PACKAGING';
+
+/**
+ * Định nghĩa DUY NHẤT của "thuốc chưa ghép mã đầy đủ" (khớp điều kiện bỏ dòng ở `DqgPayloadBuilder`): thuốc phải là DQG,
+ * đơn vị cơ bản phải có mã quốc gia (mã ở `product_units`, không có thì lấy mã ở `units`) và mã đó phải thuộc quy cách
+ * đóng gói của thuốc (thuốc không có quy cách nào coi như không khớp). Trả `null` = đã ghép đủ.
+ * Bản SQL tương ứng: `UNMAPPED_DRUG_PREDICATE` — hai bản phải đổi cùng nhau.
+ */
+export function dqgMappingProblem(input: {
+  source: string | null | undefined;
+  baseUnitCode: string | null | undefined;
+  packagingCodes: readonly string[];
+}): DqgMappingProblem | null {
+  if (input.source !== 'DQG') return 'NOT_DQG';
+  if (!input.baseUnitCode) return 'MISSING_UNIT_CODE';
+  if (!input.packagingCodes.includes(input.baseUnitCode)) return 'UNIT_NOT_IN_PACKAGING';
+  return null;
+}
+
+/** Mã đơn vị cơ bản theo đúng cách builder lấy: mã của `product_units`, thiếu thì mã của `units`. */
+export function baseUnitNationalCode(
+  units: readonly { isBaseUnit: boolean; nationalUnitCode: string | null; unit: { nationalUnitCode: string | null } }[],
+): string | null {
+  const base = units.find((row) => row.isBaseUnit);
+  return base?.nationalUnitCode ?? base?.unit.nationalUnitCode ?? null;
+}
+
+/**
+ * Điều kiện SQL (bí danh `p` = products, `d` = drugs) cho thuốc chưa ghép mã đầy đủ — cùng nghĩa với `dqgMappingProblem`.
+ * Dùng EXISTS nên hàng có nhiều đơn vị cơ bản chưa xoá (không hợp lệ) tính đã ghép nếu một trong số đó khớp; hàm TS và
+ * builder đều lấy đơn vị cơ bản đầu tiên theo (isBaseUnit, conversionRate, createdAt, id) nên dữ liệu bình thường luôn khớp.
+ */
+export const UNMAPPED_DRUG_PREDICATE = Prisma.sql`
+  p."isDeleted" = false AND p."type" = 'DRUG'
+  AND (d."id" IS NULL OR d."source" <> 'DQG' OR NOT EXISTS (
+    SELECT 1 FROM "product_units" pu
+    JOIN "units" u ON u."id" = pu."unitId"
+    JOIN "drug_packagings" dp ON dp."drugId" = d."id"
+      AND dp."nationalUnitCode" = COALESCE(pu."nationalUnitCode", u."nationalUnitCode")
+    WHERE pu."productId" = p."id" AND pu."isBaseUnit" = true AND pu."isDeleted" = false))`;

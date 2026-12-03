@@ -12,11 +12,12 @@ import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import { CatalogTransactions, productWriteLocks } from '../catalog-transactions';
 import { DrugSyncRunService } from '../drug/drug-sync-run.service';
 import { normalizeRegistration } from '../drug-leaflet/registration-duplicate.checker';
-import { assertBaseUnitCode, baseUnitCodeProblem } from '../product/dqg-base-unit.rule';
+import { assertBaseUnitCode } from '../product/dqg-base-unit.rule';
 import { PRODUCT_AUDIT_ENTITY, productUpdatedEntries } from '../product/product-audit';
 import { packKey } from '../product/product.service';
 import { ProductRepository } from '../product/repositories/product.repository';
 import { DqgMappingsQuery, SaveMappingRequest } from './dtos/dqg-mapping.dto';
+import { baseUnitNationalCode, dqgMappingProblem, type DqgMappingProblem } from './dqg-mapping.rule';
 
 const NATIONAL_DRUG_LIMIT = 50;
 const SUGGESTION_CANDIDATE_LIMIT = 200;
@@ -41,8 +42,14 @@ const MAPPING_PRODUCT_SELECT = {
   },
   units: {
     where: { isDeleted: false },
-    orderBy: [{ isBaseUnit: 'desc' }, { conversionRate: 'asc' }],
-    select: { unitId: true, conversionRate: true, nationalUnitCode: true, unit: { select: { name: true } } },
+    orderBy: [{ isBaseUnit: 'desc' }, { conversionRate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    select: {
+      unitId: true,
+      conversionRate: true,
+      isBaseUnit: true,
+      nationalUnitCode: true,
+      unit: { select: { name: true, nationalUnitCode: true } },
+    },
   },
 } satisfies Prisma.ProductSelect;
 
@@ -59,6 +66,8 @@ export interface DqgMappingRow {
   nationalDrugId: string | null;
   units: { unitId: string; unitName: string; factor: number; nationalUnitId: string | null }[];
   isFullyMapped: boolean;
+  /** Lý do chưa ghép đủ (null khi đã ghép đủ) — FE dùng để giải thích; `UNIT_NOT_IN_PACKAGING` gồm cả thuốc chưa có quy cách đóng gói (cần đồng bộ lại danh mục). */
+  mappingProblem: DqgMappingProblem | null;
 }
 
 export interface DqgMappingSuggestion {
@@ -297,7 +306,7 @@ export class DqgMappingService {
         tx,
         drug.id,
         base?.unit.name ?? '',
-        wanted.get(product.baseUnitId) ?? base?.nationalUnitCode,
+        wanted.get(product.baseUnitId) ?? base?.nationalUnitCode ?? base?.unit.nationalUnitCode,
       );
 
       // Chống trùng quy cách như tạo/sửa hàng: một thuốc không có hai hàng cùng bộ đơn vị.
@@ -378,26 +387,22 @@ export class DqgMappingService {
   /** Dùng chung cho `list` / `save`: gom packagings và mã đơn vị hợp lệ một lần cho cả lô hàng. */
   private async toRows(client: Prisma.TransactionClient | PrismaService, products: MappingProduct[]): Promise<DqgMappingRow[]> {
     const drugIds = [...new Set(products.flatMap((p) => (p.drug?.source === DrugSource.DQG ? [p.drug.id] : [])))];
-    const [packagings, nationalUnits] = await Promise.all([
-      drugIds.length
-        ? client.drugPackaging.findMany({ where: { drugId: { in: drugIds } }, select: { drugId: true, nationalUnitCode: true } })
-        : [],
-      client.nationalUnit.findMany({ where: { isActive: true }, select: { code: true } }),
-    ]);
+    const packagings = drugIds.length
+      ? await client.drugPackaging.findMany({ where: { drugId: { in: drugIds } }, select: { drugId: true, nationalUnitCode: true } })
+      : [];
     const packagingByDrug = new Map<string, string[]>();
     for (const row of packagings) {
       packagingByDrug.set(row.drugId, [...(packagingByDrug.get(row.drugId) ?? []), row.nationalUnitCode]);
     }
-    const activeCodes = new Set(nationalUnits.map((row) => row.code));
 
     return products.map((product) => {
       const dqg = product.drug?.source === DrugSource.DQG ? product.drug : null;
-      const baseCode = product.units.find((row) => row.unitId === product.baseUnitId)?.nationalUnitCode ?? null;
-      const isFullyMapped =
-        !!dqg &&
-        !!baseCode &&
-        activeCodes.has(baseCode) &&
-        baseUnitCodeProblem(baseCode, packagingByDrug.get(dqg.id) ?? []) === null;
+      // Cùng định nghĩa với số đếm ở màn kết nối và với bước dựng payload (dqg-mapping.rule.ts).
+      const mappingProblem = dqgMappingProblem({
+        source: product.drug?.source,
+        baseUnitCode: baseUnitNationalCode(product.units),
+        packagingCodes: dqg ? (packagingByDrug.get(dqg.id) ?? []) : [],
+      });
       return {
         drugId: product.id,
         drugCode: product.code,
@@ -410,9 +415,11 @@ export class DqgMappingService {
           unitId: row.unitId,
           unitName: row.unit.name,
           factor: row.conversionRate,
-          nationalUnitId: row.nationalUnitCode,
+          // Mã ở product_units, thiếu thì mã của đơn vị tính — giống cách builder gửi.
+          nationalUnitId: row.nationalUnitCode ?? row.unit.nationalUnitCode,
         })),
-        isFullyMapped,
+        isFullyMapped: mappingProblem === null,
+        mappingProblem,
       };
     });
   }

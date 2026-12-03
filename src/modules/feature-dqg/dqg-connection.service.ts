@@ -12,6 +12,7 @@ import { AuthRole } from 'src/common/types/common.enum';
 import { assertBranchInScope, resolveBranchScope } from 'src/modules/feature-auth/permission/branch-scope';
 import { permissionError } from 'src/modules/feature-auth/permission/permission.error';
 import { OPEN_STATUSES } from 'src/modules/feature-catalog/drug/drug-sync-run.service';
+import { UNMAPPED_DRUG_PREDICATE } from 'src/modules/feature-catalog/dqg-mapping/dqg-mapping.rule';
 import { DqgPayloadBuilder, hashPayload, OPENING_SLOT } from './dqg-payload.builder';
 import { DqgProducerService } from './dqg-producer.service';
 import {
@@ -595,19 +596,13 @@ export class DqgConnectionService {
     return status === 'connected' && unmappedDrugCount > 0 ? 'needs_mapping' : status;
   }
 
-  /** Hàng thuốc chưa dùng được cho liên thông: thiếu thuốc DQG, hoặc đơn vị cơ bản chưa có mã thuộc quy cách đóng gói. */
+  /** Số thuốc chưa ghép mã đầy đủ — cùng định nghĩa với cột `isFullyMapped` ở màn Ghép mã thuốc (dqg-mapping.rule.ts). */
   async countUnmappedDrugs(): Promise<number> {
     const [row] = await this.prisma.$queryRaw<{ count: number }[]>(Prisma.sql`
       SELECT COUNT(*)::int AS "count"
       FROM "products" p
       LEFT JOIN "drugs" d ON d."id" = p."drugId"
-      WHERE p."isDeleted" = false AND p."type" = 'DRUG'
-        AND (d."id" IS NULL OR d."source" <> 'DQG' OR NOT EXISTS (
-          SELECT 1 FROM "product_units" pu
-          JOIN "units" u ON u."id" = pu."unitId"
-          JOIN "drug_packagings" dp ON dp."drugId" = d."id"
-            AND dp."nationalUnitCode" = COALESCE(pu."nationalUnitCode", u."nationalUnitCode")
-          WHERE pu."productId" = p."id" AND pu."isBaseUnit" = true AND pu."isDeleted" = false))`);
+      WHERE ${UNMAPPED_DRUG_PREDICATE}`);
     return row?.count ?? 0;
   }
 

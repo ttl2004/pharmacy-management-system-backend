@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { DqgSubmissionKind, Prisma, StockMovementType, StockRefType } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
+import { baseUnitNationalCode, dqgMappingProblem } from 'src/modules/feature-catalog/dqg-mapping/dqg-mapping.rule';
 import type {
   CsdlDuocTransactionItem,
   CsdlDuocTransactionPayload,
@@ -403,7 +404,8 @@ export class DqgPayloadBuilder {
             },
             units: {
               where: { isBaseUnit: true, isDeleted: false },
-              select: { nationalUnitCode: true, unit: { select: { nationalUnitCode: true } } },
+              select: { isBaseUnit: true, nationalUnitCode: true, unit: { select: { nationalUnitCode: true } } },
+              orderBy: [{ conversionRate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
               take: 1,
             },
           },
@@ -441,13 +443,18 @@ export class DqgPayloadBuilder {
         warnings.push(`${label}: mã thuốc "${drug.code}" dài quá 20 ký tự nên không gửi`);
         continue;
       }
-      const base = product.units[0];
-      const unitId = base?.nationalUnitCode ?? base?.unit.nationalUnitCode ?? null;
-      if (!unitId) {
+      // Cùng định nghĩa "ghép mã đầy đủ" với màn Ghép mã thuốc và số đếm ở màn kết nối (dqg-mapping.rule.ts).
+      const unitId = baseUnitNationalCode(product.units);
+      const problem = dqgMappingProblem({
+        source: drug.source,
+        baseUnitCode: unitId,
+        packagingCodes: drug.packagings.map((packaging) => packaging.nationalUnitCode),
+      });
+      if (problem === 'MISSING_UNIT_CODE' || !unitId) {
         warnings.push(`${label}: đơn vị cơ bản chưa ghép mã đơn vị quốc gia nên không gửi`);
         continue;
       }
-      if (!drug.packagings.some((packaging) => packaging.nationalUnitCode === unitId)) {
+      if (problem === 'UNIT_NOT_IN_PACKAGING') {
         warnings.push(`${label}: đơn vị ${unitId} không thuộc quy cách đóng gói của thuốc ${drug.code} nên không gửi`);
         continue;
       }

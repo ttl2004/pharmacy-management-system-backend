@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BatchStatus, StockMovementType, StockRefType } from '@prisma/client';
+import { BatchStatus, StockRefType } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { IsDateOnly } from 'src/common/validators/is-date-only.validator';
 import { AbstractBaseQuery, MAX_PAGE_LIMIT } from 'src/providers/abstract-base/abstract-base.query';
+import { StockLedgerTypeFilter } from '../ledger/ledger-type';
 
 /** `Boolean('false')` là `true` — đổi tường minh; giá trị lạ giữ nguyên để `@IsBoolean` báo 400. */
 const toBoolean = ({ value }: { value: unknown }) => {
@@ -69,7 +70,9 @@ export class NearExpiryQuery extends BranchFilter {
 export class ExpirySummaryQuery {
   @IsOptional()
   @IsUUID()
-  @ApiPropertyOptional({ description: 'ADMIN bỏ trống = toàn chuỗi; PM/nhân viên bỏ trống hoặc đúng chi nhánh mình, khác → 1506' })
+  @ApiPropertyOptional({
+    description: 'ADMIN bỏ trống = toàn chuỗi; PM/nhân viên bỏ trống hoặc đúng chi nhánh mình, khác → 1506',
+  })
   branchId?: string;
 
   @IsOptional()
@@ -114,9 +117,13 @@ export class StockMovementQuery {
   batchId?: string;
 
   @IsOptional()
-  @IsEnum(StockMovementType)
-  @ApiPropertyOptional({ enum: StockMovementType })
-  type?: StockMovementType;
+  @IsEnum(StockLedgerTypeFilter)
+  @ApiPropertyOptional({
+    enum: Object.values(StockLedgerTypeFilter),
+    description:
+      'Loại biến động hiển thị: như `StockMovementType` nhưng `ADJUST` tách thành `STOCK_TAKE` (Kiểm kho) và `INTERNAL_USE` (Xuất dùng nội bộ); `ADJUST` (cũ) = cả hai',
+  })
+  type?: StockLedgerTypeFilter;
 
   @IsOptional()
   @IsEnum(StockRefType)

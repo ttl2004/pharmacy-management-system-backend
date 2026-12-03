@@ -74,3 +74,27 @@ export class DrugSyncRunItemsQuery extends AbstractBaseQuery {
   })
   mapping?: DrugSyncItemMapping;
 }
+
+/** Cảnh báo của một đợt: phân trang (`page`/`limit`), tìm theo nội dung bằng `search` (không phân biệt hoa thường). */
+export class DrugSyncRunWarningsQuery extends AbstractBaseQuery {}
+
+export class DrugSyncRunWarningDto {
+  @ApiProperty({ example: '123', description: 'Id dòng cảnh báo (chuỗi số, tăng dần theo thứ tự phát sinh)' })
+  id!: string;
+
+  @ApiProperty({ example: 'Cắt name của thuốc ABC từ 300 xuống 250 ký tự' })
+  message!: string;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt!: Date;
+}
+
+export class DrugSyncRunWarningsResponse {
+  @ApiProperty({ type: [DrugSyncRunWarningDto] })
+  hits!: DrugSyncRunWarningDto[];
+
+  @ApiProperty() total!: number;
+  @ApiProperty() page!: number;
+  @ApiProperty() totalPages!: number;
+  @ApiProperty() limit!: number;
+}

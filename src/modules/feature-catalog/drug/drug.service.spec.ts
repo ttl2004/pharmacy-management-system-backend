@@ -29,6 +29,17 @@ describe('DrugService — danh sách', () => {
     );
   });
 
+  it('kèm số quy cách đóng gói của thuốc (`_count.packagings`) để form hàng hoá cảnh báo', async () => {
+    const { service, repository } = makeService();
+
+    await service.list({ page: 1, limit: 10 });
+
+    expect(repository.findManyWithPagination).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ relations: expect.objectContaining({ _count: { select: { packagings: true } } }) }),
+    );
+  });
+
   it('lọc theo trạng thái khi client gửi', async () => {
     const { service, repository } = makeService();
 
@@ -37,6 +48,17 @@ describe('DrugService — danh sách', () => {
     expect(repository.findManyWithPagination).toHaveBeenCalledWith(
       { status: RecordStatus.INACTIVE },
       expect.anything(),
+    );
+  });
+
+  it('chi tiết kèm số quy cách đóng gói (`_count.packagings`)', async () => {
+    const { service, repository } = makeService({ findOne: jest.fn().mockResolvedValue({ id: 'd1' }) });
+
+    await service.getDetail('d1');
+
+    expect(repository.findOne).toHaveBeenCalledWith(
+      { id: 'd1' },
+      { relations: expect.objectContaining({ _count: { select: { packagings: true } } }) },
     );
   });
 

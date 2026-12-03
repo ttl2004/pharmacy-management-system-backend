@@ -20,7 +20,7 @@ export class DqgMappingController {
   @Get('mappings')
   @ApiOperation({
     description:
-      'Hàng hoá loại thuốc (chưa xoá) kèm thuốc đang gắn và mã đơn vị. `isFullyMapped` = gắn thuốc DQG + đơn vị cơ bản có mã hợp lệ (R08). Không có `page` thì trả mảng đầy đủ.',
+      'Hàng hoá loại thuốc (chưa xoá) kèm thuốc đang gắn và mã đơn vị. `isFullyMapped` = gắn thuốc DQG + đơn vị cơ bản có mã hợp lệ (R08); `mappingProblem` = lý do chưa ghép đủ (`NO_PACKAGING` không tính vào `onlyUnmapped`). Không có `page` thì trả mảng đầy đủ.',
   })
   list(@Query() query: DqgMappingsQuery) {
     return this.service.list(query);
@@ -51,7 +51,7 @@ export class DqgMappingController {
   @Put('mappings')
   @ApiOperation({
     description:
-      'Gắn hàng hoá với thuốc DQG (`nationalDrugId` = mã thuốc) và đặt mã đơn vị. Kiểm R08 cho đơn vị cơ bản (lỗi 1641/1642).',
+      'Gắn hàng hoá với thuốc DQG (`nationalDrugId` = mã thuốc) và đặt mã đơn vị. Kiểm R08 cho đơn vị cơ bản (lỗi 1641/1642) chỉ khi thuốc có quy cách đóng gói; thuốc CSDL chưa có quy cách thì không chặn (dòng sẽ không gửi được, lý do NO_PACKAGING).',
   })
   save(@Body() dto: SaveMappingRequest, @CurrentActor() actor: RequestActor) {
     return this.service.save(dto, actor);

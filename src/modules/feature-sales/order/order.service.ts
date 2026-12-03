@@ -54,6 +54,7 @@ import { linkCustomerToBranch } from 'src/modules/feature-customer/core/customer
 import { CUSTOMER_AUDIT_ENTITY } from 'src/modules/feature-customer/core/customer.constants';
 import { DqgDocumentGuard } from 'src/providers/dqg-document-guard/dqg-document-guard.service';
 import { SaleSafetyGate } from '../../feature-safety/sale-safety.gate';
+import type { CartBuyerLine } from '../../feature-safety/buyer-groups';
 import type { StoredInteractionApproval } from '../../feature-safety/safety.types';
 
 /** Trạng thái huỷ được theo kênh. Online để tương lai (huỷ trước SHIPPING) — hiện chưa có đơn online nào. */
@@ -103,6 +104,7 @@ function overrideEntries(
       after: {
         warningIds: value.warningIds,
         warningSummaries: value.warningSummaries,
+        items: value.items.map((item) => ({ ...item })),
         manual: value.manual,
         approvedBy: { userId: value.byUserId, fullName: value.byUserName },
       },
@@ -110,11 +112,12 @@ function overrideEntries(
   ];
 }
 
-/** Hai danh sách id có cùng tập phần tử (không xét thứ tự, trùng lặp). */
-function sameIdSet(a: string[], b: string[]): boolean {
-  const left = new Set(a);
-  const right = new Set(b);
-  return left.size === right.size && [...left].every((id) => right.has(id));
+/** Hai danh sách dòng có cùng tập (hàng hoá, "Mua cho"), không xét thứ tự, trùng lặp. */
+function sameBuyerLines(a: CartBuyerLine[], b: CartBuyerLine[]): boolean {
+  const keys = (lines: CartBuyerLine[]) => new Set(lines.map((line) => `${line.productId}|${line.forWhom ?? ''}`));
+  const left = keys(a);
+  const right = keys(b);
+  return left.size === right.size && [...left].every((key) => right.has(key));
 }
 
 function controlledNeedsCustomer() {
@@ -219,8 +222,8 @@ export class OrderService {
       const totals = orderTotals(lines);
       // Thuốc kiểm soát đặc biệt: phải biết người mua (như mock — chặn khách lẻ).
       if (!customer && lines.some((line) => line.isControlled)) throw controlledNeedsCustomer();
-      // Phiếu duyệt của dược sĩ (nếu có) phải khớp đúng người bán, chi nhánh và giỏ hàng này.
-      const approval = this.safety.approvalForOrder(dto.interactionApprovalToken, {
+      // Phiếu duyệt của dược sĩ (nếu có) phải khớp đúng người bán và chi nhánh.
+      const approval = this.safety.approvalForOrder(dto.interactionApprovalTokens, {
         actorId,
         branchId,
         productIds: lines.map((line) => line.productId),
@@ -318,8 +321,8 @@ export class OrderService {
       const totals = orderTotals(lines);
       // M1: sửa đơn khách lẻ thành đơn có thuốc kiểm soát cũng phải bị chặn như lúc lập đơn.
       if (!head.customerId && lines.some((line) => line.isControlled)) throw controlledNeedsCustomer();
-      // Giỏ đổi thì bản duyệt cũ hết hiệu lực: không gửi phiếu mới → xoá (thu tiền sẽ đòi duyệt lại nếu còn cảnh báo).
-      const approval = this.safety.approvalForOrder(dto.interactionApprovalToken, {
+      // Bản duyệt dựng lại từ phiếu gửi kèm: không gửi → xoá (thu tiền sẽ đòi duyệt lại nếu còn cảnh báo).
+      const approval = this.safety.approvalForOrder(dto.interactionApprovalTokens, {
         actorId,
         branchId: head.branchId,
         productIds: lines.map((line) => line.productId),
@@ -380,7 +383,7 @@ export class OrderService {
     const actorId = actor.user.userId;
     const now = new Date();
     // Tra tương tác TRƯỚC transaction: không giữ khoá DB trong lúc chờ câu tra cứu.
-    const precheck = await this.safety.precheck(await this.orders.findItemProductIds(id));
+    const precheck = await this.safety.precheck(await this.orders.findItemBuyers(id));
 
     try {
       return await this.transactions.run(async (ctx) => {
@@ -407,7 +410,7 @@ export class OrderService {
           throw salesError(ErrorCode.PRESCRIPTION_REQUIRED);
         }
         // Giỏ phải đúng như lúc kiểm tra tương tác; rồi mọi cảnh báo nghiêm trọng phải đã được dược sĩ duyệt (1804).
-        if (!sameIdSet(await this.orders.findItemProductIds(id, tx), precheck.productIds)) {
+        if (!sameBuyerLines(await this.orders.findItemBuyers(id, tx), precheck.lines)) {
           throw badRequest('Đơn vừa được sửa trong lúc thu tiền, vui lòng thử lại');
         }
         this.safety.assertPayAllowed(precheck, head.interactionOverride);

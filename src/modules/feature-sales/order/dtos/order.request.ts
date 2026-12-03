@@ -87,15 +87,18 @@ class OrderLinesRequest {
   prescription?: PrescriptionRequest;
 
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(8000)
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(64000, { each: true })
   @ApiPropertyOptional({
+    type: [String],
     description:
-      'Phiếu duyệt của dược sĩ (`POST /sales/interaction-approvals`) khi giỏ có cảnh báo tương tác nghiêm trọng. ' +
-      'Sửa đơn mà không gửi → xoá bản duyệt cũ (giỏ đã đổi phải duyệt lại).',
+      'Các phiếu duyệt của dược sĩ (`POST /sales/interaction-approvals`) khi giỏ có cảnh báo tương tác nghiêm trọng. ' +
+      'Sửa đơn mà không gửi → xoá bản duyệt cũ.',
   })
-  interactionApprovalToken?: string;
+  interactionApprovalTokens?: string[];
 }
 
 export class CreatePosOrderRequest extends OrderLinesRequest {

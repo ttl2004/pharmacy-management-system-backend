@@ -174,13 +174,15 @@ export class OrderRepository {
   }
 
   /** Hàng hoá của các dòng đơn (chưa xoá) — để kiểm tra tương tác thuốc lúc thu tiền. */
-  async findItemProductIds(id: string, client: Prisma.TransactionClient = this.prisma): Promise<string[]> {
-    const rows = await client.orderItem.findMany({
+  findItemBuyers(
+    id: string,
+    client: Prisma.TransactionClient = this.prisma,
+  ): Promise<{ productId: string; forWhom: string | null }[]> {
+    return client.orderItem.findMany({
       where: { orderId: id, isDeleted: false },
-      select: { productId: true },
+      select: { productId: true, forWhom: true },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((row) => row.productId);
   }
 
   async findHead(

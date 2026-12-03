@@ -20,6 +20,12 @@ export interface SafetyWarning {
   management: string;
   /** Mô tả ngắn một dòng, lưu vào đơn khi được duyệt (giữ lại dù dữ liệu tương tác đổi về sau). */
   summary: string;
+  /** Hàng hoá có ít nhất một cặp "cùng người" (hoặc chưa gán "Mua cho") trong cảnh báo này. */
+  activeProductIds: string[];
+  /** Mọi cặp đều mua cho người khác nhau: chỉ là nguy cơ, không chặn bán. */
+  crossPerson: boolean;
+  /** `<id>|<hàng hoá>|<hàng cùng người>` (đã sắp xếp) - duyệt gắn với khoá này, một trong hai tập đổi thì duyệt lại. */
+  approvalKey: string;
 }
 
 /**
@@ -44,8 +50,22 @@ export interface SafetyCheckResult {
   checkedAt: string;
 }
 
+/** Một cặp đã được duyệt; các cặp trong một đơn có thể do người khác nhau duyệt. */
+export interface StoredApprovedPair {
+  approvalKey: string;
+  /** Hàng hoá tạo ra cặp. */
+  productIds: string[];
+  warningId: string;
+  summary: string;
+  reason: string;
+  byUserId: string;
+  byUserName: string;
+  at: string;
+}
+
 /** Bản duyệt lưu vào cột `orders.interactionOverride`. */
 export interface StoredInteractionApproval {
+  items: StoredApprovedPair[];
   reason: string;
   /** Cảnh báo nghiêm trọng đã được duyệt (rỗng khi duyệt thủ công lúc không tra được dữ liệu). */
   warningIds: string[];

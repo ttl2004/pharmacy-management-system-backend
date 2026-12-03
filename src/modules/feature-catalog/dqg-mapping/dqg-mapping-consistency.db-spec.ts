@@ -19,7 +19,7 @@ describe('Định nghĩa thuốc chưa ghép mã thống nhất (db)', () => {
   });
   afterAll(async () => prisma.$disconnect());
 
-  it('count == số dòng !isFullyMapped == số thuốc builder bỏ', async () => {
+  it('count == số dòng cần ghép (!isFullyMapped, trừ NO_PACKAGING) ; NO_PACKAGING không đếm nhưng builder vẫn bỏ', async () => {
     for (const code of ['U1', 'U2']) await prisma.nationalUnit.create({ data: { code, name: code } });
     const plain = await prisma.unit.create({ data: { code: 'PLAIN', name: 'Không mã' } });
     const mapped = await prisma.unit.create({ data: { code: 'MAPPED', name: 'Mã U1', nationalUnitCode: 'U1' } });
@@ -102,17 +102,22 @@ describe('Định nghĩa thuốc chưa ghép mã thống nhất (db)', () => {
       }
     ).resolveItems(batchIds.map((batchId) => ({ batchId, quantity: 1 })));
 
-    const unmappedByRows = rows.filter((row) => !row.isFullyMapped).length;
+    // NO_PACKAGING: TS = NO_PACKAGING (chưa ghép đủ) nhưng không đếm vào "chưa ghép" và không có trong onlyUnmapped.
+    const noPackRow = rows.find((row) => row.drugCode === 'NO_PACK') as { mappingProblem?: string } | undefined;
+    expect(noPackRow?.mappingProblem).toBe('NO_PACKAGING');
+    const unmappedByRows = rows.filter(
+      (row) => !row.isFullyMapped && (row as { mappingProblem?: string }).mappingProblem !== 'NO_PACKAGING',
+    ).length;
     expect(
       rows
         .filter((row) => row.isFullyMapped)
         .map((row) => row.drugCode)
         .sort(),
     ).toEqual([...expectedMapped].sort());
-    expect(count).toBe(cases.length - expectedMapped.size);
+    expect(count).toBe(cases.length - expectedMapped.size - 1); // trừ NO_PACK
     expect(count).toBe(unmappedByRows);
     expect(onlyUnmapped).toHaveLength(count);
     // Builder chỉ giữ thuốc DQG đã ghép đủ (mọi ca trên đều có lô, mã thuốc ngắn).
-    expect(resolved.keptBatchIds).toHaveLength(expectedMapped.size);
+    expect(resolved.keptBatchIds).toHaveLength(expectedMapped.size); // NO_PACK vẫn bị bỏ
   });
 });

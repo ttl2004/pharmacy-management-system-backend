@@ -111,7 +111,8 @@ export class DqgMappingService {
       select: MAPPING_PRODUCT_SELECT,
     });
     let rows = await this.toRows(this.prisma, products);
-    if (query.onlyUnmapped) rows = rows.filter((row) => !row.isFullyMapped);
+    // "Chưa ghép" = cần người dùng ghép mã: thuốc CSDL chưa có quy cách (NO_PACKAGING) không tính, vẫn xem được ở danh sách đầy đủ.
+    if (query.onlyUnmapped) rows = rows.filter((row) => !row.isFullyMapped && row.mappingProblem !== 'NO_PACKAGING');
     if (query.page === undefined) return rows;
 
     const limit = query.limit ?? DEFAULT_PAGE_SIZE;

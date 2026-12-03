@@ -47,6 +47,14 @@ describe('evaluateLedgerDqgLines — dữ liệu hiện tại (basis CURRENT)', 
     expect(out.get('a')?.reasonText).toContain('không phải thuốc');
   });
 
+  it('thuốc CSDL chưa có quy cách → NO_PACKAGING kèm câu giải thích', () => {
+    const noPack = goodLine();
+    noPack.drug!.packagings = [];
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', noPack)]);
+    expect(out.get('a')).toMatchObject({ sent: false, reason: 'NO_PACKAGING', basis: 'CURRENT' });
+    expect(out.get('a')?.reasonText).toContain('chưa có quy cách đóng gói');
+  });
+
   it('bút toán trước lúc kết nối → BEFORE_CONNECTION', () => {
     expect(evaluateLedgerDqgLines(T0, [row('a', 'b1', BEFORE, 10, 'IMPORT')]).get('a')?.reason).toBe(
       'BEFORE_CONNECTION',
@@ -126,6 +134,13 @@ describe('evaluateLedgerDqgLines — theo phiếu đã gửi (basis SENT)', () =
     expect(
       evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', goods)], { submissions: subs }).get('a'),
     ).toMatchObject({ sent: false, reason: 'NOT_DRUG', basis: 'SENT' });
+    const noPack = goodLine();
+    noPack.drug!.packagings = [];
+    expect(
+      evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', noPack)], {
+        submissions: new Map([sub('SKIPPED', null, 'IMPORT')]),
+      }).get('a'),
+    ).toMatchObject({ sent: false, reason: 'NO_PACKAGING', basis: 'SKIPPED' });
   });
 
   it('khớp theo hạn dùng: cùng số lô khác hạn → không có trong payload', () => {

@@ -51,6 +51,17 @@ describe('DrugService — danh sách', () => {
     );
   });
 
+  it('chi tiết kèm số quy cách đóng gói (`_count.packagings`)', async () => {
+    const { service, repository } = makeService({ findOne: jest.fn().mockResolvedValue({ id: 'd1' }) });
+
+    await service.getDetail('d1');
+
+    expect(repository.findOne).toHaveBeenCalledWith(
+      { id: 'd1' },
+      { relations: expect.objectContaining({ _count: { select: { packagings: true } } }) },
+    );
+  });
+
   it('chi tiết không tồn tại thì báo RECORD_NOT_FOUND', async () => {
     const { service } = makeService({ findOne: jest.fn().mockResolvedValue(null) });
 

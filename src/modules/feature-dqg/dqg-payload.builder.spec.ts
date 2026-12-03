@@ -270,4 +270,16 @@ describe('DqgPayloadBuilder - ghép mã đơn vị cơ bản', () => {
     const items = await keptItems({ drug: { code: 'D-x', source: 'DQG', packagings: [] } });
     expect(items).toHaveLength(0);
   });
+
+  it('cảnh báo riêng cho thuốc không có quy cách', async () => {
+    const builds = await build(
+      take({ items: [{ batchId: 'x', quantity: 0, systemQuantity: 1, actualQuantity: 1 }] }),
+      [],
+      (id) => ({
+        ...batchOf(id),
+        product: { ...batchOf(id).product, drug: { code: 'D-x', source: 'DQG', packagings: [] } },
+      }),
+    );
+    expect(builds[0].warnings.join('\n')).toContain('thuốc D-x chưa có quy cách đóng gói trên CSDL Dược nên không gửi');
+  });
 });

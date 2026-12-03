@@ -33,7 +33,7 @@ export type DqgLineCheck = { reason: DqgLineReason; unitId: string | null } | { 
 /**
  * Luật DUY NHẤT quyết định một dòng có được gửi CSDL Dược hay không (builder và chi tiết phiếu sổ kho cùng dùng).
  * Thứ tự kiểm tra: loại hàng trước (hàng hoá không phải thuốc thì chuyện lô không còn ý nghĩa), rồi thuốc tự thêm,
- * lô, độ dài mã, rồi ghép đơn vị (thuốc không có quy cách → `NO_PACKAGING`, bất kể đơn vị) (`dqgMappingProblem`). Không có DB, không có hiệu ứng phụ.
+ * lô, độ dài mã, rồi ghép đơn vị (`dqgMappingProblem`; thuốc không có quy cách → `NO_PACKAGING`, bất kể đơn vị). Không có DB, không có hiệu ứng phụ.
  */
 export function checkDqgLine(input: DqgLineInput): DqgLineCheck {
   const { drug } = input;

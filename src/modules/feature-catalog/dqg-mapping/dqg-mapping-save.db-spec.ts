@@ -121,4 +121,21 @@ describe('DqgMappingService.save — mã kế thừa (db)', () => {
       ),
     ).rejects.toThrow(/không thuộc quy cách đóng gói/);
   });
+  it('thuốc DQG chưa có quy cách + đơn vị cơ bản chưa mã → lưu được (không chặn R08)', async () => {
+    await prisma.drug.create({ data: { code: 'D-NOPACK', name: 'Không quy cách', source: 'DQG' } });
+    await service.save(
+      { drugId: productId, nationalDrugId: 'D-NOPACK', units: [{ unitId: subUnitId, nationalUnitId: 'U2' }] },
+      actor,
+    );
+    expect(await codes()).toEqual({ [baseUnitId]: null, [subUnitId]: 'U2' });
+  });
+
+  it('thuốc có quy cách + đơn vị cơ bản chưa mã → vẫn bị chặn 1641', async () => {
+    await expect(
+      service.save(
+        { drugId: productId, nationalDrugId: drugCode, units: [{ unitId: subUnitId, nationalUnitId: 'U2' }] },
+        actor,
+      ),
+    ).rejects.toThrow(/chưa có mã đơn vị CSDL Dược/);
+  });
 });

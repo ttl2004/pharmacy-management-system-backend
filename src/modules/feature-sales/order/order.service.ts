@@ -69,8 +69,8 @@ const ABANDONED_REASON = `Tự huỷ: đơn tại quầy chưa thu sau ${POS_ABA
 export const ORDER_CHANGED_WHILE_PAYING = 'Đơn vừa được sửa trong lúc thu tiền, vui lòng thử lại';
 
 /**
- * Cột đơn thuốc từ DTO; không gửi object thì `{}` để giữ nguyên giá trị cũ khi sửa đơn. Có object thì ghi đè cả ba cột
- * (mọi trường đều tuỳ chọn, thiếu = xoá).
+ * Cột đơn thuốc từ DTO; không gửi object thì `{}` để giữ nguyên giá trị cũ khi sửa đơn. Có object thì ghi đè mọi cột
+ * đơn thuốc (mọi trường đều tuỳ chọn, thiếu = xoá).
  */
 function prescriptionData(prescription: PrescriptionRequest | undefined) {
   if (!prescription) return {};
@@ -78,6 +78,9 @@ function prescriptionData(prescription: PrescriptionRequest | undefined) {
     prescriptionCode: prescription.code ?? null,
     prescriberName: prescription.prescriberName ?? null,
     prescriptionImageUrl: prescription.imageUrl ?? null,
+    prescribedAt: prescription.prescribedAt ? new Date(`${prescription.prescribedAt}T00:00:00.000Z`) : null,
+    prescriptionFacility: prescription.facility ?? null,
+    prescriptionDiagnosis: prescription.diagnosis ?? null,
   };
 }
 

@@ -51,7 +51,7 @@ export class OrderItemRequest {
   forWhom?: string;
 }
 
-/** Mọi trường tuỳ chọn (PHA-51): gửi object thì ghi đè cả ba cột đơn thuốc. */
+/** Mọi trường tuỳ chọn (PHA-51): gửi object thì ghi đè toàn bộ các cột đơn thuốc, trường thiếu = xoá. */
 export class PrescriptionRequest {
   @IsOptional()
   @IsString()
@@ -66,6 +66,25 @@ export class PrescriptionRequest {
   @MaxLength(150)
   @ApiPropertyOptional({ example: 'BS. Nguyễn Văn A' })
   prescriberName?: string;
+
+  @IsOptional()
+  @IsDateOnly()
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Ngày kê đơn' })
+  prescribedAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  @ApiPropertyOptional({ example: 'Phòng khám Đa khoa An Bình', description: 'Cơ sở khám bệnh' })
+  facility?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  @ApiPropertyOptional({ example: 'Viêm họng cấp' })
+  diagnosis?: string;
 
   @IsOptional()
   @IsUrl()

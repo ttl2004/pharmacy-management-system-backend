@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { BatchStatus, Prisma } from '@prisma/client';
+import { AdjustmentType, BatchStatus, Prisma } from '@prisma/client';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
@@ -27,6 +27,7 @@ import {
   StockProductQuery,
 } from './dtos/stock.query';
 import { StockBatchRow, StockQueryRepository } from './repositories/stock-query.repository';
+import { adjustmentTypeOfLedger, ledgerTypeOf, movementTypeOf, type StockLedgerType } from './ledger/ledger-type';
 
 /** Kỳ báo cáo dài nhất — chặn một request quét cả sổ kho nhiều năm. */
 const MAX_SUMMARY_DAYS = 366;
@@ -95,24 +96,57 @@ export class StockQueryService {
     };
   }
 
-  /** Nhật ký sổ kho, mới nhất trước, phân trang con trỏ. */
+  /**
+   * Nhật ký sổ kho, mới nhất trước, phân trang con trỏ. `type` là loại hiển thị: `STOCK_TAKE`/`INTERNAL_USE` tách ADJUST
+   * theo loại phiếu điều chỉnh, `ADJUST` (cũ) = cả hai. Mỗi dòng thêm `ledgerType` (loại hiển thị) bên cạnh `type` gốc.
+   */
   async listMovements(query: StockMovementQuery, actor: RequestActor) {
     const branchId = scopedBranchFilter(resolveBranchScope(actor.user), query.branchId);
+    const from = query.fromDate ? vietnamDayStartUtc(query.fromDate) : undefined;
+    const toExclusive = query.toDate ? vietnamDayStartUtc(addDaysToDateOnly(query.toDate, 1)) : undefined;
+    const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
     const conditions: Prisma.StockMovementWhereInput[] = [];
     if (branchId) conditions.push({ branchId });
     if (query.productId) conditions.push({ productId: query.productId });
     if (query.batchId) conditions.push({ batchId: query.batchId });
-    if (query.type) conditions.push({ type: query.type });
+    if (query.type) {
+      const adjustmentType = adjustmentTypeOfLedger(query.type as StockLedgerType);
+      if (adjustmentType) {
+        // Loại nằm ở bảng phiếu: chọn trước id bút toán của trang rồi đọc đúng các id đó (thứ tự giữ nguyên).
+        const ids = await this.stock.findAdjustmentMovementIds({
+          adjustmentType,
+          branchId,
+          productId: query.productId,
+          batchId: query.batchId,
+          refType: query.refType,
+          refId: query.refId,
+          from,
+          toExclusive,
+          cursor,
+          take: query.limit + 1,
+        });
+        conditions.push({ id: { in: ids } });
+      } else {
+        conditions.push({ type: query.type === 'ADJUST' ? 'ADJUST' : movementTypeOf(query.type as StockLedgerType) });
+      }
+    }
     if (query.refType) conditions.push({ refType: query.refType });
     if (query.refId) conditions.push({ refId: query.refId });
-    if (query.fromDate) conditions.push({ createdAt: { gte: vietnamDayStartUtc(query.fromDate) } });
-    if (query.toDate) conditions.push({ createdAt: { lt: vietnamDayStartUtc(addDaysToDateOnly(query.toDate, 1)) } });
-    if (query.cursor) conditions.push(afterCursorDesc(decodeCursor(query.cursor)));
+    if (from) conditions.push({ createdAt: { gte: from } });
+    if (toExclusive) conditions.push({ createdAt: { lt: toExclusive } });
+    if (cursor) conditions.push(afterCursorDesc(cursor));
 
     const rows = await this.stock.findMovementsWithProductBalance({ AND: conditions }, query.limit + 1);
     const page = toKeysetPage(rows, query.limit);
     // `refCode`: mã chứng từ đọc được (PN…, HD…, mã hàng với tồn đầu); null khi chứng từ không còn.
     const codes = await this.stock.findRefCodes(page.items);
+    // Loại phiếu điều chỉnh chỉ cần tra khi trang có bút toán ADJUST.
+    const adjustRefIds = page.items
+      .filter((r) => r.type === 'ADJUST' && r.refType === 'STOCK_ADJUSTMENT')
+      .map((r) => r.refId);
+    const adjustmentTypes = adjustRefIds.length
+      ? await this.stock.findAdjustmentTypes(adjustRefIds)
+      : new Map<string, AdjustmentType>();
     // Giá vốn bút toán chỉ cho người thấy được giá vốn (K8); hình dạng JSON giữ nguyên (null).
     const showCost = await canSeeCost(this.permissions, actor.user);
     return {
@@ -121,6 +155,7 @@ export class StockQueryService {
         ...row,
         unitCost: showCost ? row.unitCost : null,
         refCode: codes.get(row.refId) ?? null,
+        ledgerType: ledgerTypeOf(row.type, adjustmentTypes.get(row.refId)),
       })),
     };
   }

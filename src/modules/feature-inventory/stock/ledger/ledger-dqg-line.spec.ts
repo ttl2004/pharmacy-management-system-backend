@@ -1,0 +1,162 @@
+import type { DqgLineInput } from '../../../feature-dqg/dqg-line.rule';
+import { evaluateLedgerDqgLines, type LedgerDqgLineInput } from './ledger-dqg-line';
+import type { LedgerDocSubmission } from './stock-ledger-documents.repository';
+
+const T0 = new Date('2026-12-01T00:00:00Z');
+const AFTER = new Date('2026-12-02T00:00:00Z');
+const BEFORE = new Date('2026-11-30T00:00:00Z');
+
+const goodLine = (): DqgLineInput => ({
+  productType: 'DRUG',
+  trackBatches: true,
+  batchNumber: 'LO-1',
+  drug: { code: 'VD-1', source: 'DQG', packagings: [{ nationalUnitCode: 'VIEN' }] },
+  units: [{ isBaseUnit: true, nationalUnitCode: 'VIEN', unit: { nationalUnitCode: null } }],
+});
+const row = (
+  key: string,
+  batchId: string,
+  at: Date | null,
+  quantity: number,
+  slot: string,
+  line = goodLine(),
+  extra: Partial<LedgerDqgLineInput> = {},
+): LedgerDqgLineInput => ({ key, batchId, at, quantity, slot, line, expiryDate: '2030-01-01', ...extra });
+const sub = (
+  status: LedgerDocSubmission['status'],
+  items: LedgerDocSubmission['items'],
+  slot: string,
+): [string, LedgerDocSubmission] => [slot, { slot, status, dirty: false, items }];
+
+describe('evaluateLedgerDqgLines — dữ liệu hiện tại (basis CURRENT)', () => {
+  it('thuốc hợp lệ sau lúc kết nối → sent', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT')]);
+    expect(out.get('a')).toEqual({ sent: true, reason: null, reasonText: null, basis: 'CURRENT' });
+  });
+
+  it('hàng hoá → NOT_DRUG kèm câu tiếng Việt', () => {
+    const goods = { ...goodLine(), productType: 'GOODS', drug: null };
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', goods)]);
+    expect(out.get('a')).toMatchObject({ sent: false, reason: 'NOT_DRUG', basis: 'CURRENT' });
+    expect(out.get('a')?.reasonText).toContain('không phải thuốc');
+  });
+
+  it('bút toán trước lúc kết nối → BEFORE_CONNECTION', () => {
+    expect(evaluateLedgerDqgLines(T0, [row('a', 'b1', BEFORE, 10, 'IMPORT')]).get('a')?.reason).toBe(
+      'BEFORE_CONNECTION',
+    );
+  });
+
+  it('phiếu xuất: bán rồi bù về 0 → NET_ZERO cho cả lô; lô khác vẫn gửi', () => {
+    const out = evaluateLedgerDqgLines(T0, [
+      row('a', 'b1', AFTER, -5, 'SALE'),
+      row('b', 'b1', AFTER, 5, 'SALE'),
+      row('c', 'b2', AFTER, -3, 'SALE'),
+    ]);
+    expect(out.get('a')?.reason).toBe('NET_ZERO');
+    expect(out.get('b')?.reason).toBe('NET_ZERO');
+    expect(out.get('c')?.sent).toBe(true);
+  });
+
+  it('chuyển kho huỷ: ròng slot OUT gộp cả bút toán đi lẫn hoàn (extraRows) → cả hai không gửi', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('out', 'b1', AFTER, -5, 'OUT')], {
+      extraRows: [{ batchId: 'b1', at: AFTER, quantity: 5, slot: 'OUT' }],
+    });
+    expect(out.get('out')?.reason).toBe('NET_ZERO');
+    // Không có bút toán hoàn → vẫn gửi.
+    expect(evaluateLedgerDqgLines(T0, [row('out', 'b1', AFTER, -5, 'OUT')]).get('out')?.sent).toBe(true);
+  });
+
+  it('phiếu nhập: ròng âm → không gửi', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 5, 'IMPORT'), row('b', 'b1', AFTER, -7, 'IMPORT')]);
+    expect(out.get('a')?.sent).toBe(false);
+  });
+
+  it('kiểm kho: dòng khớp vẫn gửi nếu xác nhận sau lúc kết nối; trước lúc kết nối → BEFORE_CONNECTION', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('m', 'b1', AFTER, 4, 'TAKE'), row('k', 'b2', null, 0, 'TAKE')], {
+      confirmedAt: AFTER,
+    });
+    expect(out.get('m')?.sent).toBe(true);
+    expect(out.get('k')?.sent).toBe(true);
+    const old = evaluateLedgerDqgLines(T0, [row('k', 'b2', null, 0, 'TAKE')], { confirmedAt: BEFORE });
+    expect(old.get('k')?.reason).toBe('BEFORE_CONNECTION');
+    const zero = evaluateLedgerDqgLines(T0, [row('x', 'b1', AFTER, 3, 'TAKE'), row('y', 'b1', AFTER, -3, 'TAKE')]);
+    expect(zero.get('x')?.sent).toBe(true);
+  });
+
+  it('kiểm kho dữ liệu cũ thiếu tồn → MISSING_COUNT_DATA (trước cả lý do hàng hoá)', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('k', 'b2', null, 0, 'TAKE', goodLine(), { missingCountData: true })], {
+      confirmedAt: AFTER,
+    });
+    expect(out.get('k')).toMatchObject({ sent: false, reason: 'MISSING_COUNT_DATA' });
+  });
+
+  it('xuất dùng nội bộ: slot IN/OUT tách ròng riêng', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, -2, 'OUT'), row('b', 'b2', AFTER, 2, 'IN')]);
+    expect(out.get('a')?.sent).toBe(true);
+    expect(out.get('b')?.sent).toBe(true);
+  });
+});
+
+describe('evaluateLedgerDqgLines — theo phiếu đã gửi (basis SENT)', () => {
+  const sentItems = [{ drugId: 'VD-1', batchNo: 'LO-1', expiryDate: '2030-01-01' }];
+
+  it('dòng có trong payload đã gửi → sent, basis SENT dù dữ liệu hiện tại đã đổi (vd thuốc nay tự thêm)', () => {
+    const changed = goodLine();
+    changed.drug!.source = 'MANUAL';
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', changed)], {
+      submissions: new Map([sub('COMPLETED', sentItems, 'IMPORT')]),
+    });
+    expect(out.get('a')).toEqual({ sent: true, reason: null, reasonText: null, basis: 'SENT' });
+  });
+
+  it('dòng không có trong payload: lý do hiện tại nếu có, không thì NOT_IN_SENT_PAYLOAD', () => {
+    const subs = new Map([sub('REJECTED', sentItems, 'IMPORT')]);
+    const other = { ...goodLine(), batchNumber: 'LO-2' };
+    expect(
+      evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', other)], { submissions: subs }).get('a'),
+    ).toMatchObject({ sent: false, reason: 'NOT_IN_SENT_PAYLOAD', basis: 'SENT' });
+    const goods = { ...goodLine(), productType: 'GOODS', drug: null };
+    expect(
+      evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT', goods)], { submissions: subs }).get('a'),
+    ).toMatchObject({ sent: false, reason: 'NOT_DRUG', basis: 'SENT' });
+  });
+
+  it('khớp theo hạn dùng: cùng số lô khác hạn → không có trong payload', () => {
+    const out = evaluateLedgerDqgLines(
+      T0,
+      [row('a', 'b1', AFTER, 10, 'IMPORT', goodLine(), { expiryDate: '2031-01-01' })],
+      {
+        submissions: new Map([sub('COMPLETED', sentItems, 'IMPORT')]),
+      },
+    );
+    expect(out.get('a')?.reason).toBe('NOT_IN_SENT_PAYLOAD');
+  });
+
+  it('slot SKIPPED → mọi dòng không gửi', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT')], {
+      submissions: new Map([sub('SKIPPED', null, 'IMPORT')]),
+    });
+    expect(out.get('a')).toMatchObject({ sent: false, reason: 'NOT_IN_SENT_PAYLOAD', basis: 'SENT' });
+  });
+
+  it('lượt PENDING hoặc slot khác → tính theo dữ liệu hiện tại', () => {
+    const pending = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT')], {
+      submissions: new Map([sub('PENDING', sentItems, 'IMPORT')]),
+    });
+    expect(pending.get('a')?.basis).toBe('CURRENT');
+    const otherSlot = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT')], {
+      submissions: new Map([sub('COMPLETED', sentItems, 'SALE')]),
+    });
+    expect(otherSlot.get('a')?.basis).toBe('CURRENT');
+  });
+
+  it('đã ngắt kết nối: có phiếu đã gửi làm cơ sở thì giữ SENT, không thì null', () => {
+    const out = evaluateLedgerDqgLines(T0, [row('a', 'b1', AFTER, 10, 'IMPORT'), row('b', 'b2', AFTER, 10, 'SALE')], {
+      disconnected: true,
+      submissions: new Map([sub('COMPLETED', sentItems, 'IMPORT')]),
+    });
+    expect(out.get('a')?.basis).toBe('SENT');
+    expect(out.get('b')).toBeNull();
+  });
+});

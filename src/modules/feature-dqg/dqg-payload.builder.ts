@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { DqgSubmissionKind, Prisma, StockMovementType, StockRefType } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
-import { baseUnitNationalCode, dqgMappingProblem } from 'src/modules/feature-catalog/dqg-mapping/dqg-mapping.rule';
+import { checkDqgLine } from './dqg-line.rule';
 import type {
   CsdlDuocTransactionItem,
   CsdlDuocTransactionPayload,
@@ -41,7 +41,7 @@ const IN = DqgSubmissionKind.STOCK_IN;
 const OUT = DqgSubmissionKind.STOCK_OUT;
 
 /** Loại phiếu con của một chứng từ gốc (bảng mục 3 của thiết kế). */
-const SLOTS: Record<string, SlotDef> = {
+export const SLOTS: Record<string, SlotDef> = {
   IMPORT: { kind: IN, reason: 'supplier', direction: 1, suffix: '' },
   SALE: { kind: OUT, reason: 'sale-retail', direction: -1, suffix: '' },
   RETURN: { kind: IN, reason: 'return', direction: 1, suffix: '-TRA' },
@@ -54,8 +54,6 @@ const SLOTS: Record<string, SlotDef> = {
   PRODUCT_OPEN: { kind: IN, reason: 'other', direction: 1, suffix: '' },
 };
 export const OPENING_SLOT = 'OPENING';
-/** Số lô của hàng không theo lô (tồn đầu không lô). */
-const NO_LOT_BATCH = 'KHONG-LO';
 
 interface MovementRow {
   createdAt: Date;
@@ -425,42 +423,31 @@ export class DqgPayloadBuilder {
       }
       const { product } = batch;
       const label = product.code;
-      // Thứ tự kiểm tra: loại hàng trước (hàng hoá không phải thuốc thì chuyện lô không còn ý nghĩa), rồi mới tới lô.
-      const drug = product.drug;
-      if (product.type !== 'DRUG' || !drug) {
-        warnings.push(`${label}: không phải thuốc nên không gửi lên CSDL Dược`);
-        continue;
-      }
-      if (drug.source !== 'DQG') {
-        warnings.push(`${label}: thuốc tự thêm, không có trong danh mục CSDL Dược nên không gửi`);
-        continue;
-      }
-      if (!product.trackBatches || batch.batchNumber === NO_LOT_BATCH) {
-        warnings.push(`${label}: thuốc chưa quản lý theo lô, CSDL Dược bắt buộc có số lô nên không gửi`);
-        continue;
-      }
-      if (drug.code.length > 20) {
-        warnings.push(`${label}: mã thuốc "${drug.code}" dài quá 20 ký tự nên không gửi`);
-        continue;
-      }
-      // Cùng định nghĩa "ghép mã đầy đủ" với màn Ghép mã thuốc và số đếm ở màn kết nối (dqg-mapping.rule.ts).
-      const unitId = baseUnitNationalCode(product.units);
-      const problem = dqgMappingProblem({
-        source: drug.source,
-        baseUnitCode: unitId,
-        packagingCodes: drug.packagings.map((packaging) => packaging.nationalUnitCode),
+      // Luật bỏ dòng dùng chung với chi tiết phiếu sổ kho (dqg-line.rule.ts); ở đây chỉ dựng câu cảnh báo.
+      const check = checkDqgLine({
+        productType: product.type,
+        trackBatches: product.trackBatches,
+        batchNumber: batch.batchNumber,
+        drug: product.drug,
+        units: product.units,
       });
-      if (problem === 'MISSING_UNIT_CODE' || !unitId) {
-        warnings.push(`${label}: đơn vị cơ bản chưa ghép mã đơn vị quốc gia nên không gửi`);
+      const drugCode = product.drug?.code;
+      if (check.reason !== null) {
+        const text: Record<typeof check.reason, string> = {
+          NOT_DRUG: 'không phải thuốc nên không gửi lên CSDL Dược',
+          NOT_DQG: 'thuốc tự thêm, không có trong danh mục CSDL Dược nên không gửi',
+          NO_LOT: 'thuốc chưa quản lý theo lô, CSDL Dược bắt buộc có số lô nên không gửi',
+          CODE_TOO_LONG: `mã thuốc "${drugCode}" dài quá 20 ký tự nên không gửi`,
+          MISSING_UNIT_CODE: 'đơn vị cơ bản chưa ghép mã đơn vị quốc gia nên không gửi',
+          UNIT_NOT_IN_PACKAGING: `đơn vị ${check.unitId} không thuộc quy cách đóng gói của thuốc ${drugCode} nên không gửi`,
+        };
+        warnings.push(`${label}: ${text[check.reason]}`);
         continue;
       }
-      if (problem === 'UNIT_NOT_IN_PACKAGING') {
-        warnings.push(`${label}: đơn vị ${unitId} không thuộc quy cách đóng gói của thuốc ${drug.code} nên không gửi`);
-        continue;
-      }
+      const { unitId } = check;
       keptBatchIds.push(line.batchId);
       items.push({
-        drug_id: drug.code,
+        drug_id: product.drug!.code,
         unit_id: unitId,
         quantity: line.quantity,
         batch_no: batch.batchNumber,

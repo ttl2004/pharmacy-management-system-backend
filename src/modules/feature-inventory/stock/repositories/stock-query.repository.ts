@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, StockRefType } from '@prisma/client';
+import { AdjustmentType, Prisma, StockRefType } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { parseDateOnly, toDateOnlyString, todayInVietnam, vietnamDayStartUtc } from 'src/common/utils/date-only.util';
@@ -214,6 +214,62 @@ export class StockQueryRepository {
         maxWait: INVENTORY_TX_MAX_WAIT_MS,
       },
     );
+  }
+
+  /** Loại phiếu điều chỉnh theo id — tách ADJUST thành Kiểm kho / Xuất dùng nội bộ ở từng dòng sổ kho. */
+  async findAdjustmentTypes(ids: readonly string[]): Promise<Map<string, AdjustmentType>> {
+    const unique = [...new Set(ids)];
+    if (!unique.length) return new Map();
+    const rows = await this.prisma.stockAdjustment.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, type: true },
+    });
+    return new Map(rows.map((r) => [r.id, r.type]));
+  }
+
+  /**
+   * Id các bút toán ADJUST thuộc loại hiển thị tương ứng `adjustmentType` (STOCK_TAKE → kiểm kho, OTHER → xuất dùng nội bộ), mới nhất trước — để lọc sổ kho theo loại tách
+   * (Kiểm kho / Xuất dùng nội bộ) vì loại nằm ở bảng phiếu, không có trên bút toán. Cùng bộ lọc và con trỏ
+   * (createdAt, id) với truy vấn Prisma của `listMovements`.
+   */
+  async findAdjustmentMovementIds(f: {
+    adjustmentType: AdjustmentType;
+    branchId?: string;
+    productId?: string;
+    batchId?: string;
+    refType?: StockRefType;
+    refId?: string;
+    from?: Date;
+    toExclusive?: Date;
+    cursor?: { createdAt: Date; id: string };
+    take: number;
+  }): Promise<string[]> {
+    // Cùng định nghĩa loại hiển thị với sổ kho gom theo phiếu: kiểm kho = ADJUST của phiếu STOCK_TAKE HOẶC không tìm
+    // thấy phiếu (mồ côi); xuất dùng nội bộ = ADJUST của phiếu OTHER. Nên LEFT JOIN, không INNER JOIN.
+    const conds: Prisma.Sql[] = [
+      Prisma.sql`m."type" = 'ADJUST'`,
+      f.adjustmentType === 'OTHER'
+        ? Prisma.sql`a."type" = 'OTHER'`
+        : Prisma.sql`(a."id" IS NULL OR a."type" <> 'OTHER')`,
+    ];
+    if (f.branchId) conds.push(Prisma.sql`m."branchId" = ${f.branchId}::uuid`);
+    if (f.productId) conds.push(Prisma.sql`m."productId" = ${f.productId}::uuid`);
+    if (f.batchId) conds.push(Prisma.sql`m."batchId" = ${f.batchId}::uuid`);
+    if (f.refType) conds.push(Prisma.sql`m."refType" = ${f.refType}::"StockRefType"`);
+    if (f.refId) conds.push(Prisma.sql`m."refId" = ${f.refId}::uuid`);
+    if (f.from) conds.push(Prisma.sql`m."createdAt" >= ${f.from}::timestamptz`);
+    if (f.toExclusive) conds.push(Prisma.sql`m."createdAt" < ${f.toExclusive}::timestamptz`);
+    if (f.cursor) {
+      conds.push(Prisma.sql`(m."createdAt" < ${f.cursor.createdAt}::timestamptz
+        OR (m."createdAt" = ${f.cursor.createdAt}::timestamptz AND m."id" < ${f.cursor.id}::uuid))`);
+    }
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT m."id" FROM "stock_movements" m
+      LEFT JOIN "stock_adjustments" a ON m."refType" = 'STOCK_ADJUSTMENT' AND a."id" = m."refId"
+      WHERE ${Prisma.join(conds, ' AND ')}
+      ORDER BY m."createdAt" DESC, m."id" DESC
+      LIMIT ${f.take}`);
+    return rows.map((r) => r.id);
   }
 
   /**

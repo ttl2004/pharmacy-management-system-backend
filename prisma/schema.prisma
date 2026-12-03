@@ -995,6 +995,8 @@ model StockMovement {
 
   @@index([branchId, productId, createdAt])
   @@index([branchId, createdAt, id])
+  /// Sổ kho toàn chuỗi (ADMIN không lọc chi nhánh) gom theo phiếu: đọc bút toán mới nhất theo (createdAt, id).
+  @@index([createdAt, id])
   @@index([refType, refId])
   @@index([batchId, createdAt])
   @@map("stock_movements")

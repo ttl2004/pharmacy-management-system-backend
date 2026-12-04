@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DrugLeafletDraft } from '@prisma/client';
-import { FileStorage } from 'src/common/storage/file-storage';
 import { OcrInvalidStateError, OcrServiceClient } from './ocr-service.client';
 import type { OcrFieldKey } from './ocr-field-mapping';
 import { DrugLeafletDraftRepository } from './repositories/drug-leaflet-draft.repository';
@@ -11,14 +10,12 @@ const MAX_FOLLOW_UP_ATTEMPTS = 10;
 const CRON_BATCH_SIZE = 50;
 /** Số lần tối đa theo chuỗi `superseded_by` khi gửi feedback. */
 const MAX_SUPERSEDED_HOPS = 3;
-/** `extractionId` đi vào tên tệp: chỉ nhận ký tự an toàn cho đường dẫn. */
-const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 type FeedbackPayload = { rating: number; final_fields: Record<OcrFieldKey, string> };
 
 /**
- * Việc sau khi lưu bản nháp (design §5.6), chạy ngoài transaction lưu: sao ảnh HDSD vào kho tệp `leaflets/<drugId>/`
- * (chỉ khi có thuốc MANUAL) và gửi feedback sang OCR. Lỗi tăng `followUpAttempts`, ghi `followUpError`; cron thử lại.
+ * Việc sau khi lưu bản nháp, chạy ngoài transaction lưu: gửi feedback theo field sang OCR. Lỗi tăng `followUpAttempts`,
+ * ghi `followUpError`; cron thử lại.
  */
 @Injectable()
 export class DrugLeafletFollowUpService {
@@ -29,7 +26,6 @@ export class DrugLeafletFollowUpService {
   constructor(
     private readonly drafts: DrugLeafletDraftRepository,
     private readonly ocr: OcrServiceClient,
-    private readonly storage: FileStorage,
   ) {}
 
   /** Mỗi 15 phút làm lại việc còn thiếu cho bản nháp SAVED, tối đa 10 lượt mỗi bản. */
@@ -62,78 +58,40 @@ export class DrugLeafletFollowUpService {
   }
 
   private async processDraft(draft: DrugLeafletDraft): Promise<void> {
-    if (draft.status !== 'SAVED') return;
-    const errors: string[] = [];
-    const done: { imagesCopiedAt?: Date; feedbackSentAt?: Date } = {};
-
-    if (draft.drugId && !draft.imagesCopiedAt) {
-      try {
-        await this.copyImages(draft, draft.drugId);
-        done.imagesCopiedAt = new Date();
-      } catch (error) {
-        errors.push(`Sao ảnh: ${this.describe(error)}`);
-      }
+    if (draft.status !== 'SAVED' || draft.feedbackSentAt) return;
+    try {
+      await this.sendFeedback(draft);
+    } catch (error) {
+      const followUpError = `Feedback: ${error instanceof Error ? error.message : String(error)}`;
+      this.logger.warn(`Việc sau lưu bản nháp ${draft.id} lỗi: ${followUpError}`);
+      await this.drafts.recordFollowUp(draft.id, { followUpError }, true);
+      return;
     }
-    if (!draft.feedbackSentAt) {
-      try {
-        await this.sendFeedback(draft);
-        done.feedbackSentAt = new Date();
-      } catch (error) {
-        errors.push(`Feedback: ${this.describe(error)}`);
-      }
-    }
-    if (!errors.length && !done.imagesCopiedAt && !done.feedbackSentAt) return;
-
-    const followUpError = errors.length ? errors.join('; ') : null;
-    if (followUpError) this.logger.warn(`Việc sau lưu bản nháp ${draft.id} lỗi: ${followUpError}`);
-    await this.drafts.recordFollowUp(draft.id, { ...done, followUpError }, errors.length > 0);
+    await this.drafts.recordFollowUp(draft.id, { feedbackSentAt: new Date(), followUpError: null }, false);
   }
 
   /**
-   * Tải toàn bộ ảnh WebP vào kho tệp rồi thay `leafletImageUrls` của thuốc. Thuốc đã có bản nháp SAVED mới hơn (ghi đè lần
-   * sau) thì bỏ qua để ảnh cũ không đè ảnh mới, vẫn tính là xong.
-   */
-  private async copyImages(draft: DrugLeafletDraft, drugId: string): Promise<void> {
-    if ((await this.drafts.latestSavedIdForDrug(drugId)) !== draft.id) return;
-    if (!SAFE_ID.test(draft.extractionId)) throw new Error(`extractionId không hợp lệ: ${draft.extractionId}`);
-
-    const images = await Promise.all(
-      Array.from({ length: draft.imageCount }, (_, index) => this.ocr.getImage(draft.extractionId, index)),
-    );
-    const urls: string[] = [];
-    for (const [index, image] of images.entries()) {
-      const key = `leaflets/${drugId}/${draft.extractionId}-${index}.webp`;
-      await this.storage.put(key, image.buffer, 'image/webp');
-      urls.push(`/uploads/${key}`);
-    }
-    await this.drafts.setDrugLeafletImages(drugId, urls);
-  }
-
-  /**
-   * Gửi feedback cho extraction hiện hành. OCR trả 409: nếu bản đã bị chạy lại thay thế (`superseded_by`) thì gửi cho
-   * bản mới nhất; nếu bản chưa succeeded thì báo lỗi (tính một lượt thử).
+   * Gửi feedback cho job đã trích field (bản nháp cũ: job đọc ảnh). OCR trả 409: nếu bản đã bị chạy lại thay thế
+   * (`superseded_by`) thì gửi cho bản mới nhất; nếu bản chưa succeeded thì báo lỗi (tính một lượt thử).
    */
   private async sendFeedback(draft: DrugLeafletDraft): Promise<void> {
     const payload = draft.feedbackPayload as unknown as FeedbackPayload | null;
-    if (!payload) throw new Error('Bản nháp thiếu feedbackPayload');
+    const extractionId = draft.fieldExtractionId ?? draft.extractionId;
+    if (!payload || !extractionId) throw new Error('Bản nháp thiếu feedbackPayload hoặc extractionId');
     try {
-      await this.ocr.sendFeedback(draft.extractionId, payload);
+      await this.ocr.sendFeedback(extractionId, payload);
       return;
     } catch (error) {
       if (!(error instanceof OcrInvalidStateError)) throw error;
     }
 
-    let extraction = await this.ocr.getExtraction(draft.extractionId);
+    let extraction = await this.ocr.getExtraction(extractionId);
     for (let hop = 0; extraction.superseded_by && hop < MAX_SUPERSEDED_HOPS; hop++) {
       extraction = await this.ocr.getExtraction(extraction.superseded_by);
     }
-    if (extraction.id === draft.extractionId || extraction.status !== 'succeeded') {
+    if (extraction.id === extractionId || extraction.status !== 'succeeded') {
       throw new Error(`Extraction ${extraction.id} chưa thể nhận feedback (trạng thái ${extraction.status})`);
     }
     await this.ocr.sendFeedback(extraction.id, payload);
-  }
-
-  private describe(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
   }
 }

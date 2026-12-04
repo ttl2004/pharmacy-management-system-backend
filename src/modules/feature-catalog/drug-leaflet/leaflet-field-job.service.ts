@@ -1,0 +1,59 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { DrugLeafletDraft, Prisma } from '@prisma/client';
+import { PrismaService } from 'src/common/databases/prisma.service';
+import { OcrServiceClient } from './ocr-service.client';
+import { DrugLeafletDraftRepository } from './repositories/drug-leaflet-draft.repository';
+import { DrugLeafletVersionRepository } from './repositories/drug-leaflet-version.repository';
+
+/** Job trích field từ text đã duyệt: gửi sang OCR và đồng bộ kết quả về bản duyệt. */
+@Injectable()
+export class LeafletFieldJobService {
+  private readonly logger = new Logger(LeafletFieldJobService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly drafts: DrugLeafletDraftRepository,
+    private readonly versions: DrugLeafletVersionRepository,
+    private readonly ocr: OcrServiceClient,
+  ) {}
+
+  /**
+   * Gửi job cho lần duyệt `versionId`. Lỗi chỉ đánh dấu FAILED để thử lại, bản duyệt vẫn giữ. Bản nháp đã được duyệt
+   * lại trong lúc gửi thì bỏ kết quả này.
+   */
+  async submit(draftId: string, versionId: string, text: string): Promise<void> {
+    let data: Prisma.DrugLeafletDraftUncheckedUpdateManyInput;
+    try {
+      data = { fieldExtractionId: (await this.ocr.createFieldExtraction(text)).id };
+    } catch (error) {
+      this.logger.warn(`Không gửi được job trích field của bản nháp ${draftId}: ${String(error)}`);
+      data = { fieldStatus: 'FAILED', fieldError: 'Chưa gửi được sang dịch vụ trích xuất, hãy thử lại' };
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await this.drafts.lockForSave(tx, draftId);
+      if ((await this.versions.findLatestByDraft(draftId, tx))?.id !== versionId) return;
+      await tx.drugLeafletDraft.updateMany({
+        where: { id: draftId, status: 'APPROVED', fieldStatus: 'PENDING', fieldExtractionId: null },
+        data: { ...data, updatedAt: new Date() },
+      });
+    });
+  }
+
+  /** Bản nháp APPROVED đang đợi field: hỏi OCR và ghi kết quả. Lỗi OCR được ném ra. */
+  async refresh(draft: DrugLeafletDraft, timeoutMs: number): Promise<DrugLeafletDraft> {
+    const { id, status, fieldStatus, fieldExtractionId } = draft;
+    if (status !== 'APPROVED' || fieldStatus !== 'PENDING' || !fieldExtractionId) return draft;
+    const extraction = await this.ocr.getExtraction(fieldExtractionId, timeoutMs);
+    if (extraction.status === 'succeeded' && extraction.result) {
+      await this.versions.completeFields(id, fieldExtractionId, extraction.result as unknown as Prisma.InputJsonValue);
+    } else if (extraction.status === 'failed') {
+      await this.prisma.drugLeafletDraft.updateMany({
+        where: { id, status: 'APPROVED', fieldStatus: 'PENDING', fieldExtractionId },
+        data: { fieldStatus: 'FAILED', fieldError: extraction.error ?? 'Trích field thất bại', updatedAt: new Date() },
+      });
+    } else {
+      return draft;
+    }
+    return (await this.drafts.findById(id)) ?? draft;
+  }
+}

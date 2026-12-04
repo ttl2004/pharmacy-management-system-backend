@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DrugLeafletDraft, DrugLeafletDraftStatus, Prisma } from '@prisma/client';
+import { DrugLeafletDraft, DrugLeafletDraftStatus, DrugLeafletVersion, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorException } from 'src/common/exceptions/error.exception';
@@ -16,6 +16,21 @@ import { DrugLeafletVersionRepository } from './repositories/drug-leaflet-versio
 
 /** Trạng thái được sửa text và duyệt (duyệt lại được khi chưa lưu thuốc). */
 const REVIEWABLE: DrugLeafletDraftStatus[] = ['READY', 'APPROVED'];
+
+/**
+ * Job trích field của lần duyệt trước còn dùng được cho `text`: text giống hệt và job đã xong (`fields` là kết quả để
+ * chép sang bản duyệt mới) hoặc đang chạy (`fields` trống). Còn lại (text khác, job lỗi, chưa có mã job) trả `null`.
+ */
+function reusableFieldJob(
+  draft: DrugLeafletDraft,
+  previous: DrugLeafletVersion | null,
+  text: string,
+): { fields: Prisma.InputJsonValue | null } | null {
+  if (!draft.fieldExtractionId || previous?.approvedText !== text) return null;
+  if (draft.fieldStatus === 'PENDING') return { fields: null };
+  if (draft.fieldStatus !== 'DONE' || previous.extractedFields === null) return null;
+  return { fields: previous.extractedFields as Prisma.InputJsonValue };
+}
 
 /** Đối chiếu bản raw, lưu bản đang sửa và duyệt thành bản chính thức. */
 @Injectable()
@@ -47,15 +62,17 @@ export class LeafletReviewService {
 
   /**
    * Một transaction: khoá bản nháp, kiểm `revision`, thêm bản duyệt chưa gắn thuốc, nháp -> APPROVED. Sau commit mới gửi
-   * job trích field: lỗi ở đó không làm mất bản duyệt.
+   * job trích field: lỗi ở đó không làm mất bản duyệt. Duyệt lại text giống hệt lần trước thì dùng lại job / field cũ,
+   * không gọi LLM thêm.
    */
   async approve(id: string, dto: ApproveLeafletRequest, actor: RequestActor): Promise<DrugLeafletDraftDetail> {
     this.assertText(dto.text);
     const userId = actor.user.userId;
-    const versionId = await this.prisma.$transaction(async (tx) => {
+    const { versionId, reused } = await this.prisma.$transaction(async (tx) => {
       await this.drafts.lockForSave(tx, id);
       const draft = this.assertReviewable(await tx.drugLeafletDraft.findUnique({ where: { id } }), dto.revision);
       const raw = draft.rawText ?? '';
+      const reused = reusableFieldJob(draft, await this.versions.findLatestByDraft(id, tx), dto.text);
       const version = await tx.drugLeafletVersion.create({
         data: {
           draftId: id,
@@ -72,6 +89,8 @@ export class LeafletReviewService {
           errorTags: dto.errorTags ?? [],
           note: dto.note?.trim() || null,
           approvedBy: userId,
+          // Job còn đang chạy thì để trống: `completeFields` sẽ ghi vào lần duyệt mới nhất là bản này.
+          extractedFields: reused?.fields ?? undefined,
         },
       });
       await tx.drugLeafletDraft.update({
@@ -80,9 +99,8 @@ export class LeafletReviewService {
           status: 'APPROVED',
           editedText: dto.text,
           revision: { increment: 1 },
-          fieldStatus: 'PENDING',
-          fieldExtractionId: null,
-          fieldError: null,
+          // Dùng lại thì giữ nguyên trạng thái và mã job: phản hồi gửi OCR lúc lưu thuốc dựa vào mã này.
+          ...(!reused && { fieldStatus: 'PENDING' as const, fieldExtractionId: null, fieldError: null }),
           updatedAt: new Date(),
           updatedBy: userId,
         },
@@ -97,9 +115,9 @@ export class LeafletReviewService {
           after: { draftId: id, rating: dto.rating, errorTags: dto.errorTags ?? [] },
         },
       ]);
-      return version.id;
+      return { versionId: version.id, reused };
     });
-    await this.fieldJobs.submit(id, versionId, dto.text);
+    if (!reused) await this.fieldJobs.submit(id, versionId, dto.text);
     return this.draftService.detail(id);
   }
 

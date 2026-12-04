@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DrugLeafletDraft } from '@prisma/client';
 import { DrugLeafletDraftDetail, toDraftSummary } from './dtos/drug-leaflet-draft.response';
-import { toStoredFiles } from './leaflet-file-store';
 import { OcrResult, toLeafletDraftForm } from './ocr-field-mapping';
 import { DrugLeafletDraftRepository } from './repositories/drug-leaflet-draft.repository';
 import { DrugLeafletVersionRepository } from './repositories/drug-leaflet-version.repository';
@@ -28,7 +27,6 @@ export class LeafletDraftDetailReader {
 
     return {
       ...toDraftSummary(draft, names),
-      files: toStoredFiles(draft.files).map(({ name, contentType }, index) => ({ index, name, contentType })),
       method: draft.method,
       engine: draft.engine,
       rawText: draft.rawText,

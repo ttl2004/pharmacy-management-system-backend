@@ -8,11 +8,18 @@ import {
   LeafletFieldStatus,
   LeafletFileKind,
 } from '@prisma/client';
+import { toStoredFiles } from '../leaflet-file-store';
 import type { LeafletDrugFields, OcrFieldKey } from '../ocr-field-mapping';
 
 export class DrugLeafletDraftCreatorResponse {
   @ApiProperty() id: string;
   @ApiProperty({ description: 'Rỗng nếu không tìm thấy người dùng' }) name: string;
+}
+
+export class LeafletFileResponse {
+  @ApiProperty({ description: 'Dùng với GET .../files/:index' }) index: number;
+  @ApiProperty() name: string;
+  @ApiProperty() contentType: string;
 }
 
 export class DrugLeafletDraftSummary {
@@ -21,14 +28,9 @@ export class DrugLeafletDraftSummary {
   @ApiProperty({ type: String, nullable: true }) error: string | null;
   @ApiProperty({ enum: LeafletFileKind }) fileKind: LeafletFileKind;
   @ApiProperty({ description: '0 với tài liệu PDF/DOCX' }) imageCount: number;
+  @ApiProperty({ type: [LeafletFileResponse] }) files: LeafletFileResponse[];
   @ApiProperty({ description: 'ISO 8601' }) createdAt: string;
   @ApiProperty({ type: DrugLeafletDraftCreatorResponse }) createdBy: DrugLeafletDraftCreatorResponse;
-}
-
-export class LeafletFileResponse {
-  @ApiProperty({ description: 'Dùng với GET .../files/:index' }) index: number;
-  @ApiProperty() name: string;
-  @ApiProperty() contentType: string;
 }
 
 export class LeafletTargetDrugResponse {
@@ -53,7 +55,6 @@ export class DrugLeafletDraftForm {
 }
 
 export class DrugLeafletDraftDetail extends DrugLeafletDraftSummary {
-  @ApiProperty({ type: [LeafletFileResponse] }) files: LeafletFileResponse[];
   @ApiProperty({ enum: LeafletExtractionMethod, nullable: true }) method: LeafletExtractionMethod | null;
   @ApiProperty({ type: String, nullable: true }) engine: string | null;
   @ApiProperty({ type: String, nullable: true, description: 'Bản raw của máy, không đổi' }) rawText: string | null;
@@ -76,6 +77,7 @@ export function toDraftSummary(draft: DrugLeafletDraft, names: Map<string, strin
     error: draft.error,
     fileKind: draft.fileKind,
     imageCount: draft.imageCount,
+    files: toStoredFiles(draft.files).map(({ name, contentType }, index) => ({ index, name, contentType })),
     createdAt: draft.createdAt as unknown as string,
     createdBy: { id: creatorId, name: names.get(creatorId) ?? '' },
   };

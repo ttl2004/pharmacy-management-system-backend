@@ -1,15 +1,5 @@
-import {
-  Controller,
-  Get,
-  Param,
-  ParseIntPipe,
-  ParseUUIDPipe,
-  Post,
-  Req,
-  Res,
-  UseGuards,
-} from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -19,11 +9,13 @@ import { PermissionGuard } from '../../feature-auth/permission/guards/permission
 import { OcrUploadLimitsResponse } from '../../feature-system-setting/dtos/ocr-settings.response';
 import { OcrSettingsService } from '../../feature-system-setting/ocr-settings.service';
 import { DrugLeafletDraftService } from './drug-leaflet-draft.service';
-import { readLeafletImageParts } from './read-leaflet-image-parts';
+import { DrugLeafletDraftDetail } from './dtos/drug-leaflet-draft.response';
+import { readLeafletUploadParts } from './read-leaflet-upload-parts';
+import { sendLeafletFile } from './send-leaflet-file';
 
 /**
- * Bản nháp thuốc từ ảnh tờ HDSD (design §5.4): tải ảnh, OCR, đọc kết quả để điền form thuốc. Lưu bản nháp đi qua
- * `POST /drug` kèm `leafletDraftId` (tạo thuốc MANUAL, không tạo hàng hoá).
+ * Bản nháp tờ HDSD: tải ảnh/PDF/DOCX, xem file gốc và bản raw. Đối chiếu và duyệt ở `LeafletReviewController`; lưu thành
+ * thuốc đi qua `POST /drug` kèm `leafletDraftId`.
  */
 @Controller('drug-leaflet-draft')
 @ApiTags('Drug leaflet draft')
@@ -43,7 +35,7 @@ export class DrugLeafletController {
 
   @RequirePermissions('product:create')
   @Get('upload-limits')
-  @ApiOperation({ description: 'Giới hạn số ảnh tờ HDSD mỗi lần tải và dung lượng mỗi ảnh (MiB).' })
+  @ApiOperation({ description: 'Giới hạn tải tờ HDSD: số ảnh, dung lượng ảnh và tài liệu (MiB), số trang PDF.' })
   @ApiOkResponse({ type: OcrUploadLimitsResponse })
   uploadLimits() {
     return this.ocrSettings.getUploadLimits();
@@ -52,29 +44,33 @@ export class DrugLeafletController {
   @RequirePermissions('product:create')
   @Post()
   @ApiConsumes('multipart/form-data')
+  @ApiQuery({ name: 'targetDrugId', required: false, description: 'Tải tờ HDSD cho một thuốc đã có' })
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['images'],
-      properties: { images: { type: 'array', minItems: 1, items: { type: 'string', format: 'binary' } } },
+      required: ['files'],
+      properties: { files: { type: 'array', minItems: 1, items: { type: 'string', format: 'binary' } } },
     },
   })
   @ApiOperation({
     description:
-      'Tải ảnh tờ HDSD (JPEG/PNG/WebP/HEIC) qua trường `images`. Xem giới hạn hiện tại ở GET /drug-leaflet-draft/upload-limits. ' +
-      'Chuyển sang OCR và tạo bản nháp PROCESSING.',
+      'Tải tờ HDSD qua trường `files`: nhiều ảnh (JPEG/PNG/WebP/HEIC), hoặc 1 PDF, hoặc 1 DOCX. Xem giới hạn ở ' +
+      'GET /drug-leaflet-draft/upload-limits. Tạo bản nháp PROCESSING (FAILED nếu chưa gửi được sang OCR).',
   })
-  async create(@Req() request: FastifyRequest, @CurrentActor() actor: RequestActor) {
-    const limits = await this.ocrSettings.getUploadLimits();
-    const files = await readLeafletImageParts(request, limits);
-    return this.draftService.create(files, actor, limits);
+  async create(
+    @Req() request: FastifyRequest,
+    @CurrentActor() actor: RequestActor,
+    @Query('targetDrugId', new ParseUUIDPipe({ optional: true })) targetDrugId?: string,
+  ) {
+    const upload = await readLeafletUploadParts(request, await this.ocrSettings.getUploadLimits());
+    return this.draftService.create(upload, actor, targetDrugId);
   }
 
   @RequirePermissions('product:read')
   @Get()
   @ApiOperation({
     description:
-      'Bản nháp đang xử lý/sẵn sàng/lỗi, mới nhất trước. Bản PROCESSING được hỏi lại OCR (timeout 3 giây, OCR lỗi thì giữ trạng thái cũ).',
+      'Bản nháp đang xử lý/chờ duyệt/đã duyệt/lỗi, mới nhất trước. Bản PROCESSING được hỏi lại OCR (timeout 3 giây).',
   })
   list() {
     return this.draftService.list();
@@ -82,43 +78,39 @@ export class DrugLeafletController {
 
   @RequirePermissions('product:read')
   @Get(':id')
-  @ApiOperation({ description: 'Chi tiết bản nháp; khi READY có `form` (đã ánh xạ sang form thuốc) và 16 giá trị gốc `raw`.' })
+  @ApiOperation({ description: 'Chi tiết bản nháp: file gốc, bản raw, bản đang sửa, lần duyệt mới nhất, field đã trích.' })
+  @ApiOkResponse({ type: DrugLeafletDraftDetail })
   detail(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.draftService.detail(id);
   }
 
   /**
-   * Trả byte ảnh thô, không bọc envelope: dùng `@Res()` không passthrough nên Nest bỏ qua giá trị trả về
+   * Trả byte file thô, không bọc envelope: dùng `@Res()` không passthrough nên Nest bỏ qua giá trị trả về
    * (kể cả kết quả của `TransformInterceptor`) và chính handler gửi reply.
    */
   @RequirePermissions('product:read')
-  @Get(':id/images/:index')
-  @ApiProduces('image/webp')
-  @ApiOperation({ description: 'Ảnh WebP của bản nháp (proxy từ OCR, FE không cần khoá OCR).' })
-  async image(
+  @Get(':id/files/:index')
+  @ApiOperation({ description: 'File gốc của bản nháp.' })
+  async file(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Param('index', new ParseIntPipe()) index: number,
     @Res() reply: FastifyReply,
   ) {
-    const { buffer, contentType } = await this.draftService.image(id, index);
-    await reply
-      .header('Content-Type', contentType)
-      .header('Cache-Control', 'private, max-age=300')
-      .send(buffer);
+    const { name, content } = await this.draftService.file(id, index);
+    await sendLeafletFile(reply, content, name);
   }
 
   @RequirePermissions('product:create')
   @Post(':id/retry')
-  @ApiOperation({ description: 'Chạy lại OCR cho bản nháp FAILED, về PROCESSING.' })
+  @ApiOperation({ description: 'Gửi lại file gốc cho bản nháp FAILED, về PROCESSING.' })
   retry(@Param('id', new ParseUUIDPipe()) id: string, @CurrentActor() actor: RequestActor) {
     return this.draftService.retry(id, actor);
   }
 
   @RequirePermissions('product:create')
   @Post(':id/discard')
-  @ApiOperation({ description: 'Bỏ bản nháp (không xoá bên OCR).' })
+  @ApiOperation({ description: 'Bỏ bản nháp (không xoá bản đã duyệt).' })
   discard(@Param('id', new ParseUUIDPipe()) id: string, @CurrentActor() actor: RequestActor) {
     return this.draftService.discard(id, actor);
   }
-
 }

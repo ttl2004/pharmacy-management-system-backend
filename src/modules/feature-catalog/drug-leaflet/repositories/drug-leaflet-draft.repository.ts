@@ -3,7 +3,7 @@ import { DrugLeafletDraft, DrugLeafletDraftStatus, Prisma } from '@prisma/client
 import { PrismaService } from 'src/common/databases/prisma.service';
 
 /** Bản nháp còn mở: chưa lưu, chưa bỏ. */
-export const OPEN_DRAFT_STATUSES: DrugLeafletDraftStatus[] = ['PROCESSING', 'READY', 'FAILED'];
+export const OPEN_DRAFT_STATUSES: DrugLeafletDraftStatus[] = ['PROCESSING', 'READY', 'APPROVED', 'FAILED'];
 
 /**
  * Truy cập bảng `drug_leaflet_drafts`. Không kế thừa `PrismaBaseRepository` vì bảng này không có cột `isDeleted`
@@ -19,6 +19,14 @@ export class DrugLeafletDraftRepository {
 
   findById(id: string): Promise<DrugLeafletDraft | null> {
     return this.prisma.drugLeafletDraft.findUnique({ where: { id } });
+  }
+
+  /** Thuốc đích của bản nháp tải từ một thuốc đã có. */
+  findTargetDrug(id: string) {
+    return this.prisma.drug.findFirst({
+      where: { id, isDeleted: false },
+      select: { id: true, name: true, registrationNumber: true, source: true },
+    });
   }
 
   /** Bản nháp còn mở, mới nhất trước. */
@@ -62,38 +70,19 @@ export class DrugLeafletDraftRepository {
     return tx.drugLeafletDraft.update({ where: { id }, data: { ...data, status: 'SAVED', updatedAt: new Date() } });
   }
 
-  /** Bản nháp đã lưu còn việc sau lưu chưa xong (sao ảnh khi có thuốc MANUAL, gửi feedback), chưa hết lượt thử. */
+  /** Bản nháp đã lưu chưa gửi được feedback, chưa hết lượt thử. */
   findFollowUpPending(maxAttempts: number, limit: number): Promise<DrugLeafletDraft[]> {
     return this.prisma.drugLeafletDraft.findMany({
-      where: {
-        status: 'SAVED',
-        followUpAttempts: { lt: maxAttempts },
-        OR: [{ drugId: { not: null }, imagesCopiedAt: null }, { feedbackSentAt: null }],
-      },
+      where: { status: 'SAVED', followUpAttempts: { lt: maxAttempts }, feedbackSentAt: null },
       orderBy: { savedAt: 'asc' },
       take: limit,
     });
   }
 
-  /** Bản nháp SAVED mới nhất gắn thuốc này: chỉ bản đó được đặt ảnh HDSD cho thuốc (ghi đè sau thắng). */
-  async latestSavedIdForDrug(drugId: string): Promise<string | null> {
-    const row = await this.prisma.drugLeafletDraft.findFirst({
-      where: { drugId, status: 'SAVED' },
-      orderBy: [{ savedAt: 'desc' }, { id: 'desc' }],
-      select: { id: true },
-    });
-    return row?.id ?? null;
-  }
-
-  /** Thay toàn bộ ảnh tờ HDSD của thuốc (ảnh cũ trên đĩa không xoá). */
-  async setDrugLeafletImages(drugId: string, urls: string[]): Promise<void> {
-    await this.prisma.drug.update({ where: { id: drugId }, data: { leafletImageUrls: urls } });
-  }
-
   /** Ghi kết quả một lượt việc sau lưu; `failed` thì tăng `followUpAttempts`. */
   async recordFollowUp(
     id: string,
-    data: { imagesCopiedAt?: Date; feedbackSentAt?: Date; followUpError: string | null },
+    data: { feedbackSentAt?: Date; followUpError: string | null },
     failed: boolean,
   ): Promise<void> {
     await this.prisma.drugLeafletDraft.update({

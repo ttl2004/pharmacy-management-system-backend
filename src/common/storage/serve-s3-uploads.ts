@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { FastifyInstance } from 'fastify';
-import { S3FileStorage, StoredFile } from './s3-file-storage';
+import type { StoredFile } from './file-storage';
+import { S3FileStorage } from './s3-file-storage';
 
 /** Chỉ hai loại tệp do app ghi; mọi key khác (kể cả chứa `..`) không được đọc từ bucket. */
 const SERVABLE_KEY = /^(products\/[0-9a-f-]{36}\.(png|jpg|webp|gif)|leaflets\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.webp)$/;

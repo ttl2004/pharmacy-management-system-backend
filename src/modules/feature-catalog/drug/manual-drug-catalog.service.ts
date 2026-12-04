@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Drug, DrugSource, Prisma } from '@prisma/client';
 import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -7,12 +7,10 @@ import { ErrorCode } from 'src/common/types/error-code';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import { CatalogTransactions } from '../catalog-transactions';
-import { DrugLeafletFollowUpService } from '../drug-leaflet/drug-leaflet-follow-up.service';
 import type { ManualDrugInput } from '../drug-leaflet/dtos/manual-drug.request';
+import { LeafletAttachService } from '../drug-leaflet/leaflet-attach.service';
 import { ManualDrugWriter, toLeafletFields } from '../drug-leaflet/manual-drug.writer';
-import { toFinalFields } from '../drug-leaflet/ocr-field-mapping';
 import { RegistrationDuplicateChecker } from '../drug-leaflet/registration-duplicate.checker';
-import { DrugLeafletDraftRepository } from '../drug-leaflet/repositories/drug-leaflet-draft.repository';
 import { DrugService } from './drug.service';
 import { CreateManualDrugRequest } from './dtos/create-manual-drug.request';
 
@@ -22,28 +20,25 @@ import { CreateManualDrugRequest } from './dtos/create-manual-drug.request';
  */
 @Injectable()
 export class ManualDrugCatalogService {
-  private readonly logger = new Logger(ManualDrugCatalogService.name);
-
   constructor(
     private readonly transactions: CatalogTransactions,
     private readonly drugWriter: ManualDrugWriter,
     private readonly duplicates: RegistrationDuplicateChecker,
-    private readonly drafts: DrugLeafletDraftRepository,
-    private readonly followUp: DrugLeafletFollowUpService,
+    private readonly leaflets: LeafletAttachService,
     private readonly drugService: DrugService,
     private readonly audit: AuditLogService,
   ) {}
 
   /**
    * Một transaction: khoá bản nháp (nếu có) -> khoá + kiểm trùng số đăng ký -> tạo thuốc mới hoặc ghi đè thuốc MANUAL
-   * trùng (chỉ khi gửi `resolution` OVERWRITE_MANUAL) -> đánh dấu bản nháp SAVED. Trùng thuốc DQG luôn bị từ chối (1616).
+   * trùng (chỉ khi gửi `resolution` OVERWRITE_MANUAL) -> gắn tờ HDSD đã duyệt thành version, nháp SAVED. Trùng thuốc DQG
+   * luôn bị từ chối (1616); muốn giữ tờ HDSD thì gắn qua `POST /drug-leaflet-draft/:id/attach`.
    */
   async create(dto: CreateManualDrugRequest, actor: RequestActor): Promise<Drug> {
-    const { leafletDraftId, rating, resolution, ...input } = dto;
-    const callerId = actor.user.userId;
+    const { leafletDraftId, resolution, ...input } = dto;
 
     const drugId = await this.transactions.write([], async (tx) => {
-      if (leafletDraftId) await this.assertDraftSavable(tx, leafletDraftId);
+      if (leafletDraftId) await this.leaflets.assertAttachable(tx, leafletDraftId);
 
       await this.duplicates.lock(tx, input.registrationNumber);
       const found = await this.duplicates.find(tx, input.registrationNumber);
@@ -55,25 +50,12 @@ export class ManualDrugCatalogService {
           : await this.drugWriter.create(tx, input, actor);
 
       if (leafletDraftId) {
-        const feedbackPayload = { rating, final_fields: toFinalFields(toLeafletFields(input)) };
-        await this.drafts.markSaved(tx, leafletDraftId, {
-          productId: null,
-          drugId: drug.id,
-          savedAt: new Date(),
-          savedBy: callerId,
-          updatedBy: callerId,
-          feedbackPayload: feedbackPayload as Prisma.InputJsonValue,
-        });
+        await this.leaflets.attachInTx(tx, { draftId: leafletDraftId, drugId: drug.id, final: toLeafletFields(input), actor });
       }
       return drug.id;
     });
 
-    // Sau commit, ngoài transaction: sao ảnh HDSD + gửi feedback chạy nền; lỗi chỉ ghi log, cron 15 phút thử lại.
-    if (leafletDraftId) {
-      void this.followUp.run(leafletDraftId).catch((error: unknown) => {
-        this.logger.warn(`Việc sau lưu bản nháp ${leafletDraftId} lỗi, cron sẽ thử lại: ${String(error)}`);
-      });
-    }
+    if (leafletDraftId) this.leaflets.runFollowUp(leafletDraftId);
     return this.drugService.getDetail(drugId);
   }
 
@@ -124,20 +106,5 @@ export class ManualDrugCatalogService {
       throw new ErrorException({ code: ErrorCode.DRUG_NOT_MANUAL, message: dqgMessage });
     }
     return drug;
-  }
-
-  /** Khoá dòng bản nháp trước mọi việc ghi: lần lưu thứ hai chờ ở đây rồi thấy SAVED (1614). */
-  private async assertDraftSavable(tx: Prisma.TransactionClient, draftId: string): Promise<void> {
-    const draft = await this.drafts.lockForSave(tx, draftId);
-    if (!draft) throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Bản nháp không tồn tại' });
-    if (draft.status === 'SAVED' || draft.status === 'DISCARDED') {
-      throw new ErrorException({ code: ErrorCode.DRUG_LEAFLET_DRAFT_CLOSED, message: 'Bản nháp đã được lưu hoặc đã bỏ' });
-    }
-    if (draft.status !== 'READY') {
-      throw new ErrorException({
-        code: ErrorCode.DRUG_LEAFLET_DRAFT_NOT_READY,
-        message: 'Bản nháp chưa đọc xong hoặc đọc lỗi, chưa lưu được',
-      });
-    }
   }
 }

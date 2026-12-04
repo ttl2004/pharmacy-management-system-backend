@@ -1,5 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { DosageForm, DrugLeafletDraft, DrugLeafletDraftStatus } from '@prisma/client';
+import {
+  DosageForm,
+  DrugLeafletDraft,
+  DrugLeafletDraftStatus,
+  DrugSource,
+  LeafletExtractionMethod,
+  LeafletFieldStatus,
+  LeafletFileKind,
+} from '@prisma/client';
 import type { LeafletDrugFields, OcrFieldKey } from '../ocr-field-mapping';
 
 export class DrugLeafletDraftCreatorResponse {
@@ -11,12 +19,33 @@ export class DrugLeafletDraftSummary {
   @ApiProperty() id: string;
   @ApiProperty({ enum: DrugLeafletDraftStatus }) status: DrugLeafletDraftStatus;
   @ApiProperty({ type: String, nullable: true }) error: string | null;
-  @ApiProperty() imageCount: number;
+  @ApiProperty({ enum: LeafletFileKind }) fileKind: LeafletFileKind;
+  @ApiProperty({ description: '0 với tài liệu PDF/DOCX' }) imageCount: number;
   @ApiProperty({ description: 'ISO 8601' }) createdAt: string;
   @ApiProperty({ type: DrugLeafletDraftCreatorResponse }) createdBy: DrugLeafletDraftCreatorResponse;
 }
 
-/** Bản nháp đã ánh xạ sang form (design §5.5) kèm 16 giá trị gốc của OCR. */
+export class LeafletFileResponse {
+  @ApiProperty({ description: 'Dùng với GET .../files/:index' }) index: number;
+  @ApiProperty() name: string;
+  @ApiProperty() contentType: string;
+}
+
+export class LeafletTargetDrugResponse {
+  @ApiProperty() id: string;
+  @ApiProperty() name: string;
+  @ApiProperty({ type: String, nullable: true }) registrationNumber: string | null;
+  @ApiProperty({ enum: DrugSource }) source: DrugSource;
+}
+
+export class LeafletApprovalResponse {
+  @ApiProperty() versionId: string;
+  @ApiProperty({ description: 'ISO 8601' }) approvedAt: string;
+  @ApiProperty({ type: DrugLeafletDraftCreatorResponse }) approvedBy: DrugLeafletDraftCreatorResponse;
+  @ApiProperty({ minimum: 1, maximum: 5 }) rating: number;
+}
+
+/** Field đã ánh xạ sang form thuốc kèm 16 giá trị gốc của OCR. */
 export class DrugLeafletDraftForm {
   @ApiProperty({ type: 'object', additionalProperties: true }) drug: LeafletDrugFields;
   @ApiProperty({ enum: DosageForm, nullable: true }) dosageForm: DosageForm | null;
@@ -24,7 +53,17 @@ export class DrugLeafletDraftForm {
 }
 
 export class DrugLeafletDraftDetail extends DrugLeafletDraftSummary {
-  @ApiPropertyOptional({ type: DrugLeafletDraftForm, nullable: true, description: 'Chỉ có khi status = READY' })
+  @ApiProperty({ type: [LeafletFileResponse] }) files: LeafletFileResponse[];
+  @ApiProperty({ enum: LeafletExtractionMethod, nullable: true }) method: LeafletExtractionMethod | null;
+  @ApiProperty({ type: String, nullable: true }) engine: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Bản raw của máy, không đổi' }) rawText: string | null;
+  @ApiProperty({ type: String, nullable: true, description: 'Bản đang sửa' }) editedText: string | null;
+  @ApiProperty({ description: 'Gửi kèm khi lưu text hoặc duyệt' }) revision: number;
+  @ApiProperty({ type: LeafletTargetDrugResponse, nullable: true }) targetDrug: LeafletTargetDrugResponse | null;
+  @ApiProperty({ type: LeafletApprovalResponse, nullable: true }) latestApproval: LeafletApprovalResponse | null;
+  @ApiProperty({ enum: LeafletFieldStatus, nullable: true }) fieldStatus: LeafletFieldStatus | null;
+  @ApiProperty({ type: String, nullable: true }) fieldError: string | null;
+  @ApiPropertyOptional({ type: DrugLeafletDraftForm, nullable: true, description: 'Chỉ khi APPROVED và fieldStatus = DONE' })
   form: DrugLeafletDraftForm | null;
 }
 
@@ -35,6 +74,7 @@ export function toDraftSummary(draft: DrugLeafletDraft, names: Map<string, strin
     id: draft.id,
     status: draft.status,
     error: draft.error,
+    fileKind: draft.fileKind,
     imageCount: draft.imageCount,
     createdAt: draft.createdAt as unknown as string,
     createdBy: { id: creatorId, name: names.get(creatorId) ?? '' },

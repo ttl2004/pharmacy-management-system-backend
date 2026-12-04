@@ -1,6 +1,6 @@
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import type { Readable } from 'node:stream';
-import { FileStorage } from './file-storage';
+import { FileStorage, StoredFile } from './file-storage';
 
 export interface S3FileStorageOptions {
   endpoint: string;
@@ -8,12 +8,6 @@ export interface S3FileStorageOptions {
   secretKey: string;
   bucket: string;
   region: string;
-}
-
-export interface StoredFile {
-  stream: Readable;
-  contentType: string;
-  contentLength?: number;
 }
 
 /** Kho S3/MinIO (path-style). Lỗi kho được ném ra ngoài, không âm thầm ghi xuống đĩa. */

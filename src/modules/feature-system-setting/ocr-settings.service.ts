@@ -11,6 +11,7 @@ import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.reques
 import {
   OCR_SETTING_AUDIT_ENTITY_ID, OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX,
   OCR_UPLOAD_IMAGE_MB_MAX, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
+  OCR_UPLOAD_DOCUMENT_MB_MAX, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_PDF_PAGES_MAX,
 } from './ocr-setting-fields';
 import {
   diffOcrUpdate,
@@ -41,7 +42,15 @@ export class OcrSettingsService {
 
   async getUploadLimits(): Promise<OcrUploadLimitsResponse> {
     const rows = await this.prisma.systemSetting.findMany({
-      where: { group: OCR_SETTING_GROUP, key: { in: [OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY] } },
+      where: {
+        group: OCR_SETTING_GROUP,
+        key: {
+          in: [
+            OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
+            OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_PDF_PAGES_KEY,
+          ],
+        },
+      },
       select: { key: true, value: true },
     });
     const values = new Map(rows.map(({ key, value }) => [key, value]));
@@ -58,6 +67,8 @@ export class OcrSettingsService {
     return {
       maxImages: readLimit(OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_FILE_COUNT_MAX),
       maxImageMb: readLimit(OCR_UPLOAD_MAX_IMAGE_MB_KEY, OCR_UPLOAD_IMAGE_MB_MAX),
+      maxDocumentMb: readLimit(OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_DOCUMENT_MB_MAX),
+      maxPdfPages: readLimit(OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_PDF_PAGES_MAX),
     };
   }
 

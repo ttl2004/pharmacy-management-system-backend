@@ -1,65 +1,66 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { DrugLeafletDraft, DrugLeafletDraftStatus } from '@prisma/client';
+import { Injectable } from '@nestjs/common';
+import { DrugLeafletDraft, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
-import type { OcrUploadLimitsResponse } from '../../feature-system-setting/dtos/ocr-settings.response';
-import { BYTES_PER_MIB } from '../../feature-system-setting/ocr-setting-fields';
-import {
-  DrugLeafletDraftDetail,
-  DrugLeafletDraftSummary,
-  toDraftSummary,
-} from './dtos/drug-leaflet-draft.response';
-import { OcrExtraction, OcrInvalidStateError, OcrServiceClient } from './ocr-service.client';
-import { toLeafletDraftForm } from './ocr-field-mapping';
+import { DrugLeafletDraftDetail, DrugLeafletDraftSummary, toDraftSummary } from './dtos/drug-leaflet-draft.response';
+import { LeafletDraftDetailReader } from './leaflet-draft-detail.reader';
+import { fileAt, LeafletFileStore, toStoredFiles } from './leaflet-file-store';
+import { LeafletOcrSyncService } from './leaflet-ocr-sync.service';
+import { OcrInvalidStateError, OcrServiceClient } from './ocr-service.client';
+import type { LeafletUpload } from './read-leaflet-upload-parts';
 import { DrugLeafletDraftRepository, OPEN_DRAFT_STATUSES } from './repositories/drug-leaflet-draft.repository';
 
 /** Timeout hỏi OCR khi làm mới trạng thái ở danh sách: ngắn để OCR chậm/tắt không treo request. */
 const LIST_REFRESH_TIMEOUT_MS = 3_000;
 const DETAIL_REFRESH_TIMEOUT_MS = 5_000;
-/** Số lần tối đa theo chuỗi `superseded_by` (OCR chạy lại nhiều lần). */
-const MAX_SUPERSEDED_HOPS = 3;
-
-export type LeafletImageFile = { buffer: Buffer; filename: string; mimetype: string };
 
 @Injectable()
 export class DrugLeafletDraftService {
-  private readonly logger = new Logger(DrugLeafletDraftService.name);
-
   constructor(
     private readonly repository: DrugLeafletDraftRepository,
     private readonly ocr: OcrServiceClient,
+    private readonly files: LeafletFileStore,
+    private readonly sync: LeafletOcrSyncService,
+    private readonly reader: LeafletDraftDetailReader,
   ) {}
 
-  /** Gửi ảnh sang OCR rồi tạo bản nháp PROCESSING. Số ảnh được kiểm trước khi gọi OCR. */
-  async create(files: LeafletImageFile[], actor: RequestActor, limits: OcrUploadLimitsResponse): Promise<DrugLeafletDraftSummary> {
-    if (files.length < 1 || files.length > limits.maxImages) {
-      throw new ErrorException({
-        code: ErrorCode.DRUG_LEAFLET_IMAGE_REJECTED,
-        message: `Cần tải từ 1 đến ${limits.maxImages} ảnh`,
-      });
+  /**
+   * Gửi file sang OCR, giữ file gốc và tạo bản nháp PROCESSING. OCR từ chối file thì báo lỗi, không lưu gì;
+   * OCR không gọi được thì vẫn giữ file và tạo bản nháp FAILED để thử lại.
+   */
+  async create(upload: LeafletUpload, actor: RequestActor, targetDrugId?: string): Promise<DrugLeafletDraftSummary> {
+    if (targetDrugId && !(await this.repository.findTargetDrug(targetDrugId))) {
+      throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Thuốc không tồn tại' });
     }
-    if (files.some(({ buffer }) => buffer.length > limits.maxImageMb * BYTES_PER_MIB)) {
-      throw new ErrorException({ code: ErrorCode.DRUG_LEAFLET_IMAGE_REJECTED, message: `Mỗi ảnh tối đa ${limits.maxImageMb} MiB` });
+    const id = randomUUID();
+    let extractionId: string | null = null;
+    let error: string | null = null;
+    try {
+      ({ id: extractionId } = await this.ocr.createTextExtraction(upload.files, upload.kind));
+    } catch (failure) {
+      if (!(failure instanceof ErrorException) || failure.errorCode !== ErrorCode.OCR_SERVICE_UNAVAILABLE) throw failure;
+      error = 'Chưa gửi được file sang dịch vụ đọc, hãy thử lại';
     }
-    const { id: extractionId } = await this.ocr.createExtraction(files);
     const draft = await this.repository.create({
+      id,
       extractionId,
-      status: 'PROCESSING',
-      imageCount: files.length,
+      status: extractionId ? 'PROCESSING' : 'FAILED',
+      error,
+      fileKind: upload.kind,
+      files: await this.files.save(id, upload.files),
+      imageCount: upload.kind === 'IMAGES' ? upload.files.length : 0,
+      targetDrugId: targetDrugId ?? null,
       createdBy: actor.user.userId,
     });
-    return toDraftSummary(draft, await this.repository.userNames([actor.user.userId]));
+    return this.summaryOf(draft);
   }
 
   /** Danh sách bản nháp còn mở; bản PROCESSING được hỏi lại OCR song song, lỗi OCR giữ trạng thái cũ. */
   async list(): Promise<DrugLeafletDraftSummary[]> {
     const drafts = await this.repository.listOpen();
-    const refreshed = await Promise.all(
-      drafts.map((draft) =>
-        draft.status === 'PROCESSING' ? this.refreshQuietly(draft, LIST_REFRESH_TIMEOUT_MS) : draft,
-      ),
-    );
+    const refreshed = await Promise.all(drafts.map((draft) => this.sync.refreshQuietly(draft, LIST_REFRESH_TIMEOUT_MS)));
     // Sau làm mới có thể đã sang SAVED/DISCARDED (race hiếm): chỉ trả bản còn mở.
     const open = refreshed.filter((draft) => OPEN_DRAFT_STATUSES.includes(draft.status));
     const ids = [...new Set(open.map((draft) => draft.createdBy).filter((id): id is string => !!id))];
@@ -69,55 +70,36 @@ export class DrugLeafletDraftService {
 
   async detail(id: string): Promise<DrugLeafletDraftDetail> {
     let draft = this.assertOpen(await this.findOrThrow(id));
-    let extraction: OcrExtraction | null = null;
-    if (draft.status === 'PROCESSING') {
-      ({ draft, extraction } = await this.syncWithOcr(draft, DETAIL_REFRESH_TIMEOUT_MS, false));
-    } else if (draft.status === 'READY') {
-      extraction = await this.ocr.getExtraction(draft.extractionId, DETAIL_REFRESH_TIMEOUT_MS);
-    }
-    const names = await this.repository.userNames(draft.createdBy ? [draft.createdBy] : []);
-    const form =
-      draft.status === 'READY' && extraction?.result ? toLeafletDraftForm(extraction.result) : null;
-    return { ...toDraftSummary(draft, names), form };
+    draft = await this.sync.refreshQuietly(draft, DETAIL_REFRESH_TIMEOUT_MS);
+    draft = await this.sync.backfillLegacy(draft, DETAIL_REFRESH_TIMEOUT_MS);
+    return this.reader.read(this.assertOpen(draft));
   }
 
-  /** Ảnh WebP của bản nháp (qua OCR). Chỉ bản nháp còn mở. */
-  async image(id: string, index: number) {
+  /** File gốc của bản nháp còn mở. */
+  async file(id: string, index: number) {
     const draft = this.assertOpen(await this.findOrThrow(id));
-    return this.ocr.getImage(draft.extractionId, index);
+    const file = fileAt(draft.files, index);
+    return { name: file.name, content: await this.files.read(file) };
   }
 
-  /** Chạy lại toàn bộ OCR cho bản nháp FAILED. */
+  /** Gửi lại file gốc cho bản nháp FAILED thành job mới. */
   async retry(id: string, actor: RequestActor): Promise<DrugLeafletDraftSummary> {
     const draft = this.assertOpen(await this.findOrThrow(id));
     if (draft.status !== 'FAILED') {
-      throw new ErrorException({
-        code: ErrorCode.DRUG_LEAFLET_DRAFT_NOT_READY,
-        message: 'Chỉ thử lại được bản nháp bị lỗi',
-      });
+      throw new ErrorException({ code: ErrorCode.DRUG_LEAFLET_DRAFT_NOT_READY, message: 'Chỉ thử lại được bản nháp bị lỗi' });
     }
-    let extractionId: string;
-    try {
-      ({ id: extractionId } = await this.ocr.rerun(draft.extractionId));
-    } catch (error) {
-      if (error instanceof OcrInvalidStateError) {
-        throw new ErrorException({
-          code: ErrorCode.DRUG_LEAFLET_DRAFT_NOT_READY,
-          message: 'Bản nháp đã được chạy lại hoặc chưa thể chạy lại, hãy tải lại danh sách',
-        });
-      }
-      throw error;
-    }
+    const extractionId = await this.resubmit(draft);
     const updated = await this.repository.updateIfStatus(id, ['FAILED'], {
       extractionId,
       status: 'PROCESSING',
       error: null,
+      pages: Prisma.DbNull,
       updatedBy: actor.user.userId,
     });
     return this.summaryOf(this.assertOpen(updated ?? (await this.findOrThrow(id))));
   }
 
-  /** Bỏ bản nháp (không xoá bên OCR). */
+  /** Bỏ bản nháp (không xoá bên OCR, bản đã duyệt vẫn giữ). */
   async discard(id: string, actor: RequestActor): Promise<DrugLeafletDraftSummary> {
     this.assertOpen(await this.findOrThrow(id));
     const updated = await this.repository.updateIfStatus(id, OPEN_DRAFT_STATUSES, {
@@ -131,58 +113,22 @@ export class DrugLeafletDraftService {
     return this.summaryOf(updated);
   }
 
-  /**
-   * Đồng bộ trạng thái bản nháp với OCR: queued|running -> PROCESSING, succeeded -> READY, failed -> FAILED + error.
-   * Theo `superseded_by` nếu OCR đã chạy lại. Lỗi OCR được ném ra (nơi gọi quyết định nuốt hay không).
-   */
-  async refreshStatus(draft: DrugLeafletDraft, timeoutMs: number): Promise<DrugLeafletDraft> {
-    return (await this.syncWithOcr(draft, timeoutMs, true)).draft;
-  }
-
-  private async refreshQuietly(draft: DrugLeafletDraft, timeoutMs: number): Promise<DrugLeafletDraft> {
+  private async resubmit(draft: DrugLeafletDraft): Promise<string> {
+    const stored = toStoredFiles(draft.files);
+    if (stored.length) {
+      const uploads = await Promise.all(stored.map((file) => this.files.readUpload(file)));
+      return (await this.ocr.createTextExtraction(uploads, draft.fileKind)).id;
+    }
+    // Bản nháp cũ chưa giữ file: nhờ OCR chạy lại job cũ.
     try {
-      return await this.refreshStatus(draft, timeoutMs);
+      return (await this.ocr.rerun(draft.extractionId ?? '')).id;
     } catch (error) {
-      this.logger.warn(`Không làm mới được bản nháp ${draft.id}, giữ trạng thái cũ: ${String(error)}`);
-      return draft;
+      if (!(error instanceof OcrInvalidStateError)) throw error;
+      throw new ErrorException({
+        code: ErrorCode.DRUG_LEAFLET_DRAFT_NOT_READY,
+        message: 'Bản nháp đã được chạy lại hoặc chưa thể chạy lại, hãy tải lại danh sách',
+      });
     }
-  }
-
-  /**
-   * `strict = false` thì lỗi OCR được nuốt (trả bản nháp cũ, extraction null); mặc định ném lỗi.
-   */
-  private async syncWithOcr(
-    draft: DrugLeafletDraft,
-    timeoutMs: number,
-    strict: boolean,
-  ): Promise<{ draft: DrugLeafletDraft; extraction: OcrExtraction | null }> {
-    let extractionId = draft.extractionId;
-    let extraction: OcrExtraction;
-    try {
-      extraction = await this.ocr.getExtraction(extractionId, timeoutMs);
-      for (let hop = 0; extraction.superseded_by && hop < MAX_SUPERSEDED_HOPS; hop++) {
-        extractionId = extraction.superseded_by;
-        extraction = await this.ocr.getExtraction(extractionId, timeoutMs);
-      }
-    } catch (error) {
-      if (strict) throw error;
-      return { draft, extraction: null };
-    }
-
-    const status = this.statusOf(extraction);
-    const error = status === 'FAILED' ? (extraction.error ?? 'Đọc ảnh thất bại') : null;
-    if (status === draft.status && extractionId === draft.extractionId && error === draft.error) {
-      return { draft, extraction };
-    }
-    // Chỉ ghi khi bản nháp vẫn PROCESSING: không ghi đè bản vừa được lưu/bỏ ở request khác.
-    const updated = await this.repository.updateIfStatus(draft.id, ['PROCESSING'], { extractionId, status, error });
-    return { draft: updated ?? (await this.findOrThrow(draft.id)), extraction };
-  }
-
-  private statusOf(extraction: OcrExtraction): DrugLeafletDraftStatus {
-    if (extraction.status === 'succeeded') return 'READY';
-    if (extraction.status === 'failed') return 'FAILED';
-    return 'PROCESSING';
   }
 
   private async summaryOf(draft: DrugLeafletDraft): Promise<DrugLeafletDraftSummary> {
@@ -201,9 +147,6 @@ export class DrugLeafletDraftService {
   }
 
   private closedError(): ErrorException {
-    return new ErrorException({
-      code: ErrorCode.DRUG_LEAFLET_DRAFT_CLOSED,
-      message: 'Bản nháp đã được lưu hoặc đã bỏ',
-    });
+    return new ErrorException({ code: ErrorCode.DRUG_LEAFLET_DRAFT_CLOSED, message: 'Bản nháp đã được lưu hoặc đã bỏ' });
   }
 }

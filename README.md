@@ -123,8 +123,9 @@ src/
 
 ### Kho ảnh (S3/MinIO)
 
-- Ảnh sản phẩm và ảnh tờ HDSD phục vụ ở `/uploads/...`. Không có `S3_ENDPOINT` thì đọc, ghi trên đĩa; có thì đọc, ghi qua bucket. URL lưu trong DB giống nhau ở cả hai chế độ.
-- Kho lỗi thì tải ảnh lên báo lỗi, không ghi xuống đĩa; việc sao ảnh HDSD được cron thử lại.
+- Ảnh sản phẩm và ảnh tờ HDSD cũ phục vụ ở `/uploads/...`. Không có `S3_ENDPOINT` thì đọc, ghi trên đĩa; có thì đọc, ghi qua bucket. URL lưu trong DB giống nhau ở cả hai chế độ.
+- Kho lỗi thì tải ảnh lên báo lỗi, không ghi xuống đĩa.
+- Tờ HDSD mới: nhân viên đối chiếu và duyệt bản nháp (`/drug-leaflet-draft`), BE lưu thành version gắn với thuốc (`/drug-leaflet-version`) gồm file gốc, text máy đọc, text đã duyệt và đánh giá. File gốc đọc qua API có phân quyền, không qua `/uploads`.
 - Vừa bật kho thì chạy `npm run storage:upload` để đưa ảnh cũ trong `uploads/` lên bucket (chạy lại được, không xoá file gốc). Ảnh chưa đưa lên sẽ báo 404.
 
 > **Không commit file `.env`** — đã được liệt kê trong `.gitignore`.

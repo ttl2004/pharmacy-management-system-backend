@@ -54,8 +54,8 @@ export class DrugController {
   @Post()
   @ApiOperation({
     description:
-      'Thêm thuốc MANUAL vào danh mục (không tạo hàng hoá). Có `leafletDraftId` (+ `rating`) thì bản nháp ảnh tờ HDSD ' +
-      'chuyển SAVED trong cùng transaction. Trùng số đăng ký thuốc DQG: 1616 (từ chối); trùng thuốc MANUAL: 1617, gửi ' +
+      'Thêm thuốc MANUAL vào danh mục (không tạo hàng hoá). Có `leafletDraftId` thì tờ HDSD đã duyệt thành version của ' +
+      'thuốc và bản nháp chuyển SAVED trong cùng transaction. Trùng số đăng ký thuốc DQG: 1616 (từ chối); trùng thuốc MANUAL: 1617, gửi ' +
       'lại với `resolution` OVERWRITE_MANUAL để ghi đè. Trả chi tiết thuốc.',
   })
   create(@Body() dto: CreateManualDrugRequest, @CurrentActor() actor: RequestActor) {

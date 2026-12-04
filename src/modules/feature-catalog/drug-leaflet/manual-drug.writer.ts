@@ -40,8 +40,8 @@ function toDrugData(input: ManualDrugInput): WritableData {
   return data as WritableData;
 }
 
-/** 17 trường tờ HDSD đã chuẩn hoá, dùng dựng `final_fields` gửi feedback OCR. */
-export function toLeafletFields(input: ManualDrugInput): LeafletDrugFields {
+/** 17 trường tờ HDSD đã chuẩn hoá (từ form hoặc từ một dòng `Drug`), dùng so độ lệch và dựng `final_fields`. */
+export function toLeafletFields(input: Partial<LeafletDrugFields>): LeafletDrugFields {
   const pick = (value: string | null | undefined) => blankToNull(value);
   return {
     registrationNumber: pick(input.registrationNumber),

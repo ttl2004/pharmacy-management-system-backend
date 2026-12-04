@@ -51,6 +51,12 @@ export class OcrUploadSettingsResponse {
 
   @ApiProperty({ type: Number, nullable: true, example: 5, description: 'Dung lượng mỗi ảnh (MiB)' })
   maxImageMb: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 20, description: 'Dung lượng tài liệu PDF/DOCX (MiB)' })
+  maxDocumentMb: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 30, description: 'Số trang PDF tối đa' })
+  maxPdfPages: number | null;
 }
 
 export class OcrUploadLimitsResponse {
@@ -59,6 +65,12 @@ export class OcrUploadLimitsResponse {
 
   @ApiProperty({ type: Number, minimum: 1, example: 5, description: 'Dung lượng mỗi ảnh (MiB)' })
   maxImageMb: number;
+
+  @ApiProperty({ type: Number, minimum: 1, example: 20, description: 'Dung lượng tài liệu PDF/DOCX (MiB)' })
+  maxDocumentMb: number;
+
+  @ApiProperty({ type: Number, minimum: 1, example: 30, description: 'Số trang PDF tối đa' })
+  maxPdfPages: number;
 }
 
 export class OcrFeedbackSettingsResponse {

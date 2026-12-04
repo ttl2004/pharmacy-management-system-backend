@@ -26,6 +26,18 @@ export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
     metadata: { description: 'Dung lượng tối đa mỗi ảnh tờ HDSD', unit: 'MiB' },
   },
   {
+    key: 'ocr.upload.max_document_mb',
+    value: 20,
+    type: 'integer',
+    metadata: { description: 'Dung lượng tối đa tài liệu HDSD (PDF/DOCX)', unit: 'MiB' },
+  },
+  {
+    key: 'ocr.upload.max_pdf_pages',
+    value: 30,
+    type: 'integer',
+    metadata: { description: 'Số trang tối đa của một PDF tờ HDSD' },
+  },
+  {
     key: 'ocr.engine',
     value: 'vision',
     type: 'string',

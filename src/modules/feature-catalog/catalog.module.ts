@@ -26,6 +26,16 @@ import { DrugConflictRepository } from './drug-conflict/repositories/drug-confli
 import { DrugLeafletDraftService } from './drug-leaflet/drug-leaflet-draft.service';
 import { DrugLeafletFollowUpService } from './drug-leaflet/drug-leaflet-follow-up.service';
 import { DrugLeafletController } from './drug-leaflet/drug-leaflet.controller';
+import { LeafletDraftDetailReader } from './drug-leaflet/leaflet-draft-detail.reader';
+import { LeafletAttachService } from './drug-leaflet/leaflet-attach.service';
+import { LeafletFieldJobService } from './drug-leaflet/leaflet-field-job.service';
+import { LeafletVersionController } from './drug-leaflet/leaflet-version.controller';
+import { LeafletVersionService } from './drug-leaflet/leaflet-version.service';
+import { LeafletFileStore } from './drug-leaflet/leaflet-file-store';
+import { LeafletReviewController } from './drug-leaflet/leaflet-review.controller';
+import { LeafletReviewService } from './drug-leaflet/leaflet-review.service';
+import { LeafletOcrSyncService } from './drug-leaflet/leaflet-ocr-sync.service';
+import { DrugLeafletVersionRepository } from './drug-leaflet/repositories/drug-leaflet-version.repository';
 import { ManualDrugWriter } from './drug-leaflet/manual-drug.writer';
 import { OcrServiceClient } from './drug-leaflet/ocr-service.client';
 import { RegistrationDuplicateChecker } from './drug-leaflet/registration-duplicate.checker';
@@ -75,6 +85,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     DrugConflictController,
     DrugController,
     DrugLeafletController,
+    LeafletReviewController,
+    LeafletVersionController,
   ],
   providers: [
     CatalogTransactions,
@@ -110,6 +122,14 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     DqgMappingService,
     OcrServiceClient,
     DrugLeafletDraftRepository,
+    DrugLeafletVersionRepository,
+    LeafletFileStore,
+    LeafletFieldJobService,
+    LeafletOcrSyncService,
+    LeafletDraftDetailReader,
+    LeafletReviewService,
+    LeafletAttachService,
+    LeafletVersionService,
     DrugLeafletDraftService,
     RegistrationDuplicateChecker,
     ManualDrugWriter,

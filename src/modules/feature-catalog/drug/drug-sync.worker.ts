@@ -7,7 +7,14 @@ import { lockAdvisoryKeys } from 'src/common/databases/advisory-lock';
 import { PrismaService } from 'src/common/databases/prisma.service';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
-import { actorIdOfRun, ApplyContext, auditActorOfRun, DrugSyncApplyService } from './drug-sync-apply.service';
+import {
+  actorIdOfRun,
+  ApplyContext,
+  auditActorOfRun,
+  BatchStats,
+  DrugSyncApplyService,
+  settleBatch,
+} from './drug-sync-apply.service';
 import { DrugSyncRunService, OPEN_STATUSES, RUNNING_STATUSES } from './drug-sync-run.service';
 import { CsdlDuocHttpError } from 'src/providers/csdl-duoc/csdl-duoc-http.client';
 import {
@@ -18,7 +25,7 @@ import {
 } from 'src/providers/csdl-duoc/csdl-duoc-catalog.client';
 import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
 import { betterDuplicate, CODE_MAX_LENGTH, hashSourceDrug, mapSourceDrug, StagedDrug } from './drug-sync.mapper';
-import { RunInterruptedError, STALE_HEARTBEAT_MINUTES, WarningSink } from './drug-sync.shared';
+import { MAX_WARNINGS, RunInterruptedError, STALE_HEARTBEAT_MINUTES, WarningSink } from './drug-sync.shared';
 import { NationalCatalogSyncService, NationalLookups, NationalSyncOutcome } from './national-catalog-sync.service';
 
 const TZ = 'Asia/Ho_Chi_Minh';
@@ -140,10 +147,29 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     return this.prisma.drugSyncRun.findUnique({ where: { id: rows[0].id } });
   }
 
+  /** Cảnh báo đã lưu của run (tiếp tục sau tạm dừng): lấy từ bảng đầy đủ, run quá cũ chưa backfill thì từ cột Json. */
+  private async loadWarningLines(run: DrugSyncRun): Promise<string[]> {
+    const rows = await this.prisma.drugSyncRunWarning.findMany({
+      where: { runId: run.id },
+      orderBy: { id: 'asc' },
+      take: MAX_WARNINGS,
+      select: { message: true },
+    });
+    if (rows.length) return rows.map((r) => r.message);
+    return Array.isArray(run.warnings) ? run.warnings.map(String) : [];
+  }
+
+  /** Ghi cảnh báo còn chờ; lỗi chỉ ghi log (cảnh báo còn trong bộ nhớ, lần flush sau thử lại). */
+  private async flushQuietly(warnings: WarningSink, runId: string): Promise<void> {
+    await warnings
+      .flush(this.prisma, runId)
+      .catch((e: unknown) => this.logger.warn(`Không ghi được cảnh báo của run ${runId}: ${(e as Error).message}`));
+  }
+
   private async execute(initial: DrugSyncRun): Promise<void> {
     const runId = initial.id;
     this.logger.log(`Bắt đầu run đồng bộ ${initial.kind} ${runId}`);
-    const warnings = new WarningSink(Array.isArray(initial.warnings) ? initial.warnings.map(String) : []);
+    const warnings = new WarningSink(await this.loadWarningLines(initial), initial.warningCount);
     // Làm mới heartbeat đều đặn cả khi một bước dài (danh mục phụ, giai đoạn cuối) không chạm run.
     // Giữ promise lần heartbeat gần nhất để đợi nó xong trước khi ghi `heartbeatAt = NULL` (tránh ghi đè muộn).
     let lastBeat: Promise<unknown> = Promise.resolve();
@@ -250,6 +276,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
   ): Promise<void> {
     const current = await this.prisma.drugSyncRun.findUnique({ where: { id: runId }, select: { status: true } });
     // Lưu lại các cảnh báo đã gom tới thời điểm dừng/tạm dừng.
+    await this.flushQuietly(warnings, runId);
     await this.prisma.drugSyncRun
       .updateMany({ where: { id: runId }, data: { warnings: warnings.toArray() } })
       .catch(() => undefined);
@@ -356,6 +383,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     } catch (error) {
       if (error instanceof RunInterruptedError) throw error;
       const message = error instanceof Error ? error.message : String(error);
+      await this.flushQuietly(warnings, child.id);
       await this.prisma.drugSyncRun
         .updateMany({
           where: { id: child.id, status: { in: OPEN_STATUSES } },
@@ -438,6 +466,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     await Promise.all(Array.from({ length: Math.min(concurrency, pages.length) }, loop));
     if (failure !== null) throw failure as Error;
 
+    await warnings.flush(this.prisma, run.id);
     await this.prisma.drugSyncRun.updateMany({ where: { id: run.id }, data: { warnings: warnings.toArray() } });
     // Không limit: phải nhận đủ số thuốc nguồn báo (staging thật + id trùng bị lọc), và `total` không đổi giữa lúc tải.
     if (!run.limit) {
@@ -516,8 +545,10 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       }
     }
 
+    let committed: { warnings: string[]; unknownUnits: string[] } = { warnings: [], unknownUnits: [] };
     await this.prisma.$transaction(
       async (tx) => {
+        committed = { warnings: [], unknownUnits: [] };
         await lockAdvisoryKeys(tx, [`drug-sync-stage:${run.id}`]);
         const codes = [...rows.keys()];
         const existing = codes.length
@@ -546,14 +577,22 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
         // Ghi ngay các thuốc mới nhận của trang vào `drugs`, `drug_field_conflicts`, `drug_sync_run_items`.
         const freshRows = fresh.map((r) => ({ code: r.code, payload: r.payload as Prisma.JsonValue, hash: r.hash }));
         const stats = await this.apply.applyStagedRows(tx, ctx, freshRows, lookups.unitCodes, unknownUnits);
+        let replacedStats: BatchStats | null = null;
         // Bản trùng id từ trang sau thắng bản cũ: cập nhật lại `drugs` nhưng không cộng trùng vào tổng số liệu/items.
         if (replaced.length) {
-          await this.apply.applyStagedRows(tx, ctx, replaced, lookups.unitCodes, unknownUnits, { recordItems: false });
+          replacedStats = await this.apply.applyStagedRows(tx, ctx, replaced, lookups.unitCodes, unknownUnits, {
+            recordItems: false,
+          });
         }
 
         // Trang đã có trong cột (ghi lại sau lỗi/tải trùng) thì không đẩy thêm và không cộng pagesDone.
         const stored = await tx.drugSyncRun.findUnique({ where: { id: run.id }, select: { donePages: true } });
         const already = stored?.donePages.includes(page) ?? false;
+        // Cảnh báo của trang ghi cùng transaction với trang; trang đã ghi trước đó thì không ghi lại (tránh trùng).
+        const batches = already ? [] : [stats, ...(replacedStats ? [replacedStats] : [])];
+        const messages = already ? [] : [...pageWarnings, ...batches.flatMap((b) => b.warnings)];
+        await warnings.writeInTx(tx, run.id, messages);
+        committed = { warnings: messages, unknownUnits: batches.flatMap((b) => b.unknownUnits) };
         const { count: updated } = await tx.drugSyncRun.updateMany({
           where: { id: run.id, status: 'FETCHING' },
           data: {
@@ -572,7 +611,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       },
       { timeout: 60_000 },
     );
-    for (const message of pageWarnings) warnings.add(message);
+    settleBatch(ctx, unknownUnits, committed);
   }
 
   /** Run phải còn FETCHING/APPLYING; đã bị huỷ (hoặc kết thúc) thì dừng. */
@@ -584,6 +623,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
   private async markFailed(runId: string, error: unknown, warnings: WarningSink): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     this.logger.error(`Run đồng bộ ${runId} thất bại: ${message}`, error instanceof Error ? error.stack : undefined);
+    await this.flushQuietly(warnings, runId);
     // Giữ bảng tạm để xem/resume thủ công; chỉ đổi trạng thái khi run còn chạy (không đè CANCELLED).
     const result = await this.prisma.drugSyncRun
       .updateMany({

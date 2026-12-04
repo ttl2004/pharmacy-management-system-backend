@@ -6,14 +6,17 @@ export type BaseUnitCodeProblem = 'MISSING' | 'NOT_IN_PACKAGING';
 
 /**
  * Luật R08 của CSDL Dược: đơn vị cơ bản của hàng gắn thuốc DQG phải có mã quốc gia, và mã đó phải thuộc quy cách đóng gói
- * (`drug_packagings`) của thuốc. Thuốc chưa có packagings thì chỉ bắt buộc có mã.
+ * (`drug_packagings`) của thuốc. Thuốc chưa có packagings (nguồn CSDL thiếu dữ liệu) thì KHÔNG chặn, kể cả đơn vị chưa có
+ * mã: CSDL Dược kiểm `unit_id` theo packagings của từng thuốc nên rỗng thì mã nào cũng bị từ chối; dòng của thuốc đó bị
+ * bỏ khỏi phiếu với lý do `NO_PACKAGING` (người dùng được cảnh báo ở form hàng hoá), lần đồng bộ sau có packagings thì tự gửi được.
  */
 export function baseUnitCodeProblem(
   code: string | null | undefined,
   packagingCodes: readonly string[],
 ): BaseUnitCodeProblem | null {
+  if (packagingCodes.length === 0) return null;
   if (!code) return 'MISSING';
-  if (packagingCodes.length > 0 && !packagingCodes.includes(code)) return 'NOT_IN_PACKAGING';
+  if (!packagingCodes.includes(code)) return 'NOT_IN_PACKAGING';
   return null;
 }
 

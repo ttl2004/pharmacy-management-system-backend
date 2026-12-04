@@ -179,3 +179,32 @@ describe('DrugSyncRunService.create() kiểm tra kết nối lúc bắt đầu',
     expect(accounts.assertChainReachable).not.toHaveBeenCalled();
   });
 });
+
+describe('DrugSyncRunService.warnings()', () => {
+  it('trả từ bảng cảnh báo, phân trang, lọc search', async () => {
+    const at = new Date();
+    const prisma = {
+      drugSyncRun: { findUnique: jest.fn().mockResolvedValue({ id: 'r1' }) },
+      drugSyncRunWarning: {
+        findMany: jest.fn().mockResolvedValue([{ id: 5n, message: 'A', createdAt: at }]),
+        count: jest.fn().mockResolvedValue(450),
+      },
+    };
+    const svc = new DrugSyncRunService(prisma as never, {} as never, {} as never, {} as never);
+    const res = await svc.warnings('r1', { page: 2, limit: 100, search: ' a ' });
+    expect(res).toEqual({
+      hits: [{ id: '5', message: 'A', createdAt: at }],
+      total: 450,
+      page: 2,
+      totalPages: 5,
+      limit: 100,
+    });
+    expect(prisma.drugSyncRunWarning.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 100,
+        take: 100,
+        where: { runId: 'r1', message: { contains: 'a', mode: 'insensitive' } },
+      }),
+    );
+  });
+});

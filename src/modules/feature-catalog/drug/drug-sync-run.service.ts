@@ -9,7 +9,12 @@ import { DqgRuntimeSettingsService } from 'src/providers/csdl-duoc/dqg-runtime-s
 import { DRUG_FIELD_LABELS } from '../drug-conflict/drug-conflict.constants';
 import { DrugSyncApplyService } from './drug-sync-apply.service';
 import { STALE_HEARTBEAT_MINUTES } from './drug-sync.shared';
-import { CreateDrugSyncRequest, DrugSyncRunItemsQuery, DrugSyncRunsQuery } from './dtos/drug-sync.request';
+import {
+  CreateDrugSyncRequest,
+  DrugSyncRunItemsQuery,
+  DrugSyncRunsQuery,
+  DrugSyncRunWarningsQuery,
+} from './dtos/drug-sync.request';
 
 /** Run đang chạy: chặn duyệt xung đột. */
 export const RUNNING_STATUSES: DrugSyncStatus[] = ['QUEUED', 'FETCHING', 'APPLYING'];
@@ -284,6 +289,8 @@ export class DrugSyncRunService {
           code: row.code,
           changedFields: row.changedFields,
           changedFieldLabels: row.changedFields.map((f) => DRUG_FIELD_LABELS[f] ?? f),
+          // `{ [field]: { from, to } }`; null với đợt cũ (trước khi lưu giá trị cũ -> mới) hoặc dòng không đổi.
+          changes: row.changes,
           conflictCount: row.conflictCount,
           drug: row.entity === 'DRUG' ? row.drug : null,
           unit:
@@ -306,6 +313,32 @@ export class DrugSyncRunService {
       counts,
       unitMappingCounts,
       unitMappingTracked,
+    };
+  }
+
+  /** Cảnh báo đầy đủ của một đợt (bảng `drug_sync_run_warnings`, đợt cũ đã backfill từ cột Json), theo thứ tự phát sinh. */
+  async warnings(id: string, query: DrugSyncRunWarningsQuery) {
+    await this.findOrThrow(id);
+    const { page, limit } = query;
+    const search = query.search?.trim();
+    const where: Prisma.DrugSyncRunWarningWhereInput = { runId: id };
+    if (search) where.message = { contains: search, mode: 'insensitive' };
+
+    const [rows, total] = await Promise.all([
+      this.prisma.drugSyncRunWarning.findMany({
+        where,
+        orderBy: { id: 'asc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.drugSyncRunWarning.count({ where }),
+    ]);
+    return {
+      hits: rows.map((r) => ({ id: r.id.toString(), message: r.message, createdAt: r.createdAt })),
+      total,
+      page,
+      totalPages: Math.ceil(total / limit),
+      limit,
     };
   }
 

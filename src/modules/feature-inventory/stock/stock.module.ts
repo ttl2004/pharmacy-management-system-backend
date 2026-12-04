@@ -11,6 +11,8 @@ import { StockController } from './stock.controller';
 import { StockOpeningController } from './stock-opening.controller';
 import { StockOpeningService } from './stock-opening.service';
 import { StockQueryService } from './stock-query.service';
+import { StockLedgerDocumentsRepository } from './ledger/stock-ledger-documents.repository';
+import { StockLedgerDocumentsService } from './ledger/stock-ledger-documents.service';
 
 @Module({
   imports: [PermissionModule, AuthzModule, InventoryCoreModule],
@@ -18,6 +20,8 @@ import { StockQueryService } from './stock-query.service';
   providers: [
     StockQueryService,
     StockQueryRepository,
+    StockLedgerDocumentsService,
+    StockLedgerDocumentsRepository,
     StockOpeningService,
     BranchProductListService,
     BranchProductListRepository,

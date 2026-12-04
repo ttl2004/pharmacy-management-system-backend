@@ -1,4 +1,5 @@
-import { DrugSyncApplyService, decide } from './drug-sync-apply.service';
+import { DrugSyncApplyService, buildChanges, decide } from './drug-sync-apply.service';
+import { RunInterruptedError, WarningSink } from './drug-sync.shared';
 
 const baseLocal = {
   id: 'drug-1',
@@ -94,5 +95,88 @@ describe('DrugSyncApplyService.snapshotConflicts()', () => {
       where: { id: 'run-1' },
       data: { conflictsNew: 1, conflictsCarried: 1, conflictsAutoClosed: 1 },
     });
+  });
+});
+
+describe('buildChanges()', () => {
+  it('ghi giá trị cũ (trong máy) -> mới (nguồn) đầy đủ, kể cả chuỗi dài', () => {
+    const longStrength = 'x'.repeat(500);
+    const source = { ...baseSource, strength: longStrength };
+    const decision = decide(baseLocal, { ...baseSource }, source);
+    expect(buildChanges(baseLocal, decision)).toEqual({ strength: { from: '500mg', to: longStrength } });
+  });
+
+  it('cột có conflict (máy giữ giá trị nhập tay) đánh dấu conflict: true', () => {
+    const local = { ...baseLocal, strength: 'tự nhập' };
+    const decision = decide(local, { ...baseSource }, { ...baseSource, strength: '650mg' });
+    expect(buildChanges(local, decision)).toEqual({ strength: { from: 'tự nhập', to: '650mg', conflict: true } });
+  });
+
+  it('bỏ cột from === to (nguồn đổi nhưng máy đã bằng nguồn)', () => {
+    const local = { ...baseLocal, strength: '650mg' };
+    const decision = decide(local, { ...baseSource }, { ...baseSource, strength: '650mg' });
+    expect(decision.changed).toEqual(['strength']);
+    expect(buildChanges(local, decision)).toEqual({});
+  });
+});
+
+describe('applyUnrecorded(): lô rollback không để lại cảnh báo', () => {
+  it('RunInterruptedError (updateMany count 0) → bộ gom cảnh báo và unknownUnits không đổi', async () => {
+    const tx = { drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) } };
+    const prisma = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ code: 'A', payload: {}, hash: 'h' }])
+        .mockResolvedValue([]),
+      $transaction: jest.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    };
+    const service = new DrugSyncApplyService(prisma as never, {} as never, {} as never, {} as never);
+    jest.spyOn(service, 'applyStagedRows').mockResolvedValue({
+      inserted: 1,
+      updated: 0,
+      unchanged: 0,
+      promoted: 0,
+      conflicts: 0,
+      items: [],
+      warnings: ['cảnh báo lô'],
+      unknownUnits: ['U1'],
+    });
+    const sink = new WarningSink();
+    const writeInTx = jest.spyOn(sink, 'writeInTx').mockResolvedValue(undefined);
+    const unknownUnits = new Set<string>();
+    const ctx = { run: { id: 'r1', applyCursor: null }, warnings: sink } as never;
+    await expect(service.applyUnrecorded(ctx, new Set(), unknownUnits)).rejects.toBeInstanceOf(RunInterruptedError);
+    expect(writeInTx).toHaveBeenCalledWith(tx, 'r1', ['cảnh báo lô']);
+    expect(sink.toArray()).toEqual([]);
+    expect(unknownUnits.size).toBe(0);
+  });
+
+  it('lô commit thì cảnh báo + unknownUnits được nhập đúng một lần (resume không ghi trùng)', async () => {
+    const tx = { drugSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) } };
+    const prisma = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ code: 'A', payload: {}, hash: 'h' }])
+        .mockResolvedValue([]),
+      $transaction: jest.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    };
+    const service = new DrugSyncApplyService(prisma as never, {} as never, {} as never, {} as never);
+    jest.spyOn(service, 'applyStagedRows').mockResolvedValue({
+      inserted: 1,
+      updated: 0,
+      unchanged: 0,
+      promoted: 0,
+      conflicts: 0,
+      items: [],
+      warnings: ['cảnh báo lô'],
+      unknownUnits: ['U1'],
+    });
+    const sink = new WarningSink();
+    jest.spyOn(sink, 'writeInTx').mockResolvedValue(undefined);
+    const unknownUnits = new Set<string>();
+    const ctx = { run: { id: 'r1', applyCursor: null }, warnings: sink } as never;
+    await service.applyUnrecorded(ctx, new Set(), unknownUnits);
+    expect(sink.toArray()).toEqual(['cảnh báo lô']);
+    expect([...unknownUnits]).toEqual(['U1']);
   });
 });

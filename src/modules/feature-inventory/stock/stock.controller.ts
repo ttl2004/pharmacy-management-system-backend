@@ -15,6 +15,9 @@ import {
   StockProductQuery,
 } from './dtos/stock.query';
 import { StockQueryService } from './stock-query.service';
+import { StockLedgerDocumentsService } from './ledger/stock-ledger-documents.service';
+import { StockLedgerDocumentDetailQuery, StockLedgerDocumentsQuery } from './dtos/stock-ledger-documents.query';
+import { LedgerDocumentDetail, LedgerDocumentPage } from './dtos/stock-ledger-documents.response';
 import { BranchProductListService } from './branch-product-list.service';
 import { BranchProductSearchService } from './branch-product-search.service';
 import {
@@ -37,6 +40,7 @@ export class StockController {
     private readonly stockQueryService: StockQueryService,
     private readonly branchProductList: BranchProductListService,
     private readonly branchProductSearch: BranchProductSearchService,
+    private readonly ledgerDocuments: StockLedgerDocumentsService,
   ) {}
 
   @Get('branch-products')
@@ -134,6 +138,64 @@ export class StockController {
   })
   movements(@Query() query: StockMovementQuery, @CurrentActor() actor: RequestActor) {
     return this.stockQueryService.listMovements(query, actor);
+  }
+
+  @Get('movements/documents')
+  @ApiOperation({
+    summary: 'Sổ kho gom theo phiếu (mỗi phiếu một dòng, "Xem thêm" bằng cursor)',
+    description: [
+      'Mỗi dòng = một nhóm `(chi nhánh, loại chứng từ, mã chứng từ, loại hiển thị)`: bán và khách trả cùng mã đơn là 2 dòng.',
+      'Mới nhất trước theo (thời điểm nhóm = bút toán sớm nhất, khoá nhóm). Phân trang con trỏ: gửi lại nguyên văn `nextCursor`;',
+      '`limit` mặc định 20, tối đa 50; không đếm tổng.',
+      '',
+      '**Loại hiển thị** `type`: IMPORT, SALE, TRANSFER_OUT, TRANSFER_IN, STOCK_TAKE (Kiểm kho), INTERNAL_USE (Xuất dùng nội bộ),',
+      'DISPOSE, RETURN_IN, RETURN_OUT. Bộ lọc `type` nhận thêm `ADJUST` (cũ) = STOCK_TAKE + INTERNAL_USE.',
+      '',
+      '**Kiểm kho khớp hoàn toàn** (không có bút toán) vẫn hiện như một nhóm STOCK_TAKE với `totalQuantity` 0 tại lúc xác nhận phiếu',
+      '(dòng ảo, không ghi vào `stock_movements`); tôn trọng mọi bộ lọc.',
+      '',
+      '`totalValue` = Σ SL × giá vốn; null khi BẤT KỲ bút toán nào của nhóm thiếu giá vốn (không cộng thiếu), nhóm kiểm kho khớp hoàn toàn,',
+      'hoặc người xem không được thấy giá vốn (như `GET /stock/movements`).',
+      '',
+      '**Phạm vi lọc**: khi có lọc ngày/`productId`, `at` và số liệu nhóm (số hàng, tổng SL, giá trị) chỉ tính phần bút toán trong phạm vi lọc;',
+      '`GET .../detail` luôn trả toàn bộ nhóm. Lọc `productId` + kiểm kho: phiếu kiểm có dòng khớp của hàng đó vẫn hiện (dòng ảo).',
+      '',
+      '`dqg` = trạng thái liên thông hiện tại, gộp các lượt gửi của phiếu: ERROR > SENDING > PENDING > SENT; OUT_OF_SCOPE khi mọi lượt bị bỏ;',
+      'BEFORE_CONNECTION = nhóm phát sinh trước lúc chi nhánh kết nối; DISCONNECTED = chi nhánh đã ngắt kết nối và lượt chưa xong sẽ không gửi;',
+      'PENDING cũng áp cho phiếu mới chưa có lượt gửi (bộ quét chờ ~1 phút); null khi chi nhánh chưa từng kết nối.',
+      'Lọc theo một hàng để xem thẻ kho từng dòng → dùng `GET /stock/movements`.',
+    ].join('\n'),
+  })
+  @ApiOkResponse({ type: LedgerDocumentPage })
+  @ApiResponse({ status: 400, description: '1002 tham số / cursor không hợp lệ' })
+  movementDocuments(@Query() query: StockLedgerDocumentsQuery, @CurrentActor() actor: RequestActor) {
+    return this.ledgerDocuments.list(query, actor);
+  }
+
+  @Get('movements/documents/detail')
+  @ApiOperation({
+    summary: 'Chi tiết một phiếu trong sổ kho',
+    description: [
+      'Các dòng của nhóm: hàng, lô, SL có dấu, tồn lô sau, giá vốn (theo quyền), và `dqgLine` = dòng có được gửi CSDL Dược không',
+      '(null khi chi nhánh chưa kết nối). Lý do `dqgLine.reason`: NOT_DRUG, NOT_DQG, NO_LOT, CODE_TOO_LONG, NO_PACKAGING,',
+      'MISSING_UNIT_CODE, UNIT_NOT_IN_PACKAGING (7 lý do của bộ dựng phiếu) + BEFORE_CONNECTION, NET_ZERO.',
+      '',
+      'Phiếu kiểm kho (`group=STOCK_TAKE`) liệt kê ĐỦ mọi dòng phiếu: dòng lệch từ bút toán, dòng khớp từ dòng phiếu',
+      '(`quantity` 0, `balanceAfter` = tồn hệ thống); mọi dòng có `systemQuantity`/`actualQuantity`.',
+      '`dqgLine.basis`: SENT = theo phiếu ĐÃ GỬI có payload (dòng có trong payload hay không); SKIPPED = lượt gửi bị bỏ qua (phiếu không có dòng hợp lệ để gửi); CURRENT = tính theo dữ liệu hiện tại (chưa gửi).',
+      'Chi nhánh đã ngắt kết nối: dòng chưa có phiếu đã gửi → `dqgLine` null. Số lượng ròng gửi CSDL Dược tính theo slot của bộ dựng phiếu',
+      '(vd chuyển kho huỷ gộp bút toán đi + hoàn của chi nhánh gửi).',
+      'Mỗi dòng có `isReversal` = bút toán đảo do huỷ chứng từ; `document.cancelled/cancelledAt` = trạng thái huỷ của chứng từ gốc.',
+      'Chi nhánh ngoài phạm vi → 1506; không có nhóm → 1600.',
+    ].join('\n'),
+  })
+  @ApiOkResponse({ type: LedgerDocumentDetail })
+  @ApiResponse({
+    status: 400,
+    description: '1600 không có nhóm sổ kho này (lỗi nghiệp vụ trả HTTP 400, mã trong body)',
+  })
+  movementDocumentDetail(@Query() query: StockLedgerDocumentDetailQuery, @CurrentActor() actor: RequestActor) {
+    return this.ledgerDocuments.detail(query, actor);
   }
 
   @Get('reports/low-stock')

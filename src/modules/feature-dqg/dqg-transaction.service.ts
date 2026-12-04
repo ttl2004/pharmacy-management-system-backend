@@ -50,7 +50,7 @@ export interface DqgDocLink {
   date: string;
 }
 
-const SCREEN_OF_ADJUSTMENT: Record<AdjustmentType, DqgDocScreen> = {
+export const SCREEN_OF_ADJUSTMENT: Record<AdjustmentType, DqgDocScreen> = {
   STOCK_TAKE: 'stock_count',
   DISPOSE: 'disposal',
   RETURN_TO_SUPPLIER: 'purchase_return',

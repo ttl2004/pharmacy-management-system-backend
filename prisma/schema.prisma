@@ -469,7 +469,7 @@ model Drug {
   registrationNumber    String?      @db.VarChar(50)
   registeredAt          DateTime?    @db.Date
   registrationExpiresAt DateTime?    @db.Date
-  strength              String?      @db.VarChar(100)
+  strength              String?      @db.Text
   ingredients           String?      @db.Text
   manufacturerName      String?      @db.Text
   countryOfOrigin       String?      @db.VarChar(100)
@@ -995,6 +995,10 @@ model StockMovement {
 
   @@index([branchId, productId, createdAt])
   @@index([branchId, createdAt, id])
+  /// Sổ kho toàn chuỗi (ADMIN không lọc chi nhánh) gom theo phiếu: đọc bút toán mới nhất theo (createdAt, id).
+  @@index([createdAt, id])
+  /// Sổ kho lọc theo loại bút toán (loại hiếm): đọc ngược theo thời gian trong một loại.
+  @@index([type, createdAt, id])
   @@index([refType, refId])
   @@index([batchId, createdAt])
   @@map("stock_movements")
@@ -1956,7 +1960,10 @@ model DrugSyncRun {
   deactivated Int            @default(0)
   /// Số `id` thuốc trùng bị lọc.
   duplicates  Int            @default(0)
+  /// 200 cảnh báo đầu (tương thích màn cũ); đầy đủ nằm ở `DrugSyncRunWarning`.
   warnings    Json           @default("[]")
+  /// Tổng số cảnh báo của run (đợt cũ = số phần tử trong `warnings`).
+  warningCount Int           @default(0)
   error       String?        @db.Text
   startedAt   DateTime?      @db.Timestamptz(3)
   finishedAt  DateTime?      @db.Timestamptz(3)
@@ -1988,6 +1995,7 @@ model DrugSyncRun {
   conflictRecords   DrugFieldConflict[]
   runItems          DrugSyncRunItem[]
   conflictSnapshots DrugSyncRunConflict[]
+  warningRows       DrugSyncRunWarning[]
 
   @@index([status])
   @@index([createdAt])
@@ -2006,6 +2014,8 @@ model DrugSyncRunItem {
   drugId        String?            @db.Uuid
   /// Cột nguồn đổi (chỉ UPDATED/PROMOTED).
   changedFields String[]           @default([])
+  /// Giá trị cũ (trong máy trước khi áp) -> mới (nguồn) theo từng cột đổi: `{ [field]: { from, to } }`. Null = item cũ hoặc không đổi.
+  changes       Json?
   conflictCount Int                @default(0)
   /// Chỉ item UNIT: tự ghép theo tên / tự tạo đơn vị nội bộ ở đợt này. Null = không nạp hoặc dữ liệu trước khi có cột.
   unitMapping   DrugSyncUnitMapping?
@@ -2018,6 +2028,19 @@ model DrugSyncRunItem {
   @@index([runId, id])
   @@index([runId, code])
   @@map("drug_sync_run_items")
+}
+
+/// Toàn bộ cảnh báo của một đợt đồng bộ thuốc (không giới hạn số dòng như cột `warnings`).
+model DrugSyncRunWarning {
+  id        BigInt   @id @default(autoincrement())
+  runId     String   @db.Uuid
+  message   String   @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  run DrugSyncRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, id])
+  @@map("drug_sync_run_warnings")
 }
 
 /// Danh sách xung đột chốt của một đợt đồng bộ thuốc (dọn cùng danh sách chi tiết, trừ đợt mới nhất).

@@ -39,7 +39,7 @@ export class ReconcileRunsController {
   @RequirePermissions('report:reconcile')
   @Get('reconcile-runs/:id')
   @ApiOperation({ summary: 'Chi tiết một lần đối soát, đủ `mismatches` (tối đa 100 phần tử)' })
-  @ApiResponse({ status: 404, description: '1600 không tìm thấy' })
+  @ApiResponse({ status: 400, description: '1600 không tìm thấy (lỗi nghiệp vụ trả HTTP 400)' })
   detail(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.runs.detail(id);
   }

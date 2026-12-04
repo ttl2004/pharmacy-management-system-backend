@@ -444,8 +444,42 @@ enum DrugLeafletDraftStatus {
   PROCESSING
   READY
   FAILED
+  APPROVED
   SAVED
   DISCARDED
+}
+
+/// Loại file gốc của một lần tải tờ HDSD.
+enum LeafletFileKind {
+  IMAGES
+  PDF
+  DOCX
+}
+
+/// Cách lấy text từ file gốc.
+enum LeafletExtractionMethod {
+  IMAGE_OCR
+  PDF_TEXT
+  PDF_OCR
+  PDF_MIXED
+  DOCX_TEXT
+}
+
+/// Trạng thái trích field từ text đã duyệt.
+enum LeafletFieldStatus {
+  PENDING
+  DONE
+  FAILED
+}
+
+/// Nhãn lỗi người duyệt gắn cho bản trích text.
+enum LeafletErrorTag {
+  MISSING_DIACRITICS
+  WRONG_NUMBERS
+  WRONG_READING_ORDER
+  MISSING_CONTENT
+  EXTRA_CONTENT
+  OTHER
 }
 
 /// Danh mục thuốc dùng chung. Thuốc `DQG` là bản sao CSDL Dược quốc gia - chỉ ghi bằng đồng bộ (`POST /drug/sync`).
@@ -505,6 +539,7 @@ model Drug {
 
   products      Product[]
   leafletDrafts DrugLeafletDraft[]
+  leafletVersions DrugLeafletVersion[]
   conflicts     DrugFieldConflict[]
   syncRunItems  DrugSyncRunItem[]
   packagings    DrugPackaging[]
@@ -520,14 +555,34 @@ model Drug {
   @@map("drugs")
 }
 
-/// Bản nháp thuốc từ ảnh tờ HDSD: ảnh gửi OCR service, kết quả giữ bên OCR (`extractionId`), dùng chung cho nhân viên có `product:create`.
+/// Bản nháp tờ HDSD: file gốc và text giữ ở đây, OCR service chỉ trích xuất. Dùng chung cho nhân viên có `product:create`.
 model DrugLeafletDraft {
   id               String                 @id @default(uuid()) @db.Uuid
-  /// Id hiện hành bên OCR service, đổi khi chạy lại.
-  extractionId     String                 @db.VarChar(64)
+  /// Id job trích text bên OCR service, đổi khi chạy lại; null với bản nháp "sửa và duyệt lại".
+  extractionId     String?                @db.VarChar(64)
   status           DrugLeafletDraftStatus @default(PROCESSING)
   error            String?                @db.Text
   imageCount       Int
+  fileKind         LeafletFileKind        @default(IMAGES)
+  /// File gốc trong kho riêng tư: [{key, name, contentType, size}].
+  files            Json                   @default("[]")
+  method           LeafletExtractionMethod?
+  engine           String?                @db.VarChar(30)
+  /// Cách trích từng trang PDF: [{index, method}].
+  pages            Json?
+  /// Output nguyên của máy.
+  machineText      String?                @db.Text
+  /// Bản sau làm sạch theo quy tắc: bản "raw" hiển thị và là gốc để so chuỗi. Không bao giờ ghi đè.
+  rawText          String?                @db.Text
+  editedText       String?                @db.Text
+  /// Tăng mỗi lần lưu text: chặn hai người ghi đè nhau.
+  revision         Int                    @default(0)
+  /// Thuốc đích khi tải tờ HDSD từ một thuốc đã có.
+  targetDrugId     String?                @db.Uuid
+  /// Id job trích field bên OCR service (từ text đã duyệt); feedback gửi tới id này.
+  fieldExtractionId String?               @db.VarChar(64)
+  fieldStatus      LeafletFieldStatus?
+  fieldError       String?                @db.Text
   productId        String?                @db.Uuid
   drugId           String?                @db.Uuid
   savedAt          DateTime?              @db.Timestamptz(3)
@@ -546,11 +601,49 @@ model DrugLeafletDraft {
   updatedAt        DateTime?              @db.Timestamptz(3)
   updatedBy        String?                @db.Uuid
 
-  product Product? @relation(fields: [productId], references: [id], onDelete: Restrict)
-  drug    Drug?    @relation(fields: [drugId], references: [id], onDelete: Restrict)
+  product  Product?             @relation(fields: [productId], references: [id], onDelete: Restrict)
+  drug     Drug?                @relation(fields: [drugId], references: [id], onDelete: Restrict)
+  versions DrugLeafletVersion[]
 
   @@index([status, createdAt])
   @@map("drug_leaflet_drafts")
+}
+
+/// Bản tờ HDSD đã được nhân viên duyệt (bất biến). Có `version` sau khi gắn vào thuốc; version lớn nhất đang dùng.
+model DrugLeafletVersion {
+  id              String                   @id @default(uuid()) @db.Uuid
+  draftId         String                   @db.Uuid
+  drugId          String?                  @db.Uuid
+  version         Int?
+  fileKind        LeafletFileKind
+  files           Json
+  method          LeafletExtractionMethod?
+  engine          String?                  @db.VarChar(30)
+  pages           Json?
+  machineText     String                   @db.Text
+  rawText         String                   @db.Text
+  approvedText    String                   @db.Text
+  /// {cer, wer, similarity, rawChars, approvedChars}
+  textMetrics     Json
+  rating          Int                      @db.SmallInt
+  errorTags       LeafletErrorTag[]        @default([])
+  note            String?                  @db.Text
+  /// Kết quả trích field của máy từ bản duyệt (result của OCR).
+  extractedFields Json?
+  /// Field đã chốt lúc gắn vào thuốc và độ lệch so với máy trích.
+  finalFields     Json?
+  fieldDiff       Json?
+  approvedBy      String                   @db.Uuid
+  approvedAt      DateTime                 @default(now()) @db.Timestamptz(3)
+  attachedBy      String?                  @db.Uuid
+  attachedAt      DateTime?                @db.Timestamptz(3)
+
+  draft DrugLeafletDraft @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  drug  Drug?            @relation(fields: [drugId], references: [id], onDelete: Restrict)
+
+  @@unique([drugId, version])
+  @@index([draftId])
+  @@map("drug_leaflet_versions")
 }
 
 /// Vị trí (kệ/tủ) dùng chung toàn chuỗi. Một sản phẩm có thể nằm ở nhiều vị trí.

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { LeafletFileKind } from '@prisma/client';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import type { OcrFieldKey, OcrResult } from './ocr-field-mapping';
@@ -11,7 +12,9 @@ const WRITE_TIMEOUT_MS = 10_000;
 /** Thông báo duy nhất ra ngoài khi OCR lỗi: không lộ URL nội bộ; chi tiết chỉ nằm trong log. */
 const UNAVAILABLE_MESSAGE = 'Dịch vụ đọc ảnh đang bận, vui lòng thử lại sau';
 /** Mã lỗi ảnh của OCR (api/errors.py) chuyển thành DRUG_LEAFLET_IMAGE_REJECTED kèm thông điệp gốc. */
-const IMAGE_REJECTED_CODES = new Set(['too_many_images', 'image_too_large', 'unsupported_format', 'invalid_request']);
+const IMAGE_REJECTED_CODES = new Set([
+  'too_many_images', 'image_too_large', 'unsupported_format', 'invalid_request', 'document_too_large', 'too_many_pages',
+]);
 
 export type OcrExtraction = {
   id: string;
@@ -19,6 +22,11 @@ export type OcrExtraction = {
   error: string | null;
   superseded_by: string | null;
   images: { index: number }[];
+  ocr: { raw: string; clean: string } | null;
+  engine: string | null;
+  /** `image_ocr` | `pdf_text` | `pdf_ocr` | `pdf_mixed` | `docx_text`; null với extraction cũ. */
+  extraction_method: string | null;
+  pages: { index: number; method: string }[] | null;
   result: OcrResult | null;
 };
 
@@ -48,12 +56,29 @@ export class OcrServiceClient {
     this.apiKey = config.get<string>('OCR_SERVICE_API_KEY') || undefined;
   }
 
-  async createExtraction(files: { buffer: Buffer; filename: string; mimetype: string }[]): Promise<{ id: string }> {
+  /** Job chỉ trích text (không gọi LLM): nhiều ảnh, hoặc 1 tài liệu PDF/DOCX. */
+  async createTextExtraction(
+    files: { buffer: Buffer; filename: string; contentType: string }[],
+    kind: LeafletFileKind,
+  ): Promise<{ id: string }> {
     const form = new FormData();
+    const field = kind === 'IMAGES' ? 'images[]' : 'document';
     for (const file of files) {
-      form.append('images[]', new Blob([file.buffer as unknown as BlobPart], { type: file.mimetype }), file.filename);
+      form.append(field, new Blob([file.buffer as unknown as BlobPart], { type: file.contentType }), file.filename);
     }
+    form.append('text_only', 'true');
     const response = await this.request('/extractions', { method: 'POST', body: form, timeoutMs: CREATE_TIMEOUT_MS });
+    return this.readJson<{ id: string }>(response);
+  }
+
+  /** Job trích field từ text đã duyệt. */
+  async createFieldExtraction(text: string): Promise<{ id: string }> {
+    const response = await this.request('/extractions/fields', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+      headers: { 'Content-Type': 'application/json' },
+      timeoutMs: WRITE_TIMEOUT_MS,
+    });
     return this.readJson<{ id: string }>(response);
   }
 

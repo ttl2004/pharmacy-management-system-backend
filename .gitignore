@@ -5,6 +5,8 @@
 
 # Ảnh sản phẩm tải lên (POST /product-image)
 /uploads
+# File gốc tờ HDSD (riêng tư)
+/private-uploads
 
 # Logs
 logs

@@ -3,7 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 import { AppModule } from '../app.module';
-import { FileStorage, UPLOAD_ROOT } from '../common/storage/file-storage';
+import { FileStorage, PRIVATE_UPLOAD_ROOT, UPLOAD_ROOT } from '../common/storage/file-storage';
 import { S3FileStorage } from '../common/storage/s3-file-storage';
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -11,7 +11,16 @@ const CONTENT_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.heic': 'image/heic',
+  '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
+
+const SOURCES: ReadonlyArray<readonly [string, string]> = [
+  [UPLOAD_ROOT, 'products'],
+  [UPLOAD_ROOT, 'leaflets'],
+  [PRIVATE_UPLOAD_ROOT, 'leaflet-files'],
+];
 
 /** Đường dẫn mọi tệp dưới `dir`; thư mục chưa có thì rỗng. */
 async function listFiles(dir: string): Promise<string[]> {
@@ -42,11 +51,11 @@ async function bootstrap() {
 
     let uploaded = 0;
     let skipped = 0;
-    for (const folder of ['products', 'leaflets']) {
-      for (const path of await listFiles(join(UPLOAD_ROOT, folder))) {
+    for (const [root, folder] of SOURCES) {
+      for (const path of await listFiles(join(root, folder))) {
         const contentType = CONTENT_TYPES[extname(path).toLowerCase()];
         if (!contentType) continue;
-        const key = relative(UPLOAD_ROOT, path).split(sep).join('/');
+        const key = relative(root, path).split(sep).join('/');
         if (await storage.exists(key)) {
           skipped++;
           continue;

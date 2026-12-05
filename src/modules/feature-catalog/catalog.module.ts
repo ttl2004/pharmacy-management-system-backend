@@ -5,6 +5,7 @@ import { AuditLogModule } from 'src/providers/audit-log/audit-log.module';
 import { CsdlDuocModule } from 'src/providers/csdl-duoc/csdl-duoc.module';
 import { AuthzModule } from '../feature-auth/authz/authz.module';
 import { PermissionModule } from '../feature-auth/permission/permission.module';
+import { RagCorpusModule } from '../feature-assistant/corpus/rag-corpus.module';
 import { SystemSettingModule } from '../feature-system-setting/system-setting.module';
 import { CatalogTransactions } from './catalog-transactions';
 import { CategoryController } from './category/category.controller';
@@ -68,7 +69,7 @@ import { PriceBookRepository } from './price-book/repositories/price-book.reposi
 import { PriceBookRowsRepository } from './price-book/repositories/price-book-rows.repository';
 
 @Module({
-  imports: [PermissionModule, AuthzModule, AuditLogModule, CsdlDuocModule, SystemSettingModule],
+  imports: [PermissionModule, AuthzModule, AuditLogModule, CsdlDuocModule, SystemSettingModule, RagCorpusModule],
   controllers: [
     CategoryController,
     ManufacturerController,

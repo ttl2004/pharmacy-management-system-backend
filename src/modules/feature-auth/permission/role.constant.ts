@@ -125,6 +125,7 @@ export const DEFAULT_ROLE_GRANTS: Partial<Record<RoleCode, readonly PermissionCo
     'price-book:update',
     'report:read',
     'report:reconcile',
+    'assistant-usage:read',
     'dqg:read',
     'dqg:write',
     'dqg:send',

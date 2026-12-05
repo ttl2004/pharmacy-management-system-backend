@@ -2520,7 +2520,33 @@ model AssistantMessage {
   createdAt      DateTime                @default(now()) @db.Timestamptz(3)
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  usages       AssistantUsage[]
 
   @@index([conversationId, seq])
+  @@index([createdAt])
   @@map("assistant_messages")
+}
+
+enum AssistantUsageKind {
+  LLM
+  EMBEDDING
+}
+
+/// Một lời gọi mô hình để tạo ra câu trả lời, dùng cho trang thống kê chatbot.
+model AssistantUsage {
+  id           String             @id @default(uuid()) @db.Uuid
+  messageId    String             @db.Uuid
+  kind         AssistantUsageKind
+  model        String             @db.VarChar(200)
+  inputTokens  Int
+  outputTokens Int
+  /// USD; null = nhà cung cấp không trả giá.
+  costUsd      Decimal?           @db.Decimal(18, 10)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+
+  message AssistantMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([messageId])
+  @@map("assistant_usages")
 }

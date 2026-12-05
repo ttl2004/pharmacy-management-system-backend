@@ -161,7 +161,7 @@ export class SupplierService {
         throw new ErrorException({
           code: ErrorCode.INVALID_REFERENCE,
           message:
-            'Nhà cung cấp đã có chứng từ kho hoặc công nợ (phiếu nhập, điều chỉnh nợ, phiếu chi), không thể xoá — hãy chuyển sang ngừng hợp tác (INACTIVE)',
+            'Nhà cung cấp đã có chứng từ kho hoặc công nợ (phiếu nhập, điều chỉnh nợ, phiếu chi), không thể xoá - hãy chuyển sang ngừng hợp tác (INACTIVE)',
         });
       }
 

@@ -77,11 +77,11 @@ describe('SafetyCheckService', () => {
       ],
       description: 'mechanism',
       management: 'avoid',
-      summary: 'Nghiêm trọng: Verzenio + Humira (Abemaciclib – Adalimumab)',
+      summary: 'Nghiêm trọng: Verzenio + Humira (Abemaciclib - Adalimumab)',
     });
     expect(result.warnings[1]).toMatchObject({
       id: 'ddi:A:C',
-      summary: 'Trung bình: Verzenio + Panadol (Abemaciclib – Acetaminophen)',
+      summary: 'Trung bình: Verzenio + Panadol (Abemaciclib - Acetaminophen)',
     });
   });
 

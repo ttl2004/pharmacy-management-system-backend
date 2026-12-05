@@ -5,7 +5,7 @@ import { documentErrors } from 'src/modules/feature-inventory/core/inventory.err
 export type SalesErrorCode = ErrorCode.PRESCRIPTION_REQUIRED | ErrorCode.PRODUCT_NOT_SELLABLE;
 
 const salesMessages: Record<SalesErrorCode, string> = {
-  [ErrorCode.PRESCRIPTION_REQUIRED]: 'Đơn có thuốc kê đơn — cần mã đơn thuốc và tên bác sĩ kê đơn',
+  [ErrorCode.PRESCRIPTION_REQUIRED]: 'Đơn có thuốc kê đơn - cần mã đơn thuốc và tên bác sĩ kê đơn',
   [ErrorCode.PRODUCT_NOT_SELLABLE]: 'Sản phẩm hoặc đơn vị bán đã ngừng kinh doanh',
 };
 

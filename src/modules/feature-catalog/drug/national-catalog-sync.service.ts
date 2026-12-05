@@ -147,7 +147,7 @@ export class NationalCatalogSyncService {
     if (!account) {
       throw new ErrorException({
         code: ErrorCode.DQG_ACCOUNT_NOT_CONFIGURED,
-        message: 'Chưa có tài khoản chuỗi CSDL Dược — hãy kết nối chi nhánh chuỗi trước khi đồng bộ danh mục',
+        message: 'Chưa có tài khoản chuỗi CSDL Dược - hãy kết nối chi nhánh chuỗi trước khi đồng bộ danh mục',
       });
     }
     return account.id;

@@ -170,7 +170,7 @@ function drugDrugWarnings(
       ingredients: [pair.ingredient1, pair.ingredient2],
       description: pair.description,
       management: pair.management,
-      summary: `${SEVERITY_LABEL[pair.severity]}: ${products.map((p) => p.name).join(' + ')} (${pair.ingredient1} – ${pair.ingredient2})`,
+      summary: `${SEVERITY_LABEL[pair.severity]}: ${products.map((p) => p.name).join(' + ')} (${pair.ingredient1} - ${pair.ingredient2})`,
       activeProductIds: active,
     });
   }

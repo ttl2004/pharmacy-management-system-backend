@@ -32,11 +32,11 @@ function assertStillSellable(batch: LockedBatch, today: string): void {
   if (batch.status !== BatchStatus.AVAILABLE) {
     throw inventoryError(
       ErrorCode.BATCH_NOT_AVAILABLE,
-      `lô ${batch.batchNumber} đang ${batch.status} — sửa đơn để chọn lô khác`,
+      `lô ${batch.batchNumber} đang ${batch.status} - sửa đơn để chọn lô khác`,
     );
   }
   if (daysBetweenDateOnly(today, toDateOnlyString(batch.expiryDate)) <= 0) {
-    throw inventoryError(ErrorCode.BATCH_NOT_AVAILABLE, `lô ${batch.batchNumber} đã hết hạn — sửa đơn để chọn lô khác`);
+    throw inventoryError(ErrorCode.BATCH_NOT_AVAILABLE, `lô ${batch.batchNumber} đã hết hạn - sửa đơn để chọn lô khác`);
   }
 }
 

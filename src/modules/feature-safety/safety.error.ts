@@ -13,7 +13,7 @@ export const safetyErrors = {
   manualCheckRequired: () =>
     new ErrorException({
       code: ErrorCode.INTERACTION_APPROVAL_REQUIRED,
-      message: 'Không kiểm tra được tương tác thuốc — cần dược sĩ xác nhận đã kiểm tra thủ công trước khi thu tiền',
+      message: 'Không kiểm tra được tương tác thuốc - cần dược sĩ xác nhận đã kiểm tra thủ công trước khi thu tiền',
     }),
 
   /** 1805: phiếu duyệt sai chữ ký, hết hạn, hoặc không khớp giỏ hàng / người bán / chi nhánh. */

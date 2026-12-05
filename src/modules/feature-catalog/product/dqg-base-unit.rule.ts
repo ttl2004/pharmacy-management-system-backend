@@ -28,7 +28,7 @@ export function baseUnitCodeException(
   if (problem === 'MISSING') {
     return new ErrorException({
       code: ErrorCode.DQG_BASE_UNIT_CODE_REQUIRED,
-      message: `Đơn vị cơ bản "${unitName}" chưa có mã đơn vị CSDL Dược — hãy ghép mã ở danh mục Đơn vị tính`,
+      message: `Đơn vị cơ bản "${unitName}" chưa có mã đơn vị CSDL Dược - hãy ghép mã ở danh mục Đơn vị tính`,
     });
   }
   return new ErrorException({

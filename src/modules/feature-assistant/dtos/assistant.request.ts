@@ -3,14 +3,17 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -50,13 +53,26 @@ export class AssistantChatRequest {
   @Max(15)
   @ApiPropertyOptional({ description: 'Số đoạn truy xuất; bỏ trống = mặc định của RAG service.' })
   topK?: number;
+
+  @IsOptional()
+  @IsUUID()
+  @ApiPropertyOptional({ description: 'Cuộc trò chuyện (FE sinh). Bỏ trống = không lưu lịch sử.' })
+  conversationId?: string;
+
+  @ValidateIf((o: AssistantChatRequest) => o.conversationId !== undefined)
+  @IsUUID()
+  @ApiPropertyOptional({ description: 'Id của dòng trả lời (FE sinh); bắt buộc khi có conversationId.' })
+  answerMessageId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({ description: 'true = được phép tạo cuộc nếu chưa tồn tại.' })
+  newConversation?: boolean;
 }
 
 export class AssistantFeedbackRequest {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(200)
-  @ApiProperty()
+  @IsUUID()
+  @ApiProperty({ description: 'Id của dòng trả lời trong lịch sử.' })
   answerId: string;
 
   @IsIn(['up', 'down'])

@@ -6,6 +6,8 @@ import type { OutgoingHttpHeaders } from 'node:http';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
+import { AssistantAnswerCollector, type StreamEnd } from './assistant-answer-collector';
+import { AssistantHistoryService } from './assistant-history.service';
 import { AssistantChatRequest, AssistantFeedbackRequest } from './dtos/assistant.request';
 import { CHAT_MAX_DURATION_MS, RagServiceClient } from './rag-service.client';
 import { UserThrottlerGuard } from 'src/common/guards/user-throttler.guard';
@@ -21,7 +23,10 @@ const sseEvent = (event: string, data: unknown) => `event: ${event}\ndata: ${JSO
 export class AssistantController {
   private readonly logger = new Logger(AssistantController.name);
 
-  constructor(private readonly rag: RagServiceClient) {}
+  constructor(
+    private readonly rag: RagServiceClient,
+    private readonly history: AssistantHistoryService,
+  ) {}
 
   @Get('info')
   @ApiOperation({
@@ -37,7 +42,8 @@ export class AssistantController {
   @ApiProduces('text/event-stream')
   @ApiOperation({
     description:
-      'Hỏi đáp dạng SSE, chuyển tiếp nguyên luồng từ RAG service. Sự kiện: status, sources, delta, done, error.',
+      'Hỏi đáp dạng SSE, chuyển tiếp nguyên luồng từ RAG service. Sự kiện: status, sources, delta, done, error. ' +
+      'Có conversationId thì lưu câu hỏi và câu trả lời vào lịch sử (RECORD_NOT_FOUND nếu cuộc đã xoá).',
   })
   async chat(
     @Body() dto: AssistantChatRequest,
@@ -55,13 +61,36 @@ export class AssistantController {
       abort.abort();
     }, CHAT_MAX_DURATION_MS);
 
+    // Các trường lịch sử chỉ BE dùng, không chuyển sang RAG.
+    const { conversationId, answerMessageId, newConversation, ...ragRequest } = dto;
+    const answerId = conversationId ? answerMessageId : undefined;
+    const collector = new AssistantAnswerCollector();
+    const save = async (end: StreamEnd) => {
+      if (answerId) await this.history.finishTurn(answerId, collector.result(end));
+    };
+
     let upstream: Awaited<ReturnType<RagServiceClient['openChat']>>;
     try {
+      if (conversationId && answerId) {
+        await this.history.startTurn(actor.user.userId, {
+          conversationId,
+          answerMessageId: answerId,
+          newConversation: newConversation === true,
+          question: dto.question,
+        });
+      }
+    } catch (error) {
+      clearTimeout(maxTimer);
+      throw error;
+    }
+    try {
       // Ném ở đây (RAG tắt, lệch khoá) thì filter lỗi chung vẫn trả JSON như mọi route.
-      upstream = await this.rag.openChat(dto, actor.user, abort.signal);
+      upstream = await this.rag.openChat(ragRequest, actor.user, abort.signal);
     } catch (error) {
       clearTimeout(maxTimer);
       // FE đã ngắt trước khi RAG kịp trả lời: không còn ai nhận, khỏi ghi lỗi lên kết nối đã đóng.
+      if (abort.signal.aborted && !timedOut) return save({ kind: 'aborted' });
+      await save({ kind: 'failed', message: 'Trợ lý đang bận, vui lòng thử lại sau' });
       if (abort.signal.aborted) return;
       throw error;
     }
@@ -76,26 +105,44 @@ export class AssistantController {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+    let end: StreamEnd = { kind: 'closed' };
     try {
-      for await (const chunk of upstream) reply.raw.write(chunk);
+      for await (const chunk of upstream) {
+        // Chuyển về FE trước rồi mới đọc ké, để việc lưu không làm chậm luồng.
+        reply.raw.write(chunk);
+        collector.push(chunk as Uint8Array);
+      }
+      if (abort.signal.aborted) end = { kind: 'aborted' };
     } catch (error) {
       if (timedOut) {
         this.logger.warn(`Trợ lý RAG trả lời quá ${CHAT_MAX_DURATION_MS / 1000} giây, đã cắt`);
-        reply.raw.write(sseEvent('error', { message: 'Trợ lý trả lời quá lâu, vui lòng hỏi lại' }));
+        end = { kind: 'failed', message: 'Trợ lý trả lời quá lâu, vui lòng hỏi lại' };
       } else if (!abort.signal.aborted) {
         this.logger.warn(`Stream trợ lý RAG bị ngắt: ${String(error)}`);
-        reply.raw.write(sseEvent('error', { message: 'Mất kết nối tới trợ lý RAG giữa chừng' }));
+        end = { kind: 'failed', message: 'Mất kết nối tới trợ lý RAG giữa chừng' };
+      } else {
+        end = { kind: 'aborted' };
       }
+      if (end.kind === 'failed') reply.raw.write(sseEvent('error', { message: end.message }));
     } finally {
       clearTimeout(maxTimer);
+      // Lưu xong rồi mới đóng luồng: FE chỉ cho đánh giá sau khi luồng đóng.
+      await save(end);
       reply.raw.end();
     }
   }
 
   @Post('feedback')
   @HttpCode(204)
-  @ApiOperation({ description: 'Đánh giá câu trả lời. Chỉ dùng khi /assistant/info báo features.feedback = true.' })
+  @ApiOperation({ description: 'Đánh giá câu trả lời đã lưu trong lịch sử; gửi lại thì ghi đè.' })
   async feedback(@Body() dto: AssistantFeedbackRequest, @CurrentActor() actor: RequestActor): Promise<void> {
-    await this.rag.sendFeedback(dto, actor.user);
+    const { ragAnswerId } = await this.history.rate(actor.user.userId, dto.answerId, dto.rating);
+    if (!ragAnswerId) return;
+    // RAG có hỗ trợ đánh giá thì chuyển tiếp thêm; đánh giá đã lưu ở BE nên lỗi ở đây chỉ ghi log.
+    try {
+      await this.rag.sendFeedback({ ...dto, answerId: ragAnswerId }, actor.user);
+    } catch (error) {
+      this.logger.warn(`Không chuyển được đánh giá sang RAG: ${String(error)}`);
+    }
   }
 }

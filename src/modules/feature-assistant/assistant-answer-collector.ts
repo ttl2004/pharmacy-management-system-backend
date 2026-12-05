@@ -1,0 +1,78 @@
+/** Câu trả lời gom được từ luồng SSE, dùng để lưu lịch sử. */
+export interface TurnResult {
+  content: string;
+  status: 'DONE' | 'STOPPED' | 'ERROR';
+  error: string | null;
+  sources: unknown[] | null;
+  ragAnswerId: string | null;
+}
+
+/** Luồng kết thúc thế nào: RAG đóng bình thường, người dùng ngắt, hay hỏng (kèm câu thông báo). */
+export type StreamEnd = { kind: 'closed' } | { kind: 'aborted' } | { kind: 'failed'; message: string };
+
+type EventData = { text?: unknown; sources?: unknown; answerId?: unknown; message?: unknown };
+
+/**
+ * Đọc ké các chunk SSE đang được chuyển tiếp về FE; không sửa, không giữ lại chunk nào.
+ * Một sự kiện (hay một ký tự UTF-8) có thể bị cắt giữa hai chunk.
+ */
+export class AssistantAnswerCollector {
+  private readonly decoder = new TextDecoder();
+  private buffer = '';
+  private event = 'message';
+  private dataLines: string[] = [];
+  private content = '';
+  private sources: unknown[] | null = null;
+  private ragAnswerId: string | null = null;
+  private done = false;
+  private errorMessage: string | null = null;
+
+  push(chunk: Uint8Array): void {
+    this.buffer += this.decoder.decode(chunk, { stream: true });
+    const lines = this.buffer.split('\n');
+    this.buffer = lines.pop() ?? '';
+    for (const line of lines) this.readLine(line.replace(/\r$/, ''));
+  }
+
+  result(end: StreamEnd): TurnResult {
+    // Sự kiện cuối có thể thiếu dòng trống kết thúc.
+    this.readLine((this.buffer + this.decoder.decode()).replace(/\r$/, ''));
+    this.buffer = '';
+    this.flushEvent();
+    const base = { content: this.content, sources: this.sources, ragAnswerId: this.ragAnswerId };
+    // Sự kiện RAG đã gửi được ưu tiên: `done` rồi FE mới đóng kết nối thì vẫn là trả lời xong.
+    if (this.errorMessage !== null) return { ...base, status: 'ERROR', error: this.errorMessage };
+    if (this.done) return { ...base, status: 'DONE', error: null };
+    if (end.kind === 'aborted') return { ...base, status: 'STOPPED', error: null };
+    if (end.kind === 'failed') return { ...base, status: 'ERROR', error: end.message };
+    return { ...base, status: 'DONE', error: null };
+  }
+
+  private readLine(line: string): void {
+    if (line === '') return this.flushEvent();
+    if (line.startsWith('event:')) this.event = line.slice('event:'.length).trim();
+    else if (line.startsWith('data:')) this.dataLines.push(line.slice('data:'.length).replace(/^ /, ''));
+  }
+
+  private flushEvent(): void {
+    const event = this.event;
+    const raw = this.dataLines.join('\n');
+    this.event = 'message';
+    this.dataLines = [];
+    if (!raw) return;
+    let data: EventData;
+    try {
+      data = (JSON.parse(raw) ?? {}) as EventData;
+    } catch {
+      return; // sự kiện hỏng: FE tự báo lỗi, ở đây chỉ bỏ qua
+    }
+    if (event === 'delta' && typeof data.text === 'string') this.content += data.text;
+    else if (event === 'sources' && Array.isArray(data.sources)) this.sources = data.sources;
+    else if (event === 'done') {
+      this.done = true;
+      if (typeof data.answerId === 'string') this.ragAnswerId = data.answerId.slice(0, 200);
+    } else if (event === 'error') {
+      this.errorMessage = typeof data.message === 'string' ? data.message : 'Trợ lý trả lỗi';
+    }
+  }
+}

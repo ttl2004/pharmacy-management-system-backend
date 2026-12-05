@@ -58,17 +58,32 @@ export class AssistantHistoryService {
 
   /** Ghi kết quả câu trả lời, kể cả khi cuộc vừa bị xoá mềm. Không ném: luồng trả về FE không được hỏng vì lưu. */
   async finishTurn(answerMessageId: string, result: TurnResult): Promise<void> {
+    const answer = {
+      where: { id: answerMessageId },
+      data: {
+        content: result.content,
+        status: result.status,
+        error: result.error?.slice(0, ERROR_MAX_CHARS) ?? null,
+        sources: result.sources ? (result.sources as Prisma.InputJsonValue) : Prisma.DbNull,
+        ragAnswerId: result.ragAnswerId,
+      },
+    };
     try {
-      await this.prisma.assistantMessage.update({
-        where: { id: answerMessageId },
-        data: {
-          content: result.content,
-          status: result.status,
-          error: result.error?.slice(0, ERROR_MAX_CHARS) ?? null,
-          sources: result.sources ? (result.sources as Prisma.InputJsonValue) : Prisma.DbNull,
-          ragAnswerId: result.ragAnswerId,
-        },
-      });
+      if (result.usage.length) {
+        try {
+          await this.prisma.$transaction(async (tx) => {
+            await tx.assistantMessage.update(answer);
+            await tx.assistantUsage.createMany({
+              data: result.usage.map((entry) => ({ ...entry, messageId: answerMessageId })),
+            });
+          });
+          return;
+        } catch (error) {
+          // Số liệu thống kê không được kéo theo câu trả lời: lưu lại riêng câu trả lời.
+          this.logger.error(`Bỏ số liệu usage của câu trả lời ${answerMessageId}: ${String(error)}`);
+        }
+      }
+      await this.prisma.assistantMessage.update(answer);
     } catch (error) {
       this.logger.error(`Không lưu được câu trả lời ${answerMessageId}: ${String(error)}`);
     }

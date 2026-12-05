@@ -1,3 +1,5 @@
+import { parseUsageEntries, type UsageEntry } from './assistant-usage-parser';
+
 /** Câu trả lời gom được từ luồng SSE, dùng để lưu lịch sử. */
 export interface TurnResult {
   content: string;
@@ -5,12 +7,13 @@ export interface TurnResult {
   error: string | null;
   sources: unknown[] | null;
   ragAnswerId: string | null;
+  usage: UsageEntry[];
 }
 
 /** Luồng kết thúc thế nào: RAG đóng bình thường, người dùng ngắt, hay hỏng (kèm câu thông báo). */
 export type StreamEnd = { kind: 'closed' } | { kind: 'aborted' } | { kind: 'failed'; message: string };
 
-type EventData = { text?: unknown; sources?: unknown; answerId?: unknown; message?: unknown };
+type EventData = { text?: unknown; sources?: unknown; answerId?: unknown; message?: unknown; usage?: unknown };
 
 /**
  * Đọc ké các chunk SSE đang được chuyển tiếp về FE; không sửa, không giữ lại chunk nào.
@@ -24,6 +27,7 @@ export class AssistantAnswerCollector {
   private content = '';
   private sources: unknown[] | null = null;
   private ragAnswerId: string | null = null;
+  private usage: UsageEntry[] = [];
   private done = false;
   private errorMessage: string | null = null;
 
@@ -39,7 +43,7 @@ export class AssistantAnswerCollector {
     this.readLine((this.buffer + this.decoder.decode()).replace(/\r$/, ''));
     this.buffer = '';
     this.flushEvent();
-    const base = { content: this.content, sources: this.sources, ragAnswerId: this.ragAnswerId };
+    const base = { content: this.content, sources: this.sources, ragAnswerId: this.ragAnswerId, usage: this.usage };
     // Sự kiện RAG đã gửi được ưu tiên: `done` rồi FE mới đóng kết nối thì vẫn là trả lời xong.
     if (this.errorMessage !== null) return { ...base, status: 'ERROR', error: this.errorMessage };
     if (this.done) return { ...base, status: 'DONE', error: null };
@@ -71,7 +75,9 @@ export class AssistantAnswerCollector {
     else if (event === 'done') {
       this.done = true;
       if (typeof data.answerId === 'string') this.ragAnswerId = data.answerId.slice(0, 200);
+      this.usage = parseUsageEntries(data.usage);
     } else if (event === 'error') {
+      this.usage = parseUsageEntries(data.usage);
       this.errorMessage = typeof data.message === 'string' ? data.message : 'Trợ lý trả lỗi';
     }
   }

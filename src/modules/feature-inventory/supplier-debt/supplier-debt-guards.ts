@@ -19,7 +19,7 @@ export async function assertBranchDebtNotNegative(
   if (scoped < 0n) {
     throw inventoryError(
       ErrorCode.DEBT_EXCEEDED,
-      `${action} sẽ làm công nợ nhà cung cấp tại chi nhánh bị âm (${Number(scoped).toLocaleString('vi-VN')}) — huỷ các điều chỉnh nợ liên quan trước`,
+      `${action} sẽ làm công nợ nhà cung cấp tại chi nhánh bị âm (${Number(scoped).toLocaleString('vi-VN')}) - huỷ các điều chỉnh nợ liên quan trước`,
     );
   }
 }
@@ -53,7 +53,7 @@ export async function assertPaymentWithinDebt(
   if (total > debt.chain) {
     throw inventoryError(
       ErrorCode.DEBT_EXCEEDED,
-      'nợ nhà cung cấp đã được điều chỉnh giảm ở cấp chuỗi, số trả vượt nợ thực tế — liên hệ chủ nhà thuốc',
+      'nợ nhà cung cấp đã được điều chỉnh giảm ở cấp chuỗi, số trả vượt nợ thực tế - liên hệ chủ nhà thuốc',
     );
   }
 
@@ -65,7 +65,7 @@ export async function assertPaymentWithinDebt(
       const cap = branchDebt.scoped > 0n ? branchDebt.scoped : 0n;
       throw inventoryError(
         ErrorCode.DEBT_EXCEEDED,
-        `số trả ${money(amount)} vào phiếu nhập của một chi nhánh vượt nợ nhà cung cấp tại chi nhánh đó (${money(cap)}) — công nợ đã được điều chỉnh giảm`,
+        `số trả ${money(amount)} vào phiếu nhập của một chi nhánh vượt nợ nhà cung cấp tại chi nhánh đó (${money(cap)}) - công nợ đã được điều chỉnh giảm`,
       );
     }
   }

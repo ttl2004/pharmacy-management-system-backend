@@ -112,7 +112,7 @@ function assertHeaderInput(dto: { code?: string; documentDate?: string }): void 
   const code = dto.code?.trim();
   if (code && AUTO_CODE_PATTERN.test(code)) {
     throw badRequest(
-      `Mã ${code} trùng mẫu mã tự sinh (${DOCUMENT_CODE_FORMATS.STOCK_ADJUSTMENT.prefix} + số) — đặt mã khác hoặc bỏ trống để tự sinh`,
+      `Mã ${code} trùng mẫu mã tự sinh (${DOCUMENT_CODE_FORMATS.STOCK_ADJUSTMENT.prefix} + số) - đặt mã khác hoặc bỏ trống để tự sinh`,
     );
   }
   if (dto.documentDate) parseDocumentDate(dto.documentDate, 'Ngày chứng từ');
@@ -570,7 +570,7 @@ export class AdjustmentService {
     if (type === AdjustmentType.STOCK_TAKE) {
       if (item.actualQuantity === undefined) throw badRequest(`${label}: kiểm kê phải có actualQuantity`);
       if (item.quantity !== undefined) {
-        throw badRequest(`${label}: kiểm kê không gửi quantity — server tự tính chênh lệch`);
+        throw badRequest(`${label}: kiểm kê không gửi quantity - server tự tính chênh lệch`);
       }
       return { ...common, actualQuantity: item.actualQuantity, quantity: 0 };
     }
@@ -579,7 +579,7 @@ export class AdjustmentService {
     if (item.quantity === undefined || item.quantity === 0) throw badRequest(`${label}: phải có quantity khác 0`);
     if (type === AdjustmentType.OTHER) return { ...common, actualQuantity: null, quantity: item.quantity };
     if (item.quantity < 0) {
-      throw badRequest(`${label}: huỷ/trả NCC nhập số dương — là số lượng đưa ra khỏi kho`);
+      throw badRequest(`${label}: huỷ/trả NCC nhập số dương - là số lượng đưa ra khỏi kho`);
     }
     return { ...common, actualQuantity: null, quantity: -item.quantity };
   }

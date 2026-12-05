@@ -375,7 +375,7 @@ export class UserService extends AbstractBaseService<User> {
     if (caller.userId === id) {
       throw new ErrorException({
         code: ErrorCode.SELF_OPERATION_FORBIDDEN,
-        message: 'Không tự đặt lại mật khẩu của mình — dùng chức năng đổi mật khẩu',
+        message: 'Không tự đặt lại mật khẩu của mình - dùng chức năng đổi mật khẩu',
       });
     }
     const target = await this.userRepository.findByIdWithRole(id);

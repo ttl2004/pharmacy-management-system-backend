@@ -312,7 +312,7 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       .filter(([, c]) => (c?.deactivated ?? 0) > 0)
       .map(([kind, c]) => `${kind}: ${c.deactivated}`);
     if (removed.length)
-      warnings.add(`Danh mục phụ có dòng không còn trong nguồn (đã đặt INACTIVE) — ${removed.join(', ')}`);
+      warnings.add(`Danh mục phụ có dòng không còn trong nguồn (đã đặt INACTIVE) - ${removed.join(', ')}`);
   }
 
   /** Ghi số liệu + danh sách đơn vị vào run UNITS (đứng riêng hoặc con) trong transaction `tx` (cùng nạp đơn vị); run không còn FETCHING thì dừng. */

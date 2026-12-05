@@ -75,7 +75,7 @@ export class OrderVoidAndPreviewService {
       if (scope.kind !== 'ALL' && (!paidAt || now.getTime() - paidAt.getTime() > VOID_PAID_WINDOW_MS)) {
         throw permissionError(
           ErrorCode.PERMISSION_DENIED,
-          `Hoá đơn đã thu quá ${VOID_PAID_WINDOW_DAYS} ngày — chỉ quản trị chuỗi huỷ được`,
+          `Hoá đơn đã thu quá ${VOID_PAID_WINDOW_DAYS} ngày - chỉ quản trị chuỗi huỷ được`,
         );
       }
       const claimed = await this.orders.claim(
@@ -157,7 +157,7 @@ export class OrderVoidAndPreviewService {
       return null;
     }
     if (!dto.refundAmount || BigInt(dto.refundAmount) !== total) {
-      throw badRequest(`Số tiền hoàn phải bằng đúng tổng hoá đơn (${total}đ) — huỷ hoá đơn là hoàn toàn bộ`);
+      throw badRequest(`Số tiền hoàn phải bằng đúng tổng hoá đơn (${total}đ) - huỷ hoá đơn là hoàn toàn bộ`);
     }
     if (!dto.refundMethod) throw badRequest('Cần chọn hình thức hoàn tiền');
     return { amount: total, method: dto.refundMethod };

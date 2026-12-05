@@ -47,7 +47,7 @@ export function bookPriceOf(book: BookPricing | undefined, productUnitId: string
 export function deletedPriceBookError(name: string): ErrorException {
   return new ErrorException({
     code: ErrorCode.PRICE_BOOK_UNAVAILABLE,
-    message: `Bảng giá "${name}" đã bị xoá — không sửa được dòng đơn`,
+    message: `Bảng giá "${name}" đã bị xoá - không sửa được dòng đơn`,
   });
 }
 
@@ -79,7 +79,7 @@ export function buildOrderLines(
   book?: BookPricing,
 ): OrderLine[] {
   if (new Set(requested.map((line) => line.productUnitId)).size !== requested.length) {
-    throw badRequest('Một đơn vị bán chỉ được xuất hiện một lần trong đơn — gộp số lượng vào một dòng');
+    throw badRequest('Một đơn vị bán chỉ được xuất hiện một lần trong đơn - gộp số lượng vào một dòng');
   }
   const unitById = new Map(units.map((unit) => [unit.id, unit]));
 

@@ -330,7 +330,7 @@ export class TransferService {
       // Lý do chuyển (note) là lý do bắt buộc của TRANSFER.SHIPPED. Phiếu lập trước khi note thành bắt buộc có thể
       // trống: phải sửa phiếu bổ sung lý do rồi mới xuất được.
       const reason = head.note?.trim();
-      if (!reason) throw badRequest('Phiếu chưa có lý do chuyển — sửa phiếu, nhập lý do (note) rồi xuất hàng');
+      if (!reason) throw badRequest('Phiếu chưa có lý do chuyển - sửa phiếu, nhập lý do (note) rồi xuất hàng');
       // Xuất cần cả hai chi nhánh còn hoạt động: không gửi hàng tới nơi đã ngừng nhận.
       await this.assertBranchesActive(tx, [head.fromBranchId, head.toBranchId]);
 
@@ -528,7 +528,7 @@ export class TransferService {
       if (head.status === TransferStatus.IN_TRANSIT && scope.kind !== 'ALL') {
         throw permissionError(
           ErrorCode.PERMISSION_DENIED,
-          'Phiếu đã xuất kho chỉ quản trị chuỗi huỷ được — hàng đã tới thì chi nhánh nhận bấm nhận và ghi số thực nhận',
+          'Phiếu đã xuất kho chỉ quản trị chuỗi huỷ được - hàng đã tới thì chi nhánh nhận bấm nhận và ghi số thực nhận',
         );
       }
       // Chuyển kho đã xuất (IN_TRANSIT) đã sinh sổ kho nên có thể đã gửi CSDL Dược (phiếu xuất ở bên gửi, nhập ở bên nhận).

@@ -2517,6 +2517,8 @@ model AssistantMessage {
   ratedAt        DateTime?               @db.Timestamptz(3)
   /// `answerId` do RAG trả (nếu có), để chuyển tiếp đánh giá.
   ragAnswerId    String?                 @db.VarChar(200)
+  /// Phiên bản corpus RAG đã dùng để trả lời, để trace lại snapshot trên MinIO.
+  corpusVersion  String?                 @db.VarChar(32)
   createdAt      DateTime                @default(now()) @db.Timestamptz(3)
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)

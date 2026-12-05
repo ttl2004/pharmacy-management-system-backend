@@ -24,6 +24,7 @@ import {
   CsdlDuocDrugPageFilter as DrugPageFilter,
 } from 'src/providers/csdl-duoc/csdl-duoc-catalog.client';
 import { DqgAccountService } from 'src/providers/csdl-duoc/dqg-account.service';
+import { CorpusExportTrigger } from '../../feature-assistant/corpus/corpus-export-trigger.service';
 import { betterDuplicate, CODE_MAX_LENGTH, hashSourceDrug, mapSourceDrug, StagedDrug } from './drug-sync.mapper';
 import { MAX_WARNINGS, RunInterruptedError, STALE_HEARTBEAT_MINUTES, WarningSink } from './drug-sync.shared';
 import { NationalCatalogSyncService, NationalLookups, NationalSyncOutcome } from './national-catalog-sync.service';
@@ -69,6 +70,8 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly runs: DrugSyncRunService,
     private readonly registry: SchedulerRegistry,
     private readonly dqgSettings: DqgRuntimeSettingsService,
+    // `?` chỉ để test dựng worker bằng tay; trong app Nest vẫn bắt buộc có provider.
+    private readonly corpusTrigger?: CorpusExportTrigger,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -224,6 +227,8 @@ export class DrugSyncWorker implements OnApplicationBootstrap, OnModuleDestroy {
       await this.apply.finalize(ctx);
       await this.clearStaging(runId);
       this.logger.log(`Run đồng bộ ${initial.kind} ${runId} thành công`);
+      // Đồng bộ đơn vị không đổi nội dung corpus chatbot.
+      if (initial.kind !== 'UNITS') this.corpusTrigger?.request('drug-sync');
     } catch (error) {
       // Dừng timer ngay để heartbeat không ghi đè trong lúc dọn dẹp chậm bên dưới.
       clearInterval(timer);

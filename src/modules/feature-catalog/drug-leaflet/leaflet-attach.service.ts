@@ -6,6 +6,7 @@ import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
+import { CorpusExportTrigger } from '../../feature-assistant/corpus/corpus-export-trigger.service';
 import { CatalogTransactions } from '../catalog-transactions';
 import { DrugLeafletFollowUpService } from './drug-leaflet-follow-up.service';
 import type { AttachAndUpdateLeafletRequest, AttachLeafletRequest, LeafletAttachResponse } from './dtos/leaflet-attach.request';
@@ -39,6 +40,8 @@ export class LeafletAttachService {
     private readonly duplicates: RegistrationDuplicateChecker,
     private readonly followUp: DrugLeafletFollowUpService,
     private readonly audit: AuditLogService,
+    // `?` chỉ để test dựng service bằng tay; trong app Nest vẫn bắt buộc có provider.
+    private readonly corpusTrigger?: CorpusExportTrigger,
   ) {}
 
   /** Chỉ gắn, không ghi vào thông tin thuốc (thuốc DQG, hoặc người không có quyền sửa thuốc). */
@@ -157,8 +160,9 @@ export class LeafletAttachService {
     ]);
   }
 
-  /** Sau commit: gửi feedback chạy nền; lỗi chỉ ghi log, cron 15 phút thử lại. */
+  /** Sau commit: gửi feedback chạy nền (lỗi chỉ ghi log, cron 15 phút thử lại) và yêu cầu cập nhật corpus chatbot. */
   runFollowUp(draftId: string): void {
+    this.corpusTrigger?.request('leaflet-attach');
     void this.followUp.run(draftId).catch((error: unknown) => {
       this.logger.warn(`Việc sau lưu bản nháp ${draftId} lỗi, cron sẽ thử lại: ${String(error)}`);
     });

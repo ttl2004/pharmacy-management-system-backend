@@ -5,6 +5,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import type { JwtUser } from '../feature-auth/authz/types/authz.types';
+import type { RagReindexStatus } from './corpus/rag-reindex.types';
 import type { AssistantChatRequest, AssistantFeedbackRequest } from './dtos/assistant.request';
 
 const SHORT_TIMEOUT_MS = 10_000;
@@ -34,6 +35,28 @@ export class RagServiceClient {
   async getInfo(): Promise<unknown> {
     const response = await this.request('/info', { method: 'GET', signal: AbortSignal.timeout(SHORT_TIMEOUT_MS) });
     return response.json();
+  }
+
+  /** Báo RAG index phiên bản corpus vừa export. RAG trả 202 ngay, job chạy nền. */
+  async requestReindex(version: string, full: boolean): Promise<void> {
+    await this.request('/admin/reindex', {
+      method: 'POST',
+      body: JSON.stringify({ version, full }),
+      signal: AbortSignal.timeout(SHORT_TIMEOUT_MS),
+    });
+  }
+
+  /** `null` khi RAG tắt, bản cũ chưa có route, hoặc trả lỗi. */
+  async getReindexStatus(): Promise<RagReindexStatus | null> {
+    try {
+      const response = await this.request('/admin/reindex/status', {
+        method: 'GET',
+        signal: AbortSignal.timeout(SHORT_TIMEOUT_MS),
+      });
+      return (await response.json()) as RagReindexStatus;
+    } catch {
+      return null;
+    }
   }
 
   /** Mở stream SSE. Lỗi kết nối/HTTP ném trước khi trả, để controller còn trả JSON lỗi bình thường. */

@@ -178,6 +178,15 @@ export const envSchema = z
     S3_SECRET_KEY: z.string().optional(),
     S3_BUCKET: z.string().optional(),
     S3_REGION: z.string().default('us-east-1'),
+
+    //- Corpus chatbot: bản export ghi vào bucket riêng bằng user riêng. Bỏ trống key = tắt export.
+    RAG_CORPUS_S3_BUCKET: z.preprocess((v) => (v === '' ? undefined : v), z.string().default('pharmacy-rag')),
+    RAG_CORPUS_S3_ACCESS_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+    RAG_CORPUS_S3_SECRET_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+  })
+  .refine((env) => !env.RAG_CORPUS_S3_ACCESS_KEY || !!(env.RAG_CORPUS_S3_SECRET_KEY && env.S3_ENDPOINT), {
+    message: 'RAG_CORPUS_S3_ACCESS_KEY yêu cầu RAG_CORPUS_S3_SECRET_KEY và S3_ENDPOINT',
+    path: ['RAG_CORPUS_S3_ACCESS_KEY'],
   })
   .refine((env) => !env.OCR_SERVICE_URL || !!env.OCR_SERVICE_API_KEY, {
     message: 'OCR_SERVICE_URL yêu cầu OCR_SERVICE_API_KEY',

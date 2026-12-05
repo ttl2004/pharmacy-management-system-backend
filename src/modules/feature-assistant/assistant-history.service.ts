@@ -66,6 +66,7 @@ export class AssistantHistoryService {
         error: result.error?.slice(0, ERROR_MAX_CHARS) ?? null,
         sources: result.sources ? (result.sources as Prisma.InputJsonValue) : Prisma.DbNull,
         ragAnswerId: result.ragAnswerId,
+        corpusVersion: result.corpusVersion,
       },
     };
     try {

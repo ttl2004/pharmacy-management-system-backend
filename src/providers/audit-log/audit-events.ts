@@ -156,6 +156,10 @@ export const AUDIT_EVENTS = {
   'DQG_ACCOUNT.LOGIN_TESTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   /** Sửa cấu hình toàn hệ thống (cấu hình OCR): ảnh hưởng mọi người và chi phí gọi API. */
   'SYSTEM_SETTING.UPDATED': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  /** Corpus chatbot: người bấm cập nhật, và kết quả mỗi lần export (chỉ ghi khi có phiên bản mới hoặc lỗi). */
+  'RAG_CORPUS.REBUILD_REQUESTED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'RAG_CORPUS.EXPORTED': { action: 'CREATE', severity: 0, reasonRequired: false },
+  'RAG_CORPUS.EXPORT_FAILED': { action: 'CREATE', severity: 1, reasonRequired: false },
 } as const satisfies Record<string, AuditEventDef>;
 
 export type AuditEvent = keyof typeof AUDIT_EVENTS;

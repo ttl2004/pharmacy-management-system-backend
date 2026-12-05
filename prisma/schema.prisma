@@ -197,6 +197,9 @@ model User {
   healthRecordsCreated     HealthRecord[]    @relation("HealthRecordCreatedBy")
   healthRecordsInvalidated HealthRecord[]    @relation("HealthRecordInvalidatedBy")
 
+  /// Lịch sử trò chuyện với trợ lý thuốc của tài khoản này.
+  assistantConversations AssistantConversation[]
+
   @@map("users")
 }
 
@@ -2461,4 +2464,63 @@ model CustomerAddress {
 
   @@index([customerId])
   @@map("customer_addresses")
+}
+
+enum AssistantMessageRole {
+  USER
+  ASSISTANT
+}
+
+/// STREAMING: đã giữ chỗ cho câu trả lời, luồng RAG chưa kết thúc.
+enum AssistantMessageStatus {
+  STREAMING
+  DONE
+  STOPPED
+  ERROR
+}
+
+enum AssistantMessageRating {
+  UP
+  DOWN
+}
+
+/// Một cuộc trò chuyện với trợ lý thuốc. `id` do FE sinh. Xoá mềm: tin nhắn và đánh giá được giữ lại.
+model AssistantConversation {
+  id        String    @id @db.Uuid
+  userId    String    @db.Uuid
+  title     String    @db.VarChar(200)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @default(now()) @db.Timestamptz(3)
+  isDeleted Boolean   @default(false)
+  deletedAt DateTime? @db.Timestamptz(3)
+
+  user     User               @relation(fields: [userId], references: [id])
+  messages AssistantMessage[]
+
+  @@index([userId, isDeleted, updatedAt])
+  @@map("assistant_conversations")
+}
+
+model AssistantMessage {
+  /// Dòng trả lời dùng id do FE sinh (để đánh giá ngay sau khi trả lời xong).
+  id             String                  @id @default(uuid()) @db.Uuid
+  conversationId String                  @db.Uuid
+  /// Thứ tự hiển thị; câu trả lời được tạo ngay sau câu hỏi nên không lẫn lượt.
+  seq            Int                     @default(autoincrement())
+  role           AssistantMessageRole
+  content        String                  @default("") @db.Text
+  status         AssistantMessageStatus?
+  error          String?                 @db.VarChar(300)
+  /// Nguồn tham khảo đúng như sự kiện `sources` lúc hỏi.
+  sources        Json?
+  rating         AssistantMessageRating?
+  ratedAt        DateTime?               @db.Timestamptz(3)
+  /// `answerId` do RAG trả (nếu có), để chuyển tiếp đánh giá.
+  ragAnswerId    String?                 @db.VarChar(200)
+  createdAt      DateTime                @default(now()) @db.Timestamptz(3)
+
+  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, seq])
+  @@map("assistant_messages")
 }

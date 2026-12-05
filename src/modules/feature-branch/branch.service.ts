@@ -175,7 +175,7 @@ export class BranchService extends AbstractBaseService<Branch> {
       const total = debts.reduce((sum, row) => sum + row.debt, 0n);
       throw new ErrorException({
         code: ErrorCode.INVALID_REFERENCE,
-        message: `Chi nhánh còn nợ ${debts.length} nhà cung cấp (tổng ${total.toLocaleString('vi-VN')}đ) — trả hoặc điều chỉnh hết nợ trước khi xoá; muốn đóng cửa thì chuyển sang ngừng hoạt động`,
+        message: `Chi nhánh còn nợ ${debts.length} nhà cung cấp (tổng ${total.toLocaleString('vi-VN')}đ) - trả hoặc điều chỉnh hết nợ trước khi xoá; muốn đóng cửa thì chuyển sang ngừng hoạt động`,
       });
     }
 

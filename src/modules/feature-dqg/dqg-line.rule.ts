@@ -10,7 +10,7 @@ export const DQG_LINE_REASON_TEXT: Record<DqgLineReason, string> = {
   NOT_DQG: 'Thuốc tự thêm, không có trong danh mục CSDL Dược',
   NO_LOT: 'Chưa quản lý theo lô (CSDL Dược bắt buộc có số lô)',
   CODE_TOO_LONG: 'Mã thuốc dài quá 20 ký tự',
-  NO_PACKAGING: 'CSDL Dược chưa có quy cách đóng gói của thuốc — chưa gửi được, chờ CSDL bổ sung',
+  NO_PACKAGING: 'CSDL Dược chưa có quy cách đóng gói của thuốc - chưa gửi được, chờ CSDL bổ sung',
   MISSING_UNIT_CODE: 'Đơn vị cơ bản chưa ghép mã đơn vị quốc gia',
   UNIT_NOT_IN_PACKAGING: 'Đơn vị cơ bản không thuộc quy cách đóng gói của thuốc',
 };

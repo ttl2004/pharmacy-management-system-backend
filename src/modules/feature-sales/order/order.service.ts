@@ -213,7 +213,7 @@ export class OrderService {
       const pending = await this.orders.lockAndCountPendingPos(tx, actorId);
       if (pending >= MAX_PENDING_POS_PER_STAFF) {
         throw badRequest(
-          `Bạn đang có ${pending} đơn chờ thu (tối đa ${MAX_PENDING_POS_PER_STAFF}) — thu tiền hoặc huỷ bớt đơn trước khi lập đơn mới`,
+          `Bạn đang có ${pending} đơn chờ thu (tối đa ${MAX_PENDING_POS_PER_STAFF}) - thu tiền hoặc huỷ bớt đơn trước khi lập đơn mới`,
         );
       }
       const customer = dto.customerPhone
@@ -626,7 +626,7 @@ export class OrderService {
     const head = await this.orders.findHead(tx, id, scopeWhere);
     if (!head) throw orderErrors.notFound();
     if (head.channel !== OrderChannel.POS) {
-      throw inventoryError(ErrorCode.INVALID_DOCUMENT_STATE, 'đơn online không sửa được — huỷ rồi đặt đơn mới');
+      throw inventoryError(ErrorCode.INVALID_DOCUMENT_STATE, 'đơn online không sửa được - huỷ rồi đặt đơn mới');
     }
     if (head.status !== OrderStatus.PENDING) throw orderErrors.wrongState(head.status);
     return head;

@@ -330,7 +330,7 @@ export class ProductService extends AbstractBaseService<Product> {
       if (bases.length !== 1 || live.filter((u) => u.isBaseUnit).length !== 1) {
         throw new ErrorException({
           code: ErrorCode.INVALID_DOCUMENT_STATE,
-          message: 'Không khôi phục được sản phẩm: không xác định được đơn vị bán lúc xoá — hãy tạo sản phẩm mới',
+          message: 'Không khôi phục được sản phẩm: không xác định được đơn vị bán lúc xoá - hãy tạo sản phẩm mới',
         });
       }
       // Cùng luật chống trùng quy cách như tạo/sửa (khoá `drug:<id>`), loại chính sản phẩm này.
@@ -561,7 +561,7 @@ export class ProductService extends AbstractBaseService<Product> {
   private controlledOf(drug: { specialControlType: number }, requested: boolean | undefined): true {
     if (requested === false) {
       throw this.badRequest(
-        `Thuốc thuộc danh mục kiểm soát đặc biệt (mã ${drug.specialControlType}) — không bỏ được cờ kiểm soát`,
+        `Thuốc thuộc danh mục kiểm soát đặc biệt (mã ${drug.specialControlType}) - không bỏ được cờ kiểm soát`,
       );
     }
     return true;
@@ -699,7 +699,7 @@ export class ProductService extends AbstractBaseService<Product> {
         code: hasInventory ? ErrorCode.PRODUCT_HAS_STOCK : ErrorCode.INVALID_DOCUMENT_STATE,
         message:
           `Không đổi được quy cách ${row.unit.name} (đang 1 = ${row.conversionRate}, muốn đổi thành ${rate}): ` +
-          `sản phẩm đã có ${reasons.join(' / ')} — hãy thêm đơn vị mới (vd. '${row.unit.name} ${rate}') thay vì sửa`,
+          `sản phẩm đã có ${reasons.join(' / ')} - hãy thêm đơn vị mới (vd. '${row.unit.name} ${rate}') thay vì sửa`,
       });
     }
   }

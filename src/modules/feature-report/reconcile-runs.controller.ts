@@ -63,7 +63,7 @@ export class ReconcileRunsController {
     if (toDate >= todayInVietnam()) {
       throw new ErrorException({
         code: ErrorCode.HTTP_BAD_REQUEST,
-        message: 'Chỉ đối soát tay tới hôm qua (toDate trước hôm nay) — ngày hôm nay được đối soát tự động lúc 00:15',
+        message: 'Chỉ đối soát tay tới hôm qua (toDate trước hôm nay) - ngày hôm nay được đối soát tự động lúc 00:15',
       });
     }
     if (daysBetweenDateOnly(fromDate, toDate) + 1 > RECONCILE_MAX_DAYS) {

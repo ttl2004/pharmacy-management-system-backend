@@ -166,7 +166,7 @@ export class GoodsReceiptDraftBuilder {
     const seen = new Set<string>();
     for (const item of items) {
       const key = `${item.productId}|${item.batchNumber}`;
-      if (seen.has(key)) throw badRequest(`Lô ${item.batchNumber} xuất hiện hai lần — gộp vào một dòng`);
+      if (seen.has(key)) throw badRequest(`Lô ${item.batchNumber} xuất hiện hai lần - gộp vào một dòng`);
       seen.add(key);
     }
   }

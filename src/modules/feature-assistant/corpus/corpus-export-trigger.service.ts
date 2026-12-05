@@ -72,11 +72,12 @@ export class CorpusExportTrigger {
   }
 
   /**
-   * Phiên bản mới thì luôn báo. Không đổi thì chỉ cron đêm và yêu cầu build lại toàn bộ gửi lại phiên bản mới nhất,
-   * để RAG lỡ tín hiệu trước đó vẫn bắt kịp.
+   * Phiên bản mới thì luôn báo. Không đổi thì cron đêm, nút bấm tay và yêu cầu build lại toàn bộ gửi lại phiên bản
+   * mới nhất, để RAG lỡ tín hiệu hoặc index lỗi trước đó vẫn bắt kịp.
    */
   private async signalRag(result: CorpusExportResult): Promise<void> {
-    const resend = result.status === 'unchanged' && (result.full || result.reasons.includes('nightly'));
+    const asked = result.full || result.reasons.some((reason) => reason === 'nightly' || reason === 'manual');
+    const resend = result.status === 'unchanged' && asked;
     if (!result.version || (result.status !== 'exported' && !resend)) return;
     try {
       await this.rag.requestReindex(result.version, result.full);

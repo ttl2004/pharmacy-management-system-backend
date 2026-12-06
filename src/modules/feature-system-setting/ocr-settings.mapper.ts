@@ -4,7 +4,7 @@ import type { OcrSettingsResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
 import {
   OCR_SETTING_FIELDS, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
-  OCR_UPLOAD_MAX_PDF_PAGES_KEY, type OcrSettingField,
+  OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY, type OcrSettingField,
 } from './ocr-setting-fields';
 
 /** Giá trị của các dòng nhóm "ocr", theo key. */
@@ -34,6 +34,8 @@ export function toOcrSettingsResponse(rows: OcrSettingRows): OcrSettingsResponse
       maxImageMb: read<number>(OCR_UPLOAD_MAX_IMAGE_MB_KEY),
       maxDocumentMb: read<number>(OCR_UPLOAD_MAX_DOCUMENT_MB_KEY),
       maxPdfPages: read<number>(OCR_UPLOAD_MAX_PDF_PAGES_KEY),
+      maxImportLeaflets: read<number>(OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY),
+      maxImportMb: read<number>(OCR_UPLOAD_MAX_IMPORT_MB_KEY),
     },
     vision: {
       apiKeyConfigured: configured('ocr.vision.api_key'),

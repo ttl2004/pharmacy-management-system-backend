@@ -28,6 +28,8 @@ import {
   OCR_UPLOAD_FILE_COUNT_MAX,
   OCR_UPLOAD_IMAGE_MB_MAX,
   OCR_UPLOAD_DOCUMENT_MB_MAX,
+  OCR_UPLOAD_IMPORT_LEAFLETS_MAX,
+  OCR_UPLOAD_IMPORT_MB_MAX,
   OCR_UPLOAD_PDF_PAGES_MAX,
 } from '../ocr-setting-fields';
 
@@ -172,6 +174,20 @@ export class UpdateOcrUploadRequest {
   @Max(OCR_UPLOAD_PDF_PAGES_MAX)
   @ApiPropertyOptional({ minimum: 1, maximum: OCR_UPLOAD_PDF_PAGES_MAX, example: 30 })
   maxPdfPages?: number;
+
+  @Omittable()
+  @IsInt()
+  @Min(1)
+  @Max(OCR_UPLOAD_IMPORT_LEAFLETS_MAX)
+  @ApiPropertyOptional({ minimum: 1, maximum: OCR_UPLOAD_IMPORT_LEAFLETS_MAX, example: 20 })
+  maxImportLeaflets?: number;
+
+  @Omittable()
+  @IsInt()
+  @Min(1)
+  @Max(OCR_UPLOAD_IMPORT_MB_MAX)
+  @ApiPropertyOptional({ minimum: 1, maximum: OCR_UPLOAD_IMPORT_MB_MAX, example: 100, description: 'MiB' })
+  maxImportMb?: number;
 }
 
 /** Body `PATCH /system-settings/ocr`: gửi trường nào cập nhật trường đó. */

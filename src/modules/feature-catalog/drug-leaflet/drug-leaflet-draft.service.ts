@@ -31,8 +31,14 @@ export class DrugLeafletDraftService {
   /**
    * Gửi file sang OCR, giữ file gốc và tạo bản nháp PROCESSING. OCR từ chối file thì báo lỗi, không lưu gì;
    * OCR không gọi được thì vẫn giữ file và tạo bản nháp FAILED để thử lại.
+   * `sourceName`: tên nguồn khi nhập hàng loạt (đường dẫn thư mục/file).
    */
-  async create(upload: LeafletUpload, actor: RequestActor, targetDrugId?: string): Promise<DrugLeafletDraftSummary> {
+  async create(
+    upload: LeafletUpload,
+    actor: RequestActor,
+    targetDrugId?: string,
+    sourceName?: string,
+  ): Promise<DrugLeafletDraftSummary> {
     if (targetDrugId && !(await this.repository.findTargetDrug(targetDrugId))) {
       throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Thuốc không tồn tại' });
     }
@@ -54,6 +60,7 @@ export class DrugLeafletDraftService {
       files: await this.files.save(id, upload.files),
       imageCount: upload.kind === 'IMAGES' ? upload.files.length : 0,
       targetDrugId: targetDrugId ?? null,
+      sourceName: sourceName ?? null,
       createdBy: actor.user.userId,
     });
     return this.summaryOf(draft);

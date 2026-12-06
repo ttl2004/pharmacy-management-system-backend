@@ -38,6 +38,18 @@ export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
     metadata: { description: 'Số trang tối đa của một PDF tờ HDSD' },
   },
   {
+    key: 'ocr.upload.max_import_leaflets',
+    value: 20,
+    type: 'integer',
+    metadata: { description: 'Số thuốc tối đa mỗi lần nhập HDSD hàng loạt' },
+  },
+  {
+    key: 'ocr.upload.max_import_mb',
+    value: 100,
+    type: 'integer',
+    metadata: { description: 'Dung lượng tối đa file nhập HDSD hàng loạt', unit: 'MiB' },
+  },
+  {
     key: 'ocr.engine',
     value: 'vision',
     type: 'string',

@@ -13,6 +13,7 @@ import { AuthzRepository } from './repositories/authz.repository';
 import { AuthzStrategy } from './strategies/auth.strategy';
 import { AuthConfig } from './auth.config';
 import { SessionStore, DbSessionStore, SessionTransactions } from './session.store';
+import { SessionUserResolver } from './session-user.resolver';
 import { TokenService } from './token.service';
 import { LoginFailureMonitor } from './login-failure.monitor';
 import { BruteForceDetector } from './brute-force.detector';
@@ -50,7 +51,8 @@ class AuthConfigModule {}
     LoginFailureMonitor,
     BruteForceDetector,
     { provide: SessionStore, useClass: DbSessionStore },
+    SessionUserResolver,
   ],
-  exports: [AuthzService, AuthzGuard, SessionStore, SessionTransactions, PasswordService],
+  exports: [AuthzService, AuthzGuard, SessionStore, SessionTransactions, PasswordService, SessionUserResolver],
 })
 export class AuthzModule {}

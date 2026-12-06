@@ -3,8 +3,7 @@ import { productionEnvWarnings, validateEnv } from './env.validation';
 const base = {
   DATABASE_URL: 'postgresql://u:p@h:5432/db',
   JWT_ACCESS_SECRET: 'x'.repeat(32),
-  DQG_SECRET_KEY: '0'.repeat(64),
-};
+  DQG_SECRET_KEY: '0'.repeat(64),};
 
 describe('validateEnv', () => {
   it('biến optional để trống trong .env.example không làm chết ứng dụng', () => {

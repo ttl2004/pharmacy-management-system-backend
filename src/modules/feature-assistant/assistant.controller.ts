@@ -7,6 +7,8 @@ import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { AssistantAnswerCollector, type StreamEnd } from './assistant-answer-collector';
+import { AssistantChatContextService, type RagChatRequest } from './assistant-chat-context.service';
+import { AssistantToolTicketService } from './tools/assistant-tool-ticket.service';
 import { AssistantHistoryService } from './assistant-history.service';
 import { AssistantChatRequest, AssistantFeedbackRequest } from './dtos/assistant.request';
 import { CHAT_MAX_DURATION_MS, RagServiceClient } from './rag-service.client';
@@ -26,6 +28,8 @@ export class AssistantController {
   constructor(
     private readonly rag: RagServiceClient,
     private readonly history: AssistantHistoryService,
+    private readonly chatContext: AssistantChatContextService,
+    private readonly tickets: AssistantToolTicketService,
   ) {}
 
   @Get('info')
@@ -42,7 +46,8 @@ export class AssistantController {
   @ApiProduces('text/event-stream')
   @ApiOperation({
     description:
-      'Hỏi đáp dạng SSE, chuyển tiếp nguyên luồng từ RAG service. Sự kiện: status, sources, delta, done, error. ' +
+      'Hỏi đáp dạng SSE, chuyển tiếp nguyên luồng từ RAG service. Sự kiện: status, tool-start, tool-result, sources, ' +
+      'delta, done, error. ' +
       'Có conversationId thì lưu câu hỏi và câu trả lời vào lịch sử (RECORD_NOT_FOUND nếu cuộc đã xoá).',
   })
   async chat(
@@ -50,6 +55,17 @@ export class AssistantController {
     @CurrentActor() actor: RequestActor,
     @Res() reply: FastifyReply,
   ): Promise<void> {
+    // Các trường lịch sử chỉ BE dùng; `mentions` / `cart` được đổi thành ngữ cảnh lấy từ DB trước khi sang RAG.
+    const { conversationId, answerMessageId, newConversation } = dto;
+    const ragRequest: RagChatRequest = {
+      question: dto.question,
+      history: dto.history?.map(({ role, content }) => ({ role, content })),
+      topK: dto.topK,
+      command: dto.command,
+      context: await this.chatContext.build(dto),
+      toolTicket: await this.tickets.issue(actor.user),
+    };
+
     const abort = new AbortController();
     // `close` bắn cả khi xong bình thường lẫn khi FE ngắt (bấm Dừng) — abort sau khi xong là vô hại,
     // còn ngắt giữa chừng thì RAG service dừng gọi LLM, không tốn token.
@@ -61,8 +77,6 @@ export class AssistantController {
       abort.abort();
     }, CHAT_MAX_DURATION_MS);
 
-    // Các trường lịch sử chỉ BE dùng, không chuyển sang RAG.
-    const { conversationId, answerMessageId, newConversation, ...ragRequest } = dto;
     const answerId = conversationId ? answerMessageId : undefined;
     const collector = new AssistantAnswerCollector();
     const save = async (end: StreamEnd) => {

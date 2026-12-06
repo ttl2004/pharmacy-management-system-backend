@@ -6,11 +6,16 @@ export interface TurnResult {
   status: 'DONE' | 'STOPPED' | 'ERROR';
   error: string | null;
   sources: unknown[] | null;
+  /** Kết quả gốc của các công cụ AI đã gọi, theo thứ tự nhận. */
+  toolResults: unknown[] | null;
   ragAnswerId: string | null;
   /** Phiên bản corpus RAG đã dùng để trả lời; null khi RAG bản cũ không gửi. */
   corpusVersion: string | null;
   usage: UsageEntry[];
 }
+
+const MAX_TOOL_RESULTS = 20;
+const MAX_TOOL_RESULT_CHARS = 50_000;
 
 /** Luồng kết thúc thế nào: RAG đóng bình thường, người dùng ngắt, hay hỏng (kèm câu thông báo). */
 export type StreamEnd = { kind: 'closed' } | { kind: 'aborted' } | { kind: 'failed'; message: string };
@@ -22,6 +27,9 @@ type EventData = {
   corpusVersion?: unknown;
   message?: unknown;
   usage?: unknown;
+  callId?: unknown;
+  name?: unknown;
+  ok?: unknown;
 };
 
 /**
@@ -35,6 +43,7 @@ export class AssistantAnswerCollector {
   private dataLines: string[] = [];
   private content = '';
   private sources: unknown[] | null = null;
+  private toolResults: unknown[] = [];
   private ragAnswerId: string | null = null;
   private corpusVersion: string | null = null;
   private usage: UsageEntry[] = [];
@@ -56,6 +65,7 @@ export class AssistantAnswerCollector {
     const base = {
       content: this.content,
       sources: this.sources,
+      toolResults: this.toolResults.length ? this.toolResults : null,
       ragAnswerId: this.ragAnswerId,
       corpusVersion: this.corpusVersion,
       usage: this.usage,
@@ -88,6 +98,7 @@ export class AssistantAnswerCollector {
     }
     if (event === 'delta' && typeof data.text === 'string') this.content += data.text;
     else if (event === 'sources' && Array.isArray(data.sources)) this.sources = data.sources;
+    else if (event === 'tool-result') this.addToolResult(data, raw.length);
     else if (event === 'done') {
       this.done = true;
       if (typeof data.answerId === 'string') this.ragAnswerId = data.answerId.slice(0, 200);
@@ -97,5 +108,12 @@ export class AssistantAnswerCollector {
       this.usage = parseUsageEntries(data.usage);
       this.errorMessage = typeof data.message === 'string' ? data.message : 'Trợ lý trả lỗi';
     }
+  }
+
+  /** Kết quả quá lớn chỉ giữ phần định danh, để một lượt hỏi không phình dòng lịch sử. */
+  private addToolResult(data: EventData, size: number): void {
+    if (this.toolResults.length >= MAX_TOOL_RESULTS) return;
+    const { callId, name, ok } = data;
+    this.toolResults.push(size > MAX_TOOL_RESULT_CHARS ? { callId, name, ok, truncated: true } : data);
   }
 }

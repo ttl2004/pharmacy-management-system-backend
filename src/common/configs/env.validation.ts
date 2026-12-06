@@ -144,7 +144,8 @@ export const envSchema = z
         'RAG_SERVICE_URL phải là URL http(s)',
       )
       .default('http://127.0.0.1:8790'),
-    // Gửi qua header X-Internal-Key; phải trùng RAG_INTERNAL_KEY bên RAG service. Bỏ trống = không gửi.
+    // Gửi qua header X-Internal-Key; phải trùng RAG_INTERNAL_KEY bên RAG service. Bỏ trống = không gửi,
+    // và RAG không gọi được các công cụ nội bộ /internal/assistant-tools.
     RAG_INTERNAL_KEY: z.string().optional(),
 
     //- OCR service đọc tờ HDSD (repo pharmacy-ocr). Bỏ trống URL = tắt tính năng nhập thuốc từ ảnh.

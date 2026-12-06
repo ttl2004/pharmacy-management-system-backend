@@ -19,6 +19,34 @@ import {
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
+export const ASSISTANT_COMMANDS = ['tuong-tac', 'ton-kho'] as const;
+export type AssistantCommand = (typeof ASSISTANT_COMMANDS)[number];
+
+const MAX_MENTIONS = 10;
+const MAX_CART_ITEMS = 50;
+
+/** Thuốc được nhắc bằng `@`. Chỉ có loại thuốc: thông tin khách hàng không được đi sang AI. */
+export class AssistantMentionInput {
+  @IsIn(['drug'])
+  @ApiProperty({ enum: ['drug'] })
+  type: 'drug';
+
+  @IsUUID()
+  @ApiProperty({ description: 'Id hàng hoá.' })
+  id: string;
+
+  @IsString()
+  @MaxLength(200)
+  @ApiProperty({ description: 'Chữ hiển thị trong câu hỏi; BE dùng tên trong DB, không dùng trường này.' })
+  label: string;
+}
+
+export class AssistantCartItem {
+  @IsUUID()
+  @ApiProperty()
+  productId: string;
+}
+
 /** Giới hạn khớp với RAG service (base-rag/api.py) để lỗi bị chặn ở BE, không đi tới RAG mới báo. */
 export class AssistantChatTurn {
   @IsIn(['user', 'assistant'])
@@ -29,6 +57,14 @@ export class AssistantChatTurn {
   @MaxLength(8000)
   @ApiProperty()
   content: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_MENTIONS)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantMentionInput)
+  @ApiPropertyOptional({ type: [AssistantMentionInput], description: 'Thuốc đã `@` ở lượt hỏi đó.' })
+  mentions?: AssistantMentionInput[];
 }
 
 export class AssistantChatRequest {
@@ -53,6 +89,27 @@ export class AssistantChatRequest {
   @Max(15)
   @ApiPropertyOptional({ description: 'Số đoạn truy xuất; bỏ trống = mặc định của RAG service.' })
   topK?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_MENTIONS)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantMentionInput)
+  @ApiPropertyOptional({ type: [AssistantMentionInput] })
+  mentions?: AssistantMentionInput[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_CART_ITEMS)
+  @ValidateNested({ each: true })
+  @Type(() => AssistantCartItem)
+  @ApiPropertyOptional({ type: [AssistantCartItem], description: 'Hàng trong giỏ đang mở ở POS.' })
+  cart?: AssistantCartItem[];
+
+  @IsOptional()
+  @IsIn(ASSISTANT_COMMANDS)
+  @ApiPropertyOptional({ enum: ASSISTANT_COMMANDS, description: 'Lệnh `/` ép AI dùng công cụ tương ứng.' })
+  command?: AssistantCommand;
 
   @IsOptional()
   @IsUUID()

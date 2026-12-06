@@ -28,5 +28,7 @@ import { StockLedgerDocumentsService } from './ledger/stock-ledger-documents.ser
     BranchProductSearchService,
     BranchProductSearchRepository,
   ],
+  // Công cụ của trợ lý đọc tồn và tìm hàng qua đúng hai service này.
+  exports: [StockQueryService, BranchProductSearchService],
 })
 export class StockModule {}

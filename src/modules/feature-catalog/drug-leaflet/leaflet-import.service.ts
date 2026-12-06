@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
@@ -29,6 +29,7 @@ export class LeafletImportResponse {
 @Injectable()
 export class LeafletImportService {
   /** Người dùng đang có import chạy (trong bộ nhớ, một tiến trình): mỗi người chỉ 1 import cùng lúc. */
+  private readonly logger = new Logger(LeafletImportService.name);
   private readonly running = new Set<string>();
 
   constructor(
@@ -39,7 +40,8 @@ export class LeafletImportService {
   /** Đọc file, tách thành các thuốc rồi tạo bản nháp lần lượt (không song song); lỗi một thuốc không ảnh hưởng thuốc khác. */
   async import(request: FastifyRequest, actor: RequestActor): Promise<LeafletImportResponse> {
     const userId = actor.user.userId;
-    if (this.running.has(userId)) throw leafletImportRejected('Bạn đang có một lần nhập HDSD hàng loạt chưa xong, hãy chờ nó hoàn tất');
+    if (this.running.has(userId))
+      throw leafletImportRejected('Bạn đang có một lần nhập HDSD hàng loạt chưa xong, hãy chờ nó hoàn tất');
     this.running.add(userId);
     try {
       const limits = await this.ocrSettings.getUploadLimits();
@@ -50,9 +52,12 @@ export class LeafletImportService {
           : input.files.map(({ file, kind }) => documentCandidate(file.filename, file, kind, limits.maxDocumentMb));
 
       const valid = candidates.filter((candidate) => candidate.status === 'READY').length;
-      if (valid === 0) throw leafletImportRejected('Không có thuốc hợp lệ nào để nhập (cần ảnh trong thư mục, hoặc file PDF, DOCX)');
+      if (valid === 0)
+        throw leafletImportRejected('Không có thuốc hợp lệ nào để nhập (cần ảnh trong thư mục, hoặc file PDF, DOCX)');
       if (valid > limits.maxImportLeaflets) {
-        throw leafletImportRejected(`Có ${valid} thuốc hợp lệ, vượt giới hạn ${limits.maxImportLeaflets} thuốc mỗi lần nhập`);
+        throw leafletImportRejected(
+          `Có ${valid} thuốc hợp lệ, vượt giới hạn ${limits.maxImportLeaflets} thuốc mỗi lần nhập`,
+        );
       }
 
       const items: LeafletImportItemResponse[] = [];
@@ -79,6 +84,12 @@ export class LeafletImportService {
       const draft = await this.drafts.create(candidate.upload, actor, undefined, source.slice(0, 500));
       return { source, kind, imageCount, status: 'CREATED', draftId: draft.id, message: null };
     } catch (error) {
+      if (!(error instanceof ErrorException)) {
+        this.logger.error(
+          `Nhập HDSD hàng loạt: lỗi tạo bản nháp cho "${source}"`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
       const message = error instanceof ErrorException ? error.message : 'Không tạo được bản nháp';
       return { source, kind, imageCount, status: 'FAILED', draftId: null, message };
     }

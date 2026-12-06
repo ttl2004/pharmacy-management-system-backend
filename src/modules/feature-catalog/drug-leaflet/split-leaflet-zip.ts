@@ -11,7 +11,7 @@ export const ZIP_MAX_ENTRIES = 1000;
 export type LeafletSplitLimits = { maxImages: number; maxImageMb: number; maxDocumentMb: number };
 
 const JUNK_NAMES = new Set(['thumbs.db', 'desktop.ini']);
-const ROOT_IMAGES_SOURCE = '(gốc ZIP)';
+const ROOT_IMAGES_SOURCE = '(thư mục gốc của ZIP)';
 
 const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
@@ -28,7 +28,14 @@ export function documentCandidate(
   maxDocumentMb: number,
 ): LeafletImportCandidate {
   if (file.buffer.length > maxDocumentMb * BYTES_PER_MIB) {
-    return { source, kind, imageCount: 0, status: 'FAILED', message: `Tài liệu vượt ${maxDocumentMb} MiB`, upload: null };
+    return {
+      source,
+      kind,
+      imageCount: 0,
+      status: 'FAILED',
+      message: `Tài liệu vượt ${maxDocumentMb} MiB`,
+      upload: null,
+    };
   }
   return { source, kind, imageCount: 0, status: 'READY', message: null, upload: { kind, files: [file] } };
 }
@@ -36,9 +43,13 @@ export function documentCandidate(
 /**
  * Tách ZIP thành các thuốc dự kiến: mỗi PDF/DOCX là 1 thuốc, mỗi thư mục chứa ảnh trực tiếp là 1 thuốc.
  * Loại file xác định theo nội dung byte. ZIP hỏng hoặc vượt chốt an toàn thì ném DRUG_LEAFLET_IMPORT_REJECTED
- * (kiểm `originalSize` trong bộ lọc, trước khi giải nén nội dung).
+ * (kiểm `max(size, originalSize)` trong bộ lọc, trước khi giải nén nội dung).
  */
-export function splitLeafletZip(data: Uint8Array, limits: LeafletSplitLimits): LeafletImportCandidate[] {
+export function splitLeafletZip(
+  data: Uint8Array,
+  limits: LeafletSplitLimits,
+  maxTotalBytes: number = ZIP_MAX_TOTAL_BYTES,
+): LeafletImportCandidate[] {
   let entries = 0;
   let totalBytes = 0;
   let extracted: Record<string, Uint8Array>;
@@ -49,9 +60,12 @@ export function splitLeafletZip(data: Uint8Array, limits: LeafletSplitLimits): L
         if (entries > ZIP_MAX_ENTRIES) throw leafletImportRejected(`ZIP có quá ${ZIP_MAX_ENTRIES} mục`);
         const segments = info.name.replace(/\\/g, '/').split('/');
         if (info.name.endsWith('/') || isJunk(segments)) return false;
-        totalBytes += info.originalSize;
-        if (totalBytes > ZIP_MAX_TOTAL_BYTES) {
-          throw leafletImportRejected(`Dung lượng sau giải nén của ZIP vượt ${ZIP_MAX_TOTAL_BYTES / BYTES_PER_MIB} MiB`);
+        // Entry stored: fflate cấp phát theo `size`, còn `originalSize` do người gửi tự khai, nên lấy số lớn hơn.
+        totalBytes += Math.max(info.size, info.originalSize);
+        if (totalBytes > maxTotalBytes) {
+          throw leafletImportRejected(
+            `Dung lượng sau giải nén của ZIP vượt ${Math.round(maxTotalBytes / BYTES_PER_MIB)} MiB`,
+          );
         }
         return true;
       },
@@ -70,7 +84,14 @@ export function splitLeafletZip(data: Uint8Array, limits: LeafletSplitLimits): L
     const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const type = detectLeafletFileType(buffer);
     if (!type) {
-      items.push({ source: path, kind: null, imageCount: 0, status: 'SKIPPED', message: 'Không phải ảnh, PDF hoặc DOCX', upload: null });
+      items.push({
+        source: path,
+        kind: null,
+        imageCount: 0,
+        status: 'SKIPPED',
+        message: 'Không phải ảnh, PDF hoặc DOCX',
+        upload: null,
+      });
       continue;
     }
     const file: LeafletUploadFile = {
@@ -101,7 +122,12 @@ export function splitLeafletZip(data: Uint8Array, limits: LeafletSplitLimits): L
     files.sort((a, b) => naturalCompare(a.filename, b.filename));
     const base = { source: dir, kind: 'IMAGES' as const, imageCount: files.length };
     if (files.length > limits.maxImages) {
-      items.push({ ...base, status: 'FAILED', message: `Thư mục có ${files.length} ảnh, tối đa ${limits.maxImages} ảnh`, upload: null });
+      items.push({
+        ...base,
+        status: 'FAILED',
+        message: `Thư mục có ${files.length} ảnh, tối đa ${limits.maxImages} ảnh`,
+        upload: null,
+      });
     } else if (files.some((file) => file.buffer.length > limits.maxImageMb * BYTES_PER_MIB)) {
       items.push({ ...base, status: 'FAILED', message: `Có ảnh vượt ${limits.maxImageMb} MiB`, upload: null });
     } else {

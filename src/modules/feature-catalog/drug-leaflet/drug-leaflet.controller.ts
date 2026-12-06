@@ -84,7 +84,7 @@ export class DrugLeafletController {
       'Nhập tờ HDSD hàng loạt qua trường `files`: ĐÚNG 1 file ZIP, hoặc nhiều file PDF/DOCX (được trộn PDF và DOCX). ' +
       'Không trộn ZIP với file khác, không nhận ảnh lẻ (ảnh chỉ qua ZIP). Trong ZIP: mỗi PDF/DOCX là 1 thuốc; ảnh gom ' +
       'theo thư mục chứa trực tiếp, mỗi thư mục là 1 thuốc; bỏ qua thư mục, `__MACOSX/`, file bắt đầu bằng `.`, ' +
-      '`Thumbs.db`, `desktop.ini`; file khác loại ghi SKIPPED. Bản nháp tạo lần lượt, không gắn thuốc, lưu `sourceName`; ' +
+      '`Thumbs.db`, `desktop.ini`; file khác loại ghi SKIPPED. Bản nháp tạo lần lượt (nên số thuốc tối đa mỗi lần nhập chỉ 1..50 để không vượt thời gian chờ của proxy), không gắn thuốc, lưu `sourceName`; ' +
       'lỗi một thuốc ghi FAILED, không ảnh hưởng thuốc khác. Giới hạn: `maxImportMb`, `maxImportLeaflets` ở ' +
       'GET /drug-leaflet-draft/upload-limits; cố định: tổng sau giải nén 300 MiB, tối đa 1000 mục trong ZIP, mỗi người ' +
       '1 lần nhập cùng lúc. Vi phạm các điều kiện trên thì từ chối cả lô (DRUG_LEAFLET_IMPORT_REJECTED).',

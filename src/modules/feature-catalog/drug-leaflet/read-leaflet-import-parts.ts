@@ -9,8 +9,7 @@ import type { LeafletUploadFile } from './read-leaflet-upload-parts';
 
 /** Đầu vào import: đúng 1 ZIP, hoặc nhiều PDF/DOCX. */
 export type LeafletImportInput =
-  | { type: 'ZIP'; zip: Buffer }
-  | { type: 'DOCUMENTS'; files: Array<{ file: LeafletUploadFile; kind: 'PDF' | 'DOCX' }> };
+  { type: 'ZIP'; zip: Buffer } | { type: 'DOCUMENTS'; files: Array<{ file: LeafletUploadFile; kind: 'PDF' | 'DOCX' }> };
 
 const FILE_FIELD_NAMES = new Set(['files', 'files[]']);
 

@@ -32,10 +32,10 @@ export const OCR_UPLOAD_MAX_IMPORT_MB_KEY = 'ocr.upload.max_import_mb';
 /** Proxy phía trước nhận tối đa 110 MiB mỗi request. */
 export const OCR_UPLOAD_DOCUMENT_MB_MAX = 100;
 export const OCR_UPLOAD_PDF_PAGES_MAX = 500;
-/** Số thuốc tối đa một lần nhập HDSD hàng loạt. */
-export const OCR_UPLOAD_IMPORT_LEAFLETS_MAX = 200;
-/** Dung lượng tối đa (MiB) của file nhập HDSD hàng loạt. */
-export const OCR_UPLOAD_IMPORT_MB_MAX = 500;
+/** Số thuốc tối đa một lần nhập HDSD hàng loạt (tạo lần lượt, giữ dưới proxy_read_timeout 300s). */
+export const OCR_UPLOAD_IMPORT_LEAFLETS_MAX = 50;
+/** Dung lượng tối đa (MiB) của file nhập HDSD hàng loạt (nginx client_max_body_size 110m). */
+export const OCR_UPLOAD_IMPORT_MB_MAX = 100;
 
 export type OcrSettingField = {
   key: string;

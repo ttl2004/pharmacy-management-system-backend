@@ -57,6 +57,12 @@ export class OcrUploadSettingsResponse {
 
   @ApiProperty({ type: Number, nullable: true, example: 30, description: 'Số trang PDF tối đa' })
   maxPdfPages: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 20, description: 'Số thuốc tối đa mỗi lần nhập HDSD hàng loạt' })
+  maxImportLeaflets: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 100, description: 'Dung lượng file nhập HDSD hàng loạt (MiB)' })
+  maxImportMb: number | null;
 }
 
 export class OcrUploadLimitsResponse {
@@ -71,6 +77,12 @@ export class OcrUploadLimitsResponse {
 
   @ApiProperty({ type: Number, minimum: 1, example: 30, description: 'Số trang PDF tối đa' })
   maxPdfPages: number;
+
+  @ApiProperty({ type: Number, minimum: 1, example: 20, description: 'Số thuốc tối đa mỗi lần nhập HDSD hàng loạt' })
+  maxImportLeaflets: number;
+
+  @ApiProperty({ type: Number, minimum: 1, example: 100, description: 'Dung lượng file nhập HDSD hàng loạt (MiB)' })
+  maxImportMb: number;
 }
 
 export class OcrFeedbackSettingsResponse {

@@ -4,7 +4,7 @@ import { readLeafletUploadParts } from './read-leaflet-upload-parts';
 
 describe('leaflet multipart limits', () => {
   const app = Fastify();
-  const limits = { maxImages: 2, maxImageMb: 1, maxDocumentMb: 2, maxPdfPages: 30 };
+  const limits = { maxImages: 2, maxImageMb: 1, maxDocumentMb: 2, maxPdfPages: 30, maxImportLeaflets: 20, maxImportMb: 100 };
   const mib = 1024 * 1024;
 
   beforeAll(async () => {

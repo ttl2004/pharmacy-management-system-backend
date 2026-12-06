@@ -27,9 +27,15 @@ export const OCR_UPLOAD_MAX_IMAGES_KEY = 'ocr.upload.max_images';
 export const OCR_UPLOAD_MAX_IMAGE_MB_KEY = 'ocr.upload.max_image_mb';
 export const OCR_UPLOAD_MAX_DOCUMENT_MB_KEY = 'ocr.upload.max_document_mb';
 export const OCR_UPLOAD_MAX_PDF_PAGES_KEY = 'ocr.upload.max_pdf_pages';
+export const OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY = 'ocr.upload.max_import_leaflets';
+export const OCR_UPLOAD_MAX_IMPORT_MB_KEY = 'ocr.upload.max_import_mb';
 /** Proxy phía trước nhận tối đa 110 MiB mỗi request. */
 export const OCR_UPLOAD_DOCUMENT_MB_MAX = 100;
 export const OCR_UPLOAD_PDF_PAGES_MAX = 500;
+/** Số thuốc tối đa một lần nhập HDSD hàng loạt. */
+export const OCR_UPLOAD_IMPORT_LEAFLETS_MAX = 200;
+/** Dung lượng tối đa (MiB) của file nhập HDSD hàng loạt. */
+export const OCR_UPLOAD_IMPORT_MB_MAX = 500;
 
 export type OcrSettingField = {
   key: string;
@@ -45,6 +51,8 @@ export const OCR_SETTING_FIELDS: readonly OcrSettingField[] = [
   { key: OCR_UPLOAD_MAX_IMAGE_MB_KEY, path: 'upload.maxImageMb', secret: false },
   { key: OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, path: 'upload.maxDocumentMb', secret: false },
   { key: OCR_UPLOAD_MAX_PDF_PAGES_KEY, path: 'upload.maxPdfPages', secret: false },
+  { key: OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, path: 'upload.maxImportLeaflets', secret: false },
+  { key: OCR_UPLOAD_MAX_IMPORT_MB_KEY, path: 'upload.maxImportMb', secret: false },
   { key: 'ocr.vision.api_key', path: 'vision.apiKey', secret: true },
   { key: 'ocr.vision.timeout_seconds', path: 'vision.timeoutSeconds', secret: false },
   { key: 'ocr.extraction.provider', path: 'extraction.provider', secret: false },

@@ -4,10 +4,12 @@ import { randomUUID } from 'node:crypto';
 import type { RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
+import { CreateTextLeafletDraftRequest } from './dtos/create-text-leaflet-draft.request';
 import { DrugLeafletDraftDetail, DrugLeafletDraftSummary, toDraftSummary } from './dtos/drug-leaflet-draft.response';
 import { LeafletDraftDetailReader } from './leaflet-draft-detail.reader';
 import { fileAt, LeafletFileStore, toStoredFiles } from './leaflet-file-store';
-import { LeafletOcrSyncService } from './leaflet-ocr-sync.service';
+import { LeafletOcrSyncService, withoutNul } from './leaflet-ocr-sync.service';
+import { normalizeLeafletText } from './leaflet-text-metrics';
 import { OcrInvalidStateError, OcrServiceClient } from './ocr-service.client';
 import type { LeafletUpload } from './read-leaflet-upload-parts';
 import { DrugLeafletDraftRepository, OPEN_DRAFT_STATUSES } from './repositories/drug-leaflet-draft.repository';
@@ -52,6 +54,33 @@ export class DrugLeafletDraftService {
       files: await this.files.save(id, upload.files),
       imageCount: upload.kind === 'IMAGES' ? upload.files.length : 0,
       targetDrugId: targetDrugId ?? null,
+      createdBy: actor.user.userId,
+    });
+    return this.summaryOf(draft);
+  }
+
+  /**
+   * Bản nháp từ text có sẵn: không file, không OCR, vào thẳng READY với `rawText` là text đã dán (chỉ bỏ ký tự NUL) để
+   * đi tiếp luồng sửa và duyệt như bản nháp OCR.
+   */
+  async createFromText(dto: CreateTextLeafletDraftRequest, actor: RequestActor): Promise<DrugLeafletDraftSummary> {
+    const text = withoutNul(dto.text);
+    if (!normalizeLeafletText(text)) {
+      throw new ErrorException({ code: ErrorCode.HTTP_BAD_REQUEST, message: 'Nội dung tờ HDSD đang trống' });
+    }
+    if (dto.targetDrugId && !(await this.repository.findTargetDrug(dto.targetDrugId))) {
+      throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Thuốc không tồn tại' });
+    }
+    const draft = await this.repository.create({
+      extractionId: null,
+      status: 'READY',
+      fileKind: 'TEXT',
+      files: [],
+      imageCount: 0,
+      method: 'PASTED_TEXT',
+      machineText: text,
+      rawText: text,
+      targetDrugId: dto.targetDrugId ?? null,
       createdBy: actor.user.userId,
     });
     return this.summaryOf(draft);

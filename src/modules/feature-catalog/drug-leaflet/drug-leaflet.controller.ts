@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
@@ -9,6 +9,7 @@ import { PermissionGuard } from '../../feature-auth/permission/guards/permission
 import { OcrUploadLimitsResponse } from '../../feature-system-setting/dtos/ocr-settings.response';
 import { OcrSettingsService } from '../../feature-system-setting/ocr-settings.service';
 import { DrugLeafletDraftService } from './drug-leaflet-draft.service';
+import { CreateTextLeafletDraftRequest } from './dtos/create-text-leaflet-draft.request';
 import { DrugLeafletDraftDetail } from './dtos/drug-leaflet-draft.response';
 import { readLeafletUploadParts } from './read-leaflet-upload-parts';
 import { sendLeafletFile } from './send-leaflet-file';
@@ -64,6 +65,17 @@ export class DrugLeafletController {
   ) {
     const upload = await readLeafletUploadParts(request, await this.ocrSettings.getUploadLimits());
     return this.draftService.create(upload, actor, targetDrugId);
+  }
+
+  @RequirePermissions('product:create')
+  @Post('text')
+  @ApiOperation({
+    description:
+      'Tạo bản nháp từ text tờ HDSD có sẵn, không cần file và không qua OCR. Bản nháp vào thẳng READY, ' +
+      'đi tiếp luồng sửa, duyệt và gắn thuốc như bản nháp OCR. `targetDrugId`: tải cho một thuốc đã có.',
+  })
+  createFromText(@Body() dto: CreateTextLeafletDraftRequest, @CurrentActor() actor: RequestActor) {
+    return this.draftService.createFromText(dto, actor);
   }
 
   @RequirePermissions('product:read')

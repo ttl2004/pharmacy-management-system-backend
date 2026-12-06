@@ -457,6 +457,8 @@ enum LeafletFileKind {
   IMAGES
   PDF
   DOCX
+  /// Không có file: người dùng dán text có sẵn.
+  TEXT
 }
 
 /// Cách lấy text từ file gốc.
@@ -466,6 +468,8 @@ enum LeafletExtractionMethod {
   PDF_OCR
   PDF_MIXED
   DOCX_TEXT
+  /// Text do người dùng dán, không qua OCR.
+  PASTED_TEXT
 }
 
 /// Trạng thái trích field từ text đã duyệt.

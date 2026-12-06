@@ -9,7 +9,7 @@ import { DrugLeafletDraftRepository } from './repositories/drug-leaflet-draft.re
 const MAX_SUPERSEDED_HOPS = 3;
 
 /** PostgreSQL không nhận ký tự NUL trong text: ghi lỗi thì bản nháp kẹt PROCESSING mãi. */
-const withoutNul = (text: string | null | undefined) => (text ?? '').replaceAll('\u0000', '');
+export const withoutNul = (text: string | null | undefined) => (text ?? '').replaceAll('\u0000', '');
 
 /** Đồng bộ bản nháp với job trích text bên OCR service. */
 @Injectable()

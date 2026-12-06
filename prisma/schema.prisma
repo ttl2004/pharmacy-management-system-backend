@@ -571,6 +571,8 @@ model DrugLeafletDraft {
   error            String?                @db.Text
   imageCount       Int
   fileKind         LeafletFileKind        @default(IMAGES)
+  /// Tên nguồn khi nhập hàng loạt: đường dẫn thư mục/file trong ZIP hoặc tên file; null với bản nháp tải lẻ.
+  sourceName       String?                @db.VarChar(500)
   /// File gốc trong kho riêng tư: [{key, name, contentType, size}].
   files            Json                   @default("[]")
   method           LeafletExtractionMethod?

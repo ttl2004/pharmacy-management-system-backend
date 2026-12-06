@@ -9,6 +9,7 @@ import {
   LeafletFileKind,
 } from '@prisma/client';
 import { toStoredFiles } from '../leaflet-file-store';
+import { normalizeLeafletText } from '../leaflet-text-metrics';
 import type { LeafletDrugFields, OcrFieldKey } from '../ocr-field-mapping';
 
 export class DrugLeafletDraftCreatorResponse {
@@ -28,6 +29,8 @@ export class DrugLeafletDraftSummary {
   @ApiProperty({ type: String, nullable: true }) error: string | null;
   @ApiProperty({ enum: LeafletFileKind }) fileKind: LeafletFileKind;
   @ApiProperty({ description: '0 với tài liệu PDF/DOCX' }) imageCount: number;
+  @ApiProperty({ type: String, nullable: true, description: 'Tên thư mục/file nguồn khi nhập hàng loạt' }) sourceName: string | null;
+  @ApiProperty({ description: 'READY nhưng không đọc được chữ nào (vd DOCX chỉ chứa ảnh)' }) textEmpty: boolean;
   @ApiProperty({ type: [LeafletFileResponse] }) files: LeafletFileResponse[];
   @ApiProperty({ description: 'ISO 8601' }) createdAt: string;
   @ApiProperty({ type: DrugLeafletDraftCreatorResponse }) createdBy: DrugLeafletDraftCreatorResponse;
@@ -77,6 +80,8 @@ export function toDraftSummary(draft: DrugLeafletDraft, names: Map<string, strin
     error: draft.error,
     fileKind: draft.fileKind,
     imageCount: draft.imageCount,
+    sourceName: draft.sourceName,
+    textEmpty: draft.status === 'READY' && !normalizeLeafletText(draft.rawText ?? ''),
     files: toStoredFiles(draft.files).map(({ name, contentType }, index) => ({ index, name, contentType })),
     createdAt: draft.createdAt as unknown as string,
     createdBy: { id: creatorId, name: names.get(creatorId) ?? '' },

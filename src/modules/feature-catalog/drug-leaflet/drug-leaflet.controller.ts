@@ -11,6 +11,7 @@ import { OcrSettingsService } from '../../feature-system-setting/ocr-settings.se
 import { DrugLeafletDraftService } from './drug-leaflet-draft.service';
 import { CreateTextLeafletDraftRequest } from './dtos/create-text-leaflet-draft.request';
 import { DrugLeafletDraftDetail } from './dtos/drug-leaflet-draft.response';
+import { LeafletImportResponse, LeafletImportService } from './leaflet-import.service';
 import { readLeafletUploadParts } from './read-leaflet-upload-parts';
 import { sendLeafletFile } from './send-leaflet-file';
 
@@ -25,13 +26,14 @@ import { sendLeafletFile } from './send-leaflet-file';
   status: 400,
   description:
     'Mã lỗi: RECORD_NOT_FOUND (1600), OCR_SERVICE_UNAVAILABLE (1612), DRUG_LEAFLET_IMAGE_REJECTED (1613), ' +
-    'DRUG_LEAFLET_DRAFT_CLOSED (1614)',
+    'DRUG_LEAFLET_DRAFT_CLOSED (1614), DRUG_LEAFLET_IMPORT_REJECTED (1633)',
 })
 @UseGuards(AuthzGuard, PermissionGuard)
 export class DrugLeafletController {
   constructor(
     private readonly draftService: DrugLeafletDraftService,
     private readonly ocrSettings: OcrSettingsService,
+    private readonly importService: LeafletImportService,
   ) {}
 
   @RequirePermissions('product:create')
@@ -65,6 +67,31 @@ export class DrugLeafletController {
   ) {
     const upload = await readLeafletUploadParts(request, await this.ocrSettings.getUploadLimits());
     return this.draftService.create(upload, actor, targetDrugId);
+  }
+
+  @RequirePermissions('product:create')
+  @Post('import')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['files'],
+      properties: { files: { type: 'array', minItems: 1, items: { type: 'string', format: 'binary' } } },
+    },
+  })
+  @ApiOperation({
+    description:
+      'Nhập tờ HDSD hàng loạt qua trường `files`: ĐÚNG 1 file ZIP, hoặc nhiều file PDF/DOCX (được trộn PDF và DOCX). ' +
+      'Không trộn ZIP với file khác, không nhận ảnh lẻ (ảnh chỉ qua ZIP). Trong ZIP: mỗi PDF/DOCX là 1 thuốc; ảnh gom ' +
+      'theo thư mục chứa trực tiếp, mỗi thư mục là 1 thuốc; bỏ qua thư mục, `__MACOSX/`, file bắt đầu bằng `.`, ' +
+      '`Thumbs.db`, `desktop.ini`; file khác loại ghi SKIPPED. Bản nháp tạo lần lượt, không gắn thuốc, lưu `sourceName`; ' +
+      'lỗi một thuốc ghi FAILED, không ảnh hưởng thuốc khác. Giới hạn: `maxImportMb`, `maxImportLeaflets` ở ' +
+      'GET /drug-leaflet-draft/upload-limits; cố định: tổng sau giải nén 300 MiB, tối đa 1000 mục trong ZIP, mỗi người ' +
+      '1 lần nhập cùng lúc. Vi phạm các điều kiện trên thì từ chối cả lô (DRUG_LEAFLET_IMPORT_REJECTED).',
+  })
+  @ApiOkResponse({ type: LeafletImportResponse })
+  importLeaflets(@Req() request: FastifyRequest, @CurrentActor() actor: RequestActor) {
+    return this.importService.import(request, actor);
   }
 
   @RequirePermissions('product:create')

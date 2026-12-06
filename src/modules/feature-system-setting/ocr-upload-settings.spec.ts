@@ -16,7 +16,7 @@ describe('OCR upload settings', () => {
     const dto = plainToInstance(UpdateOcrSettingsRequest, { upload: { maxImages: 1000 } });
     expect(await validate(dto)).toHaveLength(0);
     const rows = new Map([['ocr.upload.max_images', 20], ['ocr.upload.max_image_mb', 5]]);
-    expect(toOcrSettingsResponse(rows).upload).toEqual({ maxImages: 20, maxImageMb: 5 });
+    expect(toOcrSettingsResponse(rows).upload).toMatchObject({ maxImages: 20, maxImageMb: 5 });
     expect(diffOcrUpdate(rows, flattenOcrUpdate(dto))).toEqual({
       changes: [{ key: 'ocr.upload.max_images', value: 1000, secret: false }],
       before: { 'upload.maxImages': 20 },

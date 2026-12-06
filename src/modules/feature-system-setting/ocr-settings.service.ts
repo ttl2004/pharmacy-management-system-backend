@@ -12,6 +12,7 @@ import {
   OCR_SETTING_AUDIT_ENTITY_ID, OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX,
   OCR_UPLOAD_IMAGE_MB_MAX, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
   OCR_UPLOAD_DOCUMENT_MB_MAX, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_PDF_PAGES_MAX,
+  OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY, OCR_UPLOAD_IMPORT_LEAFLETS_MAX, OCR_UPLOAD_IMPORT_MB_MAX,
 } from './ocr-setting-fields';
 import {
   diffOcrUpdate,
@@ -48,14 +49,16 @@ export class OcrSettingsService {
           in: [
             OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
             OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_PDF_PAGES_KEY,
+            OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY,
           ],
         },
       },
       select: { key: true, value: true },
     });
     const values = new Map(rows.map(({ key, value }) => [key, value]));
-    const readLimit = (key: string, maximum: number): number => {
+    const readLimit = (key: string, maximum: number, fallback?: number): number => {
       if (!values.has(key)) {
+        if (fallback !== undefined) return fallback;
         throw new ErrorException({ code: ErrorCode.SYSTEM_SETTINGS_NOT_SEEDED, message: 'Chưa có cấu hình giới hạn tải ảnh OCR' });
       }
       const value = values.get(key);
@@ -69,6 +72,8 @@ export class OcrSettingsService {
       maxImageMb: readLimit(OCR_UPLOAD_MAX_IMAGE_MB_KEY, OCR_UPLOAD_IMAGE_MB_MAX),
       maxDocumentMb: readLimit(OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_DOCUMENT_MB_MAX),
       maxPdfPages: readLimit(OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_PDF_PAGES_MAX),
+      maxImportLeaflets: readLimit(OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_IMPORT_LEAFLETS_MAX, 20),
+      maxImportMb: readLimit(OCR_UPLOAD_MAX_IMPORT_MB_KEY, OCR_UPLOAD_IMPORT_MB_MAX, 100),
     };
   }
 

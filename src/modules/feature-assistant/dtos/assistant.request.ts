@@ -19,7 +19,7 @@ import {
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
-export const ASSISTANT_COMMANDS = ['tuong-tac', 'ton-kho'] as const;
+export const ASSISTANT_COMMANDS = ['tim-thuoc', 'tim-san-pham', 'tuong-tac', 'ton-kho'] as const;
 export type AssistantCommand = (typeof ASSISTANT_COMMANDS)[number];
 
 const MAX_MENTIONS = 10;

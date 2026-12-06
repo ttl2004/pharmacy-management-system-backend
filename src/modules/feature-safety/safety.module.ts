@@ -14,7 +14,7 @@ import { SaleSafetyGate } from './sale-safety.gate';
 
 /**
  * Kiểm tra an toàn khi bán: tra tương tác thuốc (dữ liệu DDInter trong DB) và quản lý phiếu duyệt của dược sĩ.
- * Module bán hàng chỉ dùng `SaleSafetyGate`.
+ * Module bán hàng chỉ dùng `SaleSafetyGate`; công cụ của trợ lý dùng `SafetyCheckService`.
  */
 @Module({
   imports: [AuthzModule, PermissionModule],
@@ -29,6 +29,6 @@ import { SaleSafetyGate } from './sale-safety.gate';
     InteractionDrugPairsRepository,
     InteractionDrugPairsService,
   ],
-  exports: [SaleSafetyGate],
+  exports: [SaleSafetyGate, SafetyCheckService],
 })
 export class SafetyModule {}

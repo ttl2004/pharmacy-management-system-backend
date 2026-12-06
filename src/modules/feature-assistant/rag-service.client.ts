@@ -6,7 +6,8 @@ import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import type { JwtUser } from '../feature-auth/authz/types/authz.types';
 import type { RagReindexStatus } from './corpus/rag-reindex.types';
-import type { AssistantChatRequest, AssistantFeedbackRequest } from './dtos/assistant.request';
+import type { RagChatRequest } from './assistant-chat-context.service';
+import type { AssistantFeedbackRequest } from './dtos/assistant.request';
 
 const SHORT_TIMEOUT_MS = 10_000;
 /** Thông báo duy nhất ra ngoài khi RAG lỗi: không lộ URL nội bộ hay tên cấu hình; chi tiết chỉ nằm trong log. */
@@ -60,7 +61,7 @@ export class RagServiceClient {
   }
 
   /** Mở stream SSE. Lỗi kết nối/HTTP ném trước khi trả, để controller còn trả JSON lỗi bình thường. */
-  async openChat(body: AssistantChatRequest, user: JwtUser, signal: AbortSignal): Promise<Readable> {
+  async openChat(body: RagChatRequest, user: JwtUser, signal: AbortSignal): Promise<Readable> {
     // Hạn chờ chỉ áp tới lúc nhận header: xong thì gỡ, để không cắt stream đang chảy (trần cả stream do controller giữ).
     const connect = new AbortController();
     const timer = setTimeout(

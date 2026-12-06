@@ -65,6 +65,7 @@ export class AssistantHistoryService {
         status: result.status,
         error: result.error?.slice(0, ERROR_MAX_CHARS) ?? null,
         sources: result.sources ? (result.sources as Prisma.InputJsonValue) : Prisma.DbNull,
+        toolResults: result.toolResults ? (result.toolResults as Prisma.InputJsonValue) : Prisma.DbNull,
         ragAnswerId: result.ragAnswerId,
         corpusVersion: result.corpusVersion,
       },
@@ -142,6 +143,7 @@ function toMessageView(m: AssistantMessage) {
     status: status?.toLowerCase() ?? null,
     error: interrupted ? INTERRUPTED_MESSAGE : m.error,
     sources: Array.isArray(m.sources) ? m.sources : [],
+    toolResults: Array.isArray(m.toolResults) ? m.toolResults : [],
     rating: m.rating?.toLowerCase() ?? null,
   };
 }

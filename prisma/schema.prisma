@@ -2513,6 +2513,8 @@ model AssistantMessage {
   error          String?                 @db.VarChar(300)
   /// Nguồn tham khảo đúng như sự kiện `sources` lúc hỏi.
   sources        Json?
+  /// Kết quả gốc của các công cụ AI đã gọi (sự kiện `tool-result`), để vẽ lại khung khi mở cuộc cũ.
+  toolResults    Json?
   rating         AssistantMessageRating?
   ratedAt        DateTime?               @db.Timestamptz(3)
   /// `answerId` do RAG trả (nếu có), để chuyển tiếp đánh giá.

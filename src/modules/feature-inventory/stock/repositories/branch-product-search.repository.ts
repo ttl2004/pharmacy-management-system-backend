@@ -12,6 +12,8 @@ export interface ProductHitRow {
   code: string;
   name: string;
   barcode: string | null;
+  /** Thuốc Dược Quốc gia được liên kết; null với hàng không phải thuốc hoặc chưa liên kết. */
+  drugId: string | null;
   registrationNumber: string | null;
   image: string | null;
   type: string;
@@ -36,6 +38,7 @@ interface RawHit {
   code: string;
   name: string;
   barcode: string | null;
+  drugId: string | null;
   registrationNumber: string | null;
   image: string | null;
   type: string;
@@ -50,7 +53,7 @@ interface RawHit {
 
 /** Cột chọn chung + LATERAL gộp lô của hàng trong phạm vi (chi nhánh, hoặc cả chuỗi khi `branchId` null). */
 const hitColumns = Prisma.sql`
-  p."id", p."code", p."name", p."barcode", d."registrationNumber", p."imageUrls"[1] AS "image",
+  p."id", p."code", p."name", p."barcode", p."drugId", d."registrationNumber", p."imageUrls"[1] AS "image",
   p."type"::text AS "type", p."status"::text AS "status",
   u."id" AS "unitId", u."code" AS "unitCode", u."name" AS "unitName",
   COALESCE(st."onHand", 0)::bigint AS "onHand", COALESCE(st."lots", 0)::int AS "lots",
@@ -72,6 +75,7 @@ const toHit = (r: RawHit): ProductHitRow => ({
   code: r.code,
   name: r.name,
   barcode: r.barcode,
+  drugId: r.drugId,
   registrationNumber: r.registrationNumber,
   image: r.image,
   type: r.type,

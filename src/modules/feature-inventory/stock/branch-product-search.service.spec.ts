@@ -22,6 +22,7 @@ const hit = (over: Partial<ProductHitRow> = {}): ProductHitRow => ({
   code: 'SP0001',
   name: 'Paraichi 500MG',
   barcode: '8936000000011',
+  drugId: null,
   registrationNumber: '893100127126',
   image: null,
   type: 'DRUG',

@@ -81,12 +81,15 @@ export class DrugLeafletController {
   })
   @ApiOperation({
     description:
-      'Nhập tờ HDSD hàng loạt qua trường `files`: ĐÚNG 1 file ZIP, hoặc nhiều file PDF/DOCX (được trộn PDF và DOCX). ' +
-      'Không trộn ZIP với file khác, không nhận ảnh lẻ (ảnh chỉ qua ZIP). Trong ZIP: mỗi PDF/DOCX là 1 thuốc; ảnh gom ' +
+      'Nhập tờ HDSD hàng loạt qua trường `files`: nhiều file ZIP và/hoặc PDF/DOCX trộn lẫn ' +
+      'tùy ý (người dùng chọn cộng dồn từ nhiều thư mục), không nhận ảnh lẻ (ảnh phải đóng gói trong ZIP). Thứ tự tạo bản nháp ' +
+      'theo thứ tự file trong request. Khi request có hơn 1 file, `source` của mục từ ZIP có tiền tố tên ZIP (ví dụ ' +
+      '`ds-anh.zip/Forlax`, ảnh ở gốc ZIP là `ds-anh.zip/(thư mục gốc của ZIP)`); đúng 1 ZIP duy nhất thì không tiền tố. ' +
+      'Số part tối đa = `maxImportLeaflets`. Trong mỗi ZIP: mỗi PDF/DOCX là 1 thuốc; ảnh gom ' +
       'theo thư mục chứa trực tiếp, mỗi thư mục là 1 thuốc; bỏ qua thư mục, `__MACOSX/`, file bắt đầu bằng `.`, ' +
       '`Thumbs.db`, `desktop.ini`; file khác loại ghi SKIPPED. Bản nháp tạo lần lượt (nên số thuốc tối đa mỗi lần nhập chỉ 1..50 để không vượt thời gian chờ của proxy), không gắn thuốc, lưu `sourceName`; ' +
-      'lỗi một thuốc ghi FAILED, không ảnh hưởng thuốc khác. Giới hạn: `maxImportMb`, `maxImportLeaflets` ở ' +
-      'GET /drug-leaflet-draft/upload-limits; cố định: tổng sau giải nén 300 MiB, tối đa 1000 mục trong ZIP, mỗi người ' +
+      'lỗi một thuốc ghi FAILED, không ảnh hưởng thuốc khác. Giới hạn: `maxImportMb` (tổng mọi file), `maxImportLeaflets` ở ' +
+      'GET /drug-leaflet-draft/upload-limits; cố định (tính gộp mọi ZIP): tổng sau giải nén 300 MiB, tối đa 1000 mục, mỗi người ' +
       '1 lần nhập cùng lúc. Vi phạm các điều kiện trên thì từ chối cả lô (DRUG_LEAFLET_IMPORT_REJECTED).',
   })
   @ApiOkResponse({ type: LeafletImportResponse })

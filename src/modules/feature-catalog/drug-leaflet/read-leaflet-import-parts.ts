@@ -7,9 +7,9 @@ import { detectLeafletFileType } from './detect-leaflet-file-type';
 import { leafletImportRejected } from './leaflet-import-types';
 import type { LeafletUploadFile } from './read-leaflet-upload-parts';
 
-/** Đầu vào import: đúng 1 ZIP, hoặc nhiều PDF/DOCX. */
-export type LeafletImportInput =
-  { type: 'ZIP'; zip: Buffer } | { type: 'DOCUMENTS'; files: Array<{ file: LeafletUploadFile; kind: 'PDF' | 'DOCX' }> };
+/** Một file của request import, giữ đúng thứ tự gửi: ZIP (kèm tên để báo lỗi/tiền tố source) hoặc PDF/DOCX lẻ. */
+export type LeafletImportEntry =
+  { type: 'ZIP'; filename: string; zip: Buffer } | { type: 'DOCUMENT'; file: LeafletUploadFile; kind: 'PDF' | 'DOCX' };
 
 const FILE_FIELD_NAMES = new Set(['files', 'files[]']);
 
@@ -18,21 +18,20 @@ function isZip(buffer: Buffer): boolean {
 }
 
 /**
- * Đọc file nhập hàng loạt từ request multipart (trường `files`): đúng 1 ZIP, hoặc nhiều PDF/DOCX; giới hạn theo
- * `maxImportMb` (mỗi file và tổng) và `maxImportLeaflets` (số file). Mọi lỗi đổi thành DRUG_LEAFLET_IMPORT_REJECTED.
+ * Đọc file nhập hàng loạt từ request multipart (trường `files`): nhiều ZIP và/hoặc PDF/DOCX trộn lẫn; giới hạn theo
+ * `maxImportMb` (mỗi file và tổng) và `maxImportLeaflets` (số part). Mọi lỗi đổi thành DRUG_LEAFLET_IMPORT_REJECTED.
  */
 export async function readLeafletImportParts(
   request: FastifyRequest,
   { maxImportLeaflets, maxImportMb }: OcrUploadLimitsResponse,
-): Promise<LeafletImportInput> {
+): Promise<LeafletImportEntry[]> {
   if (!request.isMultipart()) throw leafletImportRejected('Cần gửi file dạng multipart/form-data, trường `files`');
 
   const tooLarge = `Tổng dung lượng file vượt giới hạn ${maxImportMb} MiB`;
   const maxBytes = maxImportMb * BYTES_PER_MIB;
   // Giới hạn riêng của request này ghi đè giới hạn chung ở main.ts (files 20, fileSize 5 MiB).
   const limits = { files: maxImportLeaflets, fileSize: maxBytes };
-  const zips: Buffer[] = [];
-  const documents: Array<{ file: LeafletUploadFile; kind: 'PDF' | 'DOCX' }> = [];
+  const entries: LeafletImportEntry[] = [];
   let total = 0;
   try {
     for await (const part of request.files({ limits })) {
@@ -44,32 +43,31 @@ export async function readLeafletImportParts(
 
       const type = detectLeafletFileType(buffer);
       if (type?.kind === 'IMAGES') {
-        throw leafletImportRejected('Không nhận ảnh lẻ, hãy đặt ảnh vào thư mục trong file ZIP');
+        throw leafletImportRejected(
+          'Không nhận ảnh lẻ, ảnh phải được đóng gói trong file ZIP (mỗi thư mục là 1 thuốc)',
+        );
       }
       if (type) {
-        const filename = part.filename || `file-${documents.length}.${type.extension}`;
-        documents.push({
+        const filename = part.filename || `file-${entries.length}.${type.extension}`;
+        entries.push({
+          type: 'DOCUMENT',
           file: { buffer, filename, contentType: type.contentType, extension: type.extension },
           kind: type.kind as 'PDF' | 'DOCX',
         });
       } else if (isZip(buffer)) {
-        zips.push(buffer);
+        entries.push({ type: 'ZIP', filename: part.filename || `file-${entries.length}.zip`, zip: buffer });
       } else {
-        throw leafletImportRejected('Chỉ nhận 1 file ZIP hoặc nhiều file PDF, DOCX');
+        throw leafletImportRejected('Chỉ nhận file ZIP, PDF hoặc DOCX (ảnh phải đóng gói trong file ZIP)');
       }
-      if (zips.length && documents.length) {
-        throw leafletImportRejected('Không trộn file ZIP với file PDF, DOCX trong cùng một lần nhập');
-      }
-      if (zips.length > 1) throw leafletImportRejected('Chỉ nhận 1 file ZIP mỗi lần nhập');
     }
   } catch (error) {
     if (error instanceof ErrorException) throw error;
     const code = (error as { code?: string }).code;
     if (code === 'FST_REQ_FILE_TOO_LARGE') throw leafletImportRejected(tooLarge);
-    if (code === 'FST_FILES_LIMIT') throw leafletImportRejected(`Tối đa ${maxImportLeaflets} file mỗi lần nhập`);
+    if (code === 'FST_FILES_LIMIT')
+      throw leafletImportRejected(`Tối đa ${maxImportLeaflets} file (ZIP, PDF, DOCX) mỗi lần nhập`);
     throw leafletImportRejected('Không đọc được dữ liệu file tải lên');
   }
-  if (zips.length) return { type: 'ZIP', zip: zips[0] };
-  if (!documents.length) throw leafletImportRejected('Cần chọn 1 file ZIP hoặc ít nhất 1 file PDF, DOCX');
-  return { type: 'DOCUMENTS', files: documents };
+  if (!entries.length) throw leafletImportRejected('Cần chọn ít nhất 1 file ZIP, PDF hoặc DOCX');
+  return entries;
 }

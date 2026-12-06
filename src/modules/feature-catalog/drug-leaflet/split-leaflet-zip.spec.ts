@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import { splitLeafletZip, ZIP_MAX_ENTRIES } from './split-leaflet-zip';
+import { createZipBudget, splitLeafletZip, ZIP_MAX_ENTRIES } from './split-leaflet-zip';
 
 const limits = { maxImages: 3, maxImageMb: 1, maxDocumentMb: 2 };
 const MIB = 1024 * 1024;
@@ -103,7 +103,7 @@ describe('splitLeafletZip', () => {
 
   it('rejects when total uncompressed size exceeds the cap before extracting', () => {
     const files = { 'a.bin': new Uint8Array(2 * MIB), 'b.bin': new Uint8Array(2 * MIB) };
-    expect(() => splitLeafletZip(zipSync(files), limits, 3 * MIB)).toThrow('vượt 3 MiB');
+    expect(() => splitLeafletZip(zipSync(files), limits, { budget: createZipBudget(3 * MIB) })).toThrow('vượt 3 MiB');
   });
 
   it('counts the real size of stored entries even when originalSize is forged to 0', () => {
@@ -120,11 +120,41 @@ describe('splitLeafletZip', () => {
       }
     }
     expect(forged).toBe(3);
-    expect(() => splitLeafletZip(data, limits, 2 * MIB)).toThrow('vượt 2 MiB');
+    expect(() => splitLeafletZip(data, limits, { budget: createZipBudget(2 * MIB) })).toThrow('vượt 2 MiB');
   });
 
   it('detects a DOCX nested in a ZIP as DOCX, not as a ZIP', () => {
     const outer = zipSync({ 'a.docx': docx() }, { level: 0 });
     expect(summary(splitLeafletZip(outer, limits))).toEqual(['a.docx|DOCX|0|READY']);
+  });
+
+  it('prefixes source with the ZIP name, including root images', () => {
+    const data = zipSync({ 'a/1.png': png(), '1.png': png(), 'b.pdf': pdf() }, { level: 0 });
+    const items = splitLeafletZip(data, limits, { zipName: 'ds-anh.zip', prefixSource: true });
+    expect(summary(items)).toEqual([
+      'ds-anh.zip/(thư mục gốc của ZIP)|IMAGES|1|FAILED',
+      'ds-anh.zip/a|IMAGES|1|READY',
+      'ds-anh.zip/b.pdf|PDF|0|READY',
+    ]);
+  });
+
+  it('names the corrupt ZIP in the error', () => {
+    expect(() => splitLeafletZip(strToU8('nope'), limits, { zipName: 'hong.zip' })).toThrow('"hong.zip" bị hỏng');
+  });
+
+  it('shares the safety budget across several ZIPs', () => {
+    const budget = createZipBudget(3 * MIB);
+    const one = zipSync({ 'a.bin': new Uint8Array(2 * MIB) }, { level: 0 });
+    expect(() => splitLeafletZip(one, limits, { budget })).not.toThrow();
+    expect(() => splitLeafletZip(one, limits, { budget })).toThrow('vượt 3 MiB');
+  });
+
+  it('shares the entry cap across several ZIPs', () => {
+    const budget = createZipBudget();
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < ZIP_MAX_ENTRIES - 1; i += 1) files[`d${i}/1.png`] = png(4);
+    splitLeafletZip(zipSync(files, { level: 0 }), limits, { budget });
+    const more = zipSync({ 'x/1.png': png(), 'y/1.png': png() }, { level: 0 });
+    expect(() => splitLeafletZip(more, limits, { budget })).toThrow(`quá ${ZIP_MAX_ENTRIES} mục`);
   });
 });

@@ -7,10 +7,14 @@ import { OcrSettingsService } from '../../feature-system-setting/ocr-settings.se
 import { DrugLeafletDraftService } from './drug-leaflet-draft.service';
 import { leafletImportRejected, type LeafletImportCandidate, type LeafletImportKind } from './leaflet-import-types';
 import { readLeafletImportParts } from './read-leaflet-import-parts';
-import { documentCandidate, splitLeafletZip } from './split-leaflet-zip';
+import { createZipBudget, documentCandidate, splitLeafletZip } from './split-leaflet-zip';
 
 export class LeafletImportItemResponse {
-  @ApiProperty({ description: 'Đường dẫn thư mục/file trong ZIP, hoặc tên file' }) source: string;
+  @ApiProperty({
+    description:
+      'Đường dẫn thư mục/file trong ZIP (có tiền tố `<tên ZIP>/` khi request có hơn 1 file), hoặc tên file PDF/DOCX chọn lẻ',
+  })
+  source: string;
   @ApiProperty({ enum: ['IMAGES', 'PDF', 'DOCX'], nullable: true }) kind: LeafletImportKind | null;
   @ApiProperty({ description: '0 nếu không phải ảnh' }) imageCount: number;
   @ApiProperty({ enum: ['CREATED', 'FAILED', 'SKIPPED'] }) status: 'CREATED' | 'FAILED' | 'SKIPPED';
@@ -37,7 +41,7 @@ export class LeafletImportService {
     private readonly ocrSettings: OcrSettingsService,
   ) {}
 
-  /** Đọc file, tách thành các thuốc rồi tạo bản nháp lần lượt (không song song); lỗi một thuốc không ảnh hưởng thuốc khác. */
+  /** Đọc các file (nhiều ZIP/PDF/DOCX), tách thành các thuốc rồi tạo bản nháp lần lượt (không song song); lỗi một thuốc không ảnh hưởng thuốc khác. */
   async import(request: FastifyRequest, actor: RequestActor): Promise<LeafletImportResponse> {
     const userId = actor.user.userId;
     if (this.running.has(userId))
@@ -45,11 +49,15 @@ export class LeafletImportService {
     this.running.add(userId);
     try {
       const limits = await this.ocrSettings.getUploadLimits();
-      const input = await readLeafletImportParts(request, limits);
-      const candidates =
-        input.type === 'ZIP'
-          ? splitLeafletZip(input.zip, limits)
-          : input.files.map(({ file, kind }) => documentCandidate(file.filename, file, kind, limits.maxDocumentMb));
+      const entries = await readLeafletImportParts(request, limits);
+      // Nhiều file thì thêm tiền tố tên ZIP vào source; đúng 1 ZIP duy nhất giữ source như cũ.
+      const prefixSource = entries.length > 1;
+      const budget = createZipBudget();
+      const candidates = entries.flatMap((entry) =>
+        entry.type === 'ZIP'
+          ? splitLeafletZip(entry.zip, limits, { budget, zipName: entry.filename, prefixSource })
+          : [documentCandidate(entry.file.filename, entry.file, entry.kind, limits.maxDocumentMb)],
+      );
 
       const valid = candidates.filter((candidate) => candidate.status === 'READY').length;
       if (valid === 0)

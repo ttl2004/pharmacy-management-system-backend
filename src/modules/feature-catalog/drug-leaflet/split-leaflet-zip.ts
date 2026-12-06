@@ -8,6 +8,23 @@ import type { LeafletUploadFile } from './read-leaflet-upload-parts';
 export const ZIP_MAX_TOTAL_BYTES = 300 * BYTES_PER_MIB;
 export const ZIP_MAX_ENTRIES = 1000;
 
+/** Ngân sách an toàn dùng chung cho mọi ZIP của một lần nhập: tổng entry và tổng dung lượng sau giải nén. */
+export type ZipBudget = { entries: number; totalBytes: number; maxTotalBytes: number };
+export const createZipBudget = (maxTotalBytes: number = ZIP_MAX_TOTAL_BYTES): ZipBudget => ({
+  entries: 0,
+  totalBytes: 0,
+  maxTotalBytes,
+});
+
+export type LeafletSplitOptions = {
+  /** Ngân sách gộp nhiều ZIP; mặc định mỗi lần gọi một ngân sách mới. */
+  budget?: ZipBudget;
+  /** Tên file ZIP: dùng trong message lỗi và làm tiền tố `source` (`<tên>/<source>`). */
+  zipName?: string;
+  /** Có gắn tiền tố tên ZIP vào `source` hay không (khi request có hơn 1 file). */
+  prefixSource?: boolean;
+};
+
 export type LeafletSplitLimits = { maxImages: number; maxImageMb: number; maxDocumentMb: number };
 
 const JUNK_NAMES = new Set(['thumbs.db', 'desktop.ini']);
@@ -43,28 +60,26 @@ export function documentCandidate(
 /**
  * Tách ZIP thành các thuốc dự kiến: mỗi PDF/DOCX là 1 thuốc, mỗi thư mục chứa ảnh trực tiếp là 1 thuốc.
  * Loại file xác định theo nội dung byte. ZIP hỏng hoặc vượt chốt an toàn thì ném DRUG_LEAFLET_IMPORT_REJECTED
- * (kiểm `max(size, originalSize)` trong bộ lọc, trước khi giải nén nội dung).
+ * (kiểm `max(size, originalSize)` trong bộ lọc, trước khi giải nén nội dung; `budget` cộng dồn qua nhiều ZIP).
  */
 export function splitLeafletZip(
   data: Uint8Array,
   limits: LeafletSplitLimits,
-  maxTotalBytes: number = ZIP_MAX_TOTAL_BYTES,
+  { budget = createZipBudget(), zipName, prefixSource }: LeafletSplitOptions = {},
 ): LeafletImportCandidate[] {
-  let entries = 0;
-  let totalBytes = 0;
   let extracted: Record<string, Uint8Array>;
   try {
     extracted = unzipSync(data, {
       filter: (info) => {
-        entries += 1;
-        if (entries > ZIP_MAX_ENTRIES) throw leafletImportRejected(`ZIP có quá ${ZIP_MAX_ENTRIES} mục`);
+        budget.entries += 1;
+        if (budget.entries > ZIP_MAX_ENTRIES) throw leafletImportRejected(`ZIP có quá ${ZIP_MAX_ENTRIES} mục`);
         const segments = info.name.replace(/\\/g, '/').split('/');
         if (info.name.endsWith('/') || isJunk(segments)) return false;
         // Entry stored: fflate cấp phát theo `size`, còn `originalSize` do người gửi tự khai, nên lấy số lớn hơn.
-        totalBytes += Math.max(info.size, info.originalSize);
-        if (totalBytes > maxTotalBytes) {
+        budget.totalBytes += Math.max(info.size, info.originalSize);
+        if (budget.totalBytes > budget.maxTotalBytes) {
           throw leafletImportRejected(
-            `Dung lượng sau giải nén của ZIP vượt ${Math.round(maxTotalBytes / BYTES_PER_MIB)} MiB`,
+            `Dung lượng sau giải nén của ZIP vượt ${Math.round(budget.maxTotalBytes / BYTES_PER_MIB)} MiB`,
           );
         }
         return true;
@@ -72,7 +87,9 @@ export function splitLeafletZip(
     });
   } catch (error) {
     if (error instanceof Error && 'errorCode' in error) throw error;
-    throw leafletImportRejected('File ZIP bị hỏng hoặc không đọc được');
+    throw leafletImportRejected(
+      zipName ? `File ZIP "${zipName}" bị hỏng hoặc không đọc được` : 'File ZIP bị hỏng hoặc không đọc được',
+    );
   }
 
   const items: LeafletImportCandidate[] = [];
@@ -134,5 +151,7 @@ export function splitLeafletZip(
       items.push({ ...base, status: 'READY', message: null, upload: { kind: 'IMAGES', files } });
     }
   }
-  return items.sort((a, b) => naturalCompare(a.source, b.source));
+  items.sort((a, b) => naturalCompare(a.source, b.source));
+  if (prefixSource && zipName) for (const item of items) item.source = `${zipName}/${item.source}`;
+  return items;
 }

@@ -470,6 +470,8 @@ enum LeafletExtractionMethod {
   DOCX_TEXT
   /// Text do người dùng dán, không qua OCR.
   PASTED_TEXT
+  /// Text nhập hàng loạt từ CSV/ZIP, gắn thẳng thuốc.
+  IMPORTED_TEXT
 }
 
 /// Trạng thái trích field từ text đã duyệt.
@@ -621,7 +623,8 @@ model DrugLeafletDraft {
 /// Bản tờ HDSD đã được nhân viên duyệt (bất biến). Có `version` sau khi gắn vào thuốc; version lớn nhất đang dùng.
 model DrugLeafletVersion {
   id              String                   @id @default(uuid()) @db.Uuid
-  draftId         String                   @db.Uuid
+  /// Null với version nhập text hàng loạt (không qua bản nháp).
+  draftId         String?                  @db.Uuid
   drugId          String?                  @db.Uuid
   version         Int?
   fileKind        LeafletFileKind
@@ -632,9 +635,10 @@ model DrugLeafletVersion {
   machineText     String                   @db.Text
   rawText         String                   @db.Text
   approvedText    String                   @db.Text
-  /// {cer, wer, similarity, rawChars, approvedChars}
-  textMetrics     Json
-  rating          Int                      @db.SmallInt
+  /// {cer, wer, similarity, rawChars, approvedChars}; null với version nhập text hàng loạt.
+  textMetrics     Json?
+  /// Null với version nhập text hàng loạt.
+  rating          Int?                     @db.SmallInt
   errorTags       LeafletErrorTag[]        @default([])
   note            String?                  @db.Text
   /// Kết quả trích field của máy từ bản duyệt (result của OCR).
@@ -646,8 +650,10 @@ model DrugLeafletVersion {
   approvedAt      DateTime                 @default(now()) @db.Timestamptz(3)
   attachedBy      String?                  @db.Uuid
   attachedAt      DateTime?                @db.Timestamptz(3)
+  /// Nguồn khi nhập text hàng loạt: "<file>#dòng N" hoặc "<zip>/<tên>.txt"; null với version duyệt qua bản nháp.
+  importSource    String?                  @db.VarChar(500)
 
-  draft DrugLeafletDraft @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  draft DrugLeafletDraft? @relation(fields: [draftId], references: [id], onDelete: Restrict)
   drug  Drug?            @relation(fields: [drugId], references: [id], onDelete: Restrict)
 
   @@unique([drugId, version])

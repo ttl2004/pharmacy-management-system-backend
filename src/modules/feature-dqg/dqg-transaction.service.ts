@@ -169,7 +169,12 @@ export class DqgTransactionService {
 
   async detail(id: string, actor: RequestActor) {
     const row = await this.load(id, actor);
-    return this.toDto(row, this.seesPayload(actor), await this.docLinksOf([row]));
+    const dto = this.toDto(row, this.seesPayload(actor), await this.docLinksOf([row]));
+    // Bản ghi cũ ngoài phạm vi chưa lưu lý do từng dòng: tính lại (chỉ đọc) để người dùng biết vì sao.
+    if (row.status === 'SKIPPED' && !dto.warnings.length) {
+      dto.warnings = await this.producer.explainSkipped(row).catch(() => []);
+    }
+    return dto;
   }
 
   /** Gửi một phiếu (chưa gửi / FAILED / REJECTED / ERROR / ACCEPTED quá hạn). Không đủ điều kiện → lỗi 1701 kèm lý do. */

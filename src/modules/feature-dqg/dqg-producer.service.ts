@@ -224,6 +224,25 @@ export class DqgProducerService {
     for (const build of builds) await this.upsert(branch.id, refType, refId, build);
   }
 
+  /**
+   * Lý do từng dòng không gửi của phiếu ngoài phạm vi (SKIPPED) mà bản ghi cũ không lưu `warnings`: dựng lại bằng chính
+   * builder, chỉ đọc (không ghi, không gửi). Không dựng lại được thì trả mảng rỗng.
+   */
+  async explainSkipped(row: {
+    branchId: string;
+    slot: string;
+    kind: string;
+    refType: StockRefType | null;
+    refId: string | null;
+  }): Promise<string[]> {
+    if (!row.refType || !row.refId) return [];
+    const branch = await this.findLinkedBranch(row.branchId);
+    if (!branch) return [];
+    const builds = await this.builder.buildGroup(branch, row.refType, row.refId);
+    const match = builds.find((b) => b.slot === row.slot && b.kind === row.kind && !b.payload);
+    return match?.warnings ?? [];
+  }
+
   /** Chi nhánh đang kết nối (đủ thông tin dựng phiếu), không có thì null. */
   async findLinkedBranch(branchId: string): Promise<DqgBranch | null> {
     return (await this.connectedBranches(branchId)).get(branchId) ?? null;

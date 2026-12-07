@@ -147,3 +147,56 @@ describe('DqgProducerService.scan() - nguồn quét phiếu kiểm', () => {
     expect(tx.dqgCursor.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { lastCreatedAt: mark, lastId: null } });
   });
 });
+
+describe('DqgProducerService.explainSkipped()', () => {
+  const row = { branchId: 'b1', slot: '', kind: 'STOCK_IN', refType: 'GOODS_RECEIPT' as const, refId: 'r1' };
+  const connected = {
+    branchDqgConnection: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue([
+          { branchId: 'b1', connectedAt: new Date('2026-11-01T00:00:00Z'), branch: { code: 'CN1' } },
+        ]),
+    },
+  };
+
+  it('dựng lại (chỉ đọc) và trả lý do từng dòng của phiếu không có payload', async () => {
+    const builder = {
+      buildGroup: jest.fn().mockResolvedValue([
+        {
+          slot: '',
+          kind: 'STOCK_IN',
+          payload: null,
+          warnings: ['HH001: không phải thuốc nên không gửi lên CSDL Dược'],
+        },
+      ]),
+    };
+    const service = new DqgProducerService(connected as never, builder as never);
+    await expect(service.explainSkipped(row)).resolves.toEqual(['HH001: không phải thuốc nên không gửi lên CSDL Dược']);
+  });
+
+  it('không có chứng từ gốc hoặc chi nhánh chưa kết nối → rỗng', async () => {
+    const builder = { buildGroup: jest.fn() };
+    const service = new DqgProducerService(connected as never, builder as never);
+    await expect(service.explainSkipped({ ...row, refId: null })).resolves.toEqual([]);
+    const off = new DqgProducerService(
+      { branchDqgConnection: { findMany: jest.fn().mockResolvedValue([]) } } as never,
+      builder as never,
+    );
+    await expect(off.explainSkipped(row)).resolves.toEqual([]);
+    expect(builder.buildGroup).not.toHaveBeenCalled();
+  });
+
+  it('phiếu dựng lại không khớp slot/kind, hoặc khớp nhưng có payload → rỗng', async () => {
+    const builds = [
+      { slot: 'OTHER', kind: 'STOCK_IN', payload: null, warnings: ['x'] },
+      { slot: '', kind: 'STOCK_OUT', payload: null, warnings: ['y'] },
+      { slot: '', kind: 'STOCK_IN', payload: { items: [] }, warnings: ['z'] },
+    ];
+    const service = new DqgProducerService(
+      connected as never,
+      { buildGroup: jest.fn().mockResolvedValue(builds) } as never,
+    );
+    await expect(service.explainSkipped(row)).resolves.toEqual([]);
+  });
+});

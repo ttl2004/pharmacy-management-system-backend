@@ -1,6 +1,8 @@
-import { Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import type { FastifyReply } from 'fastify';
+import {
+  Controller, Get, Param, ParseBoolPipe, ParseIntPipe, ParseUUIDPipe, Post, Query, Req, Res, UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
 import { AuthzGuard } from '../../feature-auth/authz/guards/auth.guard';
@@ -8,6 +10,8 @@ import { RequirePermissions } from '../../feature-auth/permission/decorators/req
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
 import { DrugLeafletDraftDetail } from './dtos/drug-leaflet-draft.response';
 import { LeafletVersionDetail, LeafletVersionSummary } from './dtos/leaflet-version.response';
+import { LeafletTextImportResponse } from './leaflet-text-import-types';
+import { LeafletTextImportService } from './leaflet-text-import.service';
 import { LeafletVersionService } from './leaflet-version.service';
 import { sendLeafletFile } from './send-leaflet-file';
 
@@ -18,7 +22,33 @@ import { sendLeafletFile } from './send-leaflet-file';
 @ApiResponse({ status: 400, description: 'Mã lỗi: RECORD_NOT_FOUND (1600)' })
 @UseGuards(AuthzGuard, PermissionGuard)
 export class LeafletVersionController {
-  constructor(private readonly service: LeafletVersionService) {}
+  constructor(
+    private readonly service: LeafletVersionService,
+    private readonly textImport: LeafletTextImportService,
+  ) {}
+
+  @RequirePermissions('product:create')
+  @Post('import-text')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } })
+  @ApiQuery({ name: 'dryRun', required: false, type: Boolean, description: 'true: chỉ phân tích và khớp thuốc, không ghi' })
+  @ApiOperation({
+    description:
+      'Nhập hàng loạt text HDSD, gắn thẳng vào thuốc (không qua bản nháp, OCR hay trích field). Trường `file`: 1 file CSV ' +
+      '(UTF-8, tiêu đề có `Số đăng ký` và `rawText`, tùy chọn `machineText`, `Tên thuốc`) hoặc 1 file ZIP chứa các file `.txt` ' +
+      'đặt tên theo số đăng ký. Khớp thuốc theo `registrationNumber` (sau trim, thuốc chưa xóa): không khớp là NOT_FOUND, ' +
+      'khớp nhiều thuốc là AMBIGUOUS, đều bị bỏ qua. Text không đổi so với version mới nhất là UNCHANGED. Mỗi dòng khớp tạo ' +
+      '1 version mới. Giới hạn: 50 MiB, 1000 dòng, mỗi người 1 lần nhập cùng lúc. Lỗi một dòng không ảnh hưởng dòng khác; ' +
+      'vi phạm giới hạn hoặc sai định dạng thì từ chối cả file (DRUG_LEAFLET_IMPORT_REJECTED).',
+  })
+  @ApiOkResponse({ type: LeafletTextImportResponse })
+  importText(
+    @Req() request: FastifyRequest,
+    @CurrentActor() actor: RequestActor,
+    @Query('dryRun', new ParseBoolPipe({ optional: true })) dryRun?: boolean,
+  ) {
+    return this.textImport.import(request, actor, dryRun ?? false);
+  }
 
   @RequirePermissions('product:read')
   @Get()

@@ -70,3 +70,45 @@ describe('DqgTransactionService.docLinksOf()', () => {
     expect(links.get('s2')).toMatchObject({ date: '2026-11-20' });
   });
 });
+
+describe('DqgTransactionService.detail() - phiếu ngoài phạm vi', () => {
+  const base = {
+    id: 's1',
+    status: 'SKIPPED',
+    warnings: [],
+    refType: 'GOODS_RECEIPT',
+    refId: 'r1',
+    kind: 'STOCK_IN',
+    branch: { name: 'CN' },
+  };
+  function make(row: object, explained: string[]) {
+    const producer = { explainSkipped: jest.fn().mockResolvedValue(explained) };
+    const service = new DqgTransactionService({} as never, producer as never, {} as never);
+    const s = service as unknown as Record<string, unknown>;
+    s.load = jest.fn().mockResolvedValue(row);
+    s.docLinksOf = jest.fn().mockResolvedValue(new Map());
+    s.seesPayload = jest.fn().mockReturnValue(false);
+    return { producer, service };
+  }
+
+  it('bản ghi cũ không lưu warnings → tính lại lý do', async () => {
+    const { service, producer } = make(base, ['HH001: không phải thuốc nên không gửi lên CSDL Dược']);
+    const dto = await service.detail('s1', {} as never);
+    expect(producer.explainSkipped).toHaveBeenCalled();
+    expect(dto.warnings).toEqual(['HH001: không phải thuốc nên không gửi lên CSDL Dược']);
+  });
+
+  it('đã lưu warnings thì không tính lại', async () => {
+    const { service, producer } = make({ ...base, warnings: ['x'] }, ['y']);
+    const dto = await service.detail('s1', {} as never);
+    expect(producer.explainSkipped).not.toHaveBeenCalled();
+    expect(dto.warnings).toEqual(['x']);
+  });
+
+  it('explainSkipped lỗi → vẫn trả DTO với warnings rỗng', async () => {
+    const { service, producer } = make(base, []);
+    producer.explainSkipped.mockRejectedValue(new Error('boom'));
+    const dto = await service.detail('s1', {} as never);
+    expect(dto.warnings).toEqual([]);
+  });
+});

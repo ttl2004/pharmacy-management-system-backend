@@ -37,7 +37,8 @@ export class LeafletDraftDetailReader {
         versionId: approval.id,
         approvedAt: approval.approvedAt as unknown as string,
         approvedBy: { id: approval.approvedBy, name: names.get(approval.approvedBy) ?? '' },
-        rating: approval.rating,
+        // Version tìm theo bản nháp luôn do `approve` tạo nên có rating; null chỉ có ở version nhập text hàng loạt.
+        rating: approval.rating as number,
       },
       fieldStatus: draft.fieldStatus,
       fieldError: draft.fieldError,

@@ -36,6 +36,7 @@ import { LeafletFileStore } from './drug-leaflet/leaflet-file-store';
 import { LeafletReviewController } from './drug-leaflet/leaflet-review.controller';
 import { LeafletReviewService } from './drug-leaflet/leaflet-review.service';
 import { LeafletImportService } from './drug-leaflet/leaflet-import.service';
+import { LeafletTextImportService } from './drug-leaflet/leaflet-text-import.service';
 import { LeafletOcrSyncService } from './drug-leaflet/leaflet-ocr-sync.service';
 import { DrugLeafletVersionRepository } from './drug-leaflet/repositories/drug-leaflet-version.repository';
 import { ManualDrugWriter } from './drug-leaflet/manual-drug.writer';
@@ -134,6 +135,7 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     LeafletVersionService,
     DrugLeafletDraftService,
     LeafletImportService,
+    LeafletTextImportService,
     RegistrationDuplicateChecker,
     ManualDrugWriter,
     DrugLeafletFollowUpService,

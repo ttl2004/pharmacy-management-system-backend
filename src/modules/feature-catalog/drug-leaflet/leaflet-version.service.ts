@@ -56,7 +56,8 @@ export class LeafletVersionService {
       fileKind: row.fileKind,
       files: row.files as Prisma.InputJsonValue,
       imageCount: row.fileKind === 'IMAGES' ? toStoredFiles(row.files).length : 0,
-      method: row.method,
+      // Bản sửa tay từ version nhập hàng loạt là text do người dùng đưa vào, không còn là "nhập hàng loạt".
+      method: row.method === 'IMPORTED_TEXT' ? 'PASTED_TEXT' : row.method,
       engine: row.engine,
       pages: row.pages ?? Prisma.DbNull,
       machineText: row.machineText,

@@ -144,6 +144,7 @@ export const AUDIT_EVENTS = {
   /** Tờ HDSD: nhân viên duyệt bản text, và gắn bản duyệt vào thuốc thành version. */
   'DRUG_LEAFLET.APPROVED': { action: 'CREATE', severity: 0, reasonRequired: false },
   'DRUG_LEAFLET.ATTACHED': { action: 'UPDATE', severity: 0, reasonRequired: false },
+  'DRUG_LEAFLET.TEXT_IMPORTED': { action: 'CREATE', severity: 0, reasonRequired: false },
   /** Kết nối chi nhánh với CSDL Dược (không ghi mật khẩu). */
   'DQG_CONNECTION.CONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   'DQG_CONNECTION.DISCONNECTED': { action: 'UPDATE', severity: 1, reasonRequired: false },

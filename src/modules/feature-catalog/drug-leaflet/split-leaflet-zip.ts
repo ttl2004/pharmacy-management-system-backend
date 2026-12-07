@@ -32,7 +32,7 @@ const ROOT_IMAGES_SOURCE = '(thư mục gốc của ZIP)';
 
 const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
-function isJunk(segments: string[]): boolean {
+export function isJunk(segments: string[]): boolean {
   const base = segments[segments.length - 1];
   return segments.includes('__MACOSX') || base.startsWith('.') || JUNK_NAMES.has(base.toLowerCase());
 }

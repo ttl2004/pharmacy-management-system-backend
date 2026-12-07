@@ -169,7 +169,7 @@ export class LeafletAttachService {
   }
 
   /** Chỉ có feedback theo field khi máy trích được; không có thì coi như đã gửi để cron không thử. */
-  private feedbackOf(draft: DrugLeafletDraft, rating: number, finalFields: Record<string, string> | null, now: Date) {
+  private feedbackOf(draft: DrugLeafletDraft, rating: number | null, finalFields: Record<string, string> | null, now: Date) {
     return finalFields && draft.fieldExtractionId
       ? { feedbackPayload: { rating, final_fields: finalFields } }
       : { feedbackPayload: Prisma.DbNull, feedbackSentAt: now };

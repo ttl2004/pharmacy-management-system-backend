@@ -13,8 +13,8 @@ import { SafetyCheckService } from '../../../feature-safety/safety-check.service
 import type { ToolTicketCustomer } from '../assistant-tool-ticket.service';
 import { type CartLineInput, type CartPastInteraction, pickCartPastInteractions } from './customer-health-interactions';
 import {
-  type CustomerHealthProfile,
   type DrugDiseaseNote,
+  type HoSoKhachChoAi,
   shapeCustomerHealthProfile,
 } from './customer-health-shape';
 import {
@@ -47,7 +47,7 @@ export class CustomerHealthProfileService {
     private readonly safety: SafetyCheckService,
   ) {}
 
-  async build(actor: RequestActor, customer: ToolTicketCustomer, cartLines: CartLineInput[]): Promise<CustomerHealthProfile> {
+  async build(actor: RequestActor, customer: ToolTicketCustomer, cartLines: CartLineInput[]): Promise<HoSoKhachChoAi> {
     const scope = resolveBranchScope(actor.user);
 
     // Kiểm lại quyền theo vé (không tin RAG), đọc dữ liệu gốc và ghi nhật ký xem trong một transaction ngắn.

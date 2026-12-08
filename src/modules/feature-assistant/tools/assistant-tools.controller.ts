@@ -1,12 +1,20 @@
-import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { ErrorException } from 'src/common/exceptions/error.exception';
+import { ErrorCode } from 'src/common/types/error-code';
 import { AnyAuthenticated, RequirePermissions } from '../../feature-auth/permission/decorators/require-permissions.decorator';
 import { PermissionGuard } from '../../feature-auth/permission/guards/permission.guard';
 import { SafetyCheckService } from '../../feature-safety/safety-check.service';
-import { AssistantToolGuard } from './assistant-tool.guard';
+import { AssistantToolGuard, type AssistantToolRequest } from './assistant-tool.guard';
 import { AssistantToolsService } from './assistant-tools.service';
-import { FindProductToolRequest, InteractionCheckToolRequest, StockLookupToolRequest } from './dtos/assistant-tools.request';
+import { CustomerHealthProfileService } from './customer-health/customer-health-profile.service';
+import {
+  CustomerHealthToolRequest,
+  FindProductToolRequest,
+  InteractionCheckToolRequest,
+  StockLookupToolRequest,
+} from './dtos/assistant-tools.request';
 
 /**
  * Đường nội bộ cho RAG gọi công cụ (khoá nội bộ + vé của người hỏi). Nginx công khai chặn `/internal/`.
@@ -19,6 +27,7 @@ export class AssistantToolsController {
   constructor(
     private readonly tools: AssistantToolsService,
     private readonly safety: SafetyCheckService,
+    private readonly customerHealthProfile: CustomerHealthProfileService,
   ) {}
 
   @Post('tim-san-pham')
@@ -33,6 +42,22 @@ export class AssistantToolsController {
   @RequirePermissions('stock:read')
   stockOf(@Body() body: StockLookupToolRequest, @CurrentActor() actor: RequestActor) {
     return this.tools.stockOf(body.productId, actor);
+  }
+
+  /** Hồ sơ khách được `@` ở lượt này (khách lấy từ vé). Thiếu `health-record:read` thì PermissionGuard chặn. */
+  @Post('xem-ho-so-khach')
+  @HttpCode(200)
+  @RequirePermissions('health-record:read')
+  customerHealth(
+    @Body() body: CustomerHealthToolRequest,
+    @CurrentActor() actor: RequestActor,
+    @Req() request: AssistantToolRequest,
+  ) {
+    const customer = request.assistantCustomer;
+    if (!customer) {
+      throw new ErrorException({ code: ErrorCode.RECORD_NOT_FOUND, message: 'Chưa @ khách hàng nào trong câu hỏi' });
+    }
+    return this.customerHealthProfile.build(actor, customer, body.cart);
   }
 
   @Post('kiem-tra-tuong-tac')

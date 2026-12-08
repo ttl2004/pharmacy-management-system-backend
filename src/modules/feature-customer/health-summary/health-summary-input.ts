@@ -24,7 +24,7 @@ export type SummaryInput = {
 export type SummaryRefInfo = { kind: 'record' | 'purchase'; id: string; date: string };
 
 /** Ngày theo giờ Việt Nam (UTC+7), dạng YYYY-MM-DD. */
-const toVnDate = (d: Date): string => new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
+export const toVnDate = (d: Date): string => new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 10);
 
 /**
  * Gom dữ liệu nguồn của khách (mọi chi nhánh) và tính `sourceHash`.

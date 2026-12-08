@@ -1,10 +1,12 @@
 import type { Prisma } from '@prisma/client';
 import type { AuditJson } from 'src/providers/audit-log/audit-log.types';
-import type { OcrSettingsResponse } from './dtos/ocr-settings.response';
+import type { OcrSettingsResponse, OcrVisionQuotaResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
 import {
   OCR_SETTING_FIELDS, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
-  OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY, type OcrSettingField,
+  OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY,
+  OCR_VISION_DEFAULT_FREE_IMAGES_PER_MONTH, OCR_VISION_DEFAULT_PRICE_PER_1000_USD,
+  OCR_VISION_FREE_IMAGES_PER_MONTH_KEY, OCR_VISION_PRICE_PER_1000_KEY, type OcrSettingField,
 } from './ocr-setting-fields';
 
 /** Giá trị của các dòng nhóm "ocr", theo key. */
@@ -15,7 +17,10 @@ export type OcrSettingChange = Pick<OcrSettingField, 'key' | 'secret'> & { value
 /** Ghi vào nhật ký thay cho giá trị bí mật. */
 const SECRET_AUDIT_MARK = 'đã thay';
 
-export function toOcrSettingsResponse(rows: OcrSettingRows): OcrSettingsResponse {
+export function toOcrSettingsResponse(
+  rows: OcrSettingRows,
+  quota?: OcrVisionQuotaResponse,
+): OcrSettingsResponse {
   // Ép kiểu theo hợp đồng; DB sai kiểu (sửa bằng SQL) thì trả nguyên để người dùng thấy và sửa.
   const read = <T extends OcrSettingValue>(key: string): T | null => {
     const value = rows.get(key);
@@ -26,6 +31,7 @@ export function toOcrSettingsResponse(rows: OcrSettingRows): OcrSettingsResponse
     const value = rows.get(key);
     return typeof value === 'string' && value.trim() !== '';
   };
+  const freeLimit = read<number>(OCR_VISION_FREE_IMAGES_PER_MONTH_KEY) ?? OCR_VISION_DEFAULT_FREE_IMAGES_PER_MONTH;
 
   return {
     engine: read<string>('ocr.engine'),
@@ -40,7 +46,10 @@ export function toOcrSettingsResponse(rows: OcrSettingRows): OcrSettingsResponse
     vision: {
       apiKeyConfigured: configured('ocr.vision.api_key'),
       timeoutSeconds: read<number>('ocr.vision.timeout_seconds'),
+      pricePer1000Usd: read<number>(OCR_VISION_PRICE_PER_1000_KEY) ?? OCR_VISION_DEFAULT_PRICE_PER_1000_USD,
+      freeImagesPerMonth: freeLimit,
     },
+    visionQuota: quota ?? { month: '', freeLimit, usedImages: 0, remainingFree: freeLimit },
     extraction: {
       provider: read<string>('ocr.extraction.provider'),
       model: read<string>('ocr.extraction.model'),

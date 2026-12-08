@@ -2566,3 +2566,59 @@ model AssistantUsage {
   @@index([messageId])
   @@map("assistant_usages")
 }
+
+enum OcrUsageKind {
+  OCR
+  LLM
+}
+
+enum OcrUsageStatus {
+  PENDING
+  RECORDED
+}
+
+/// Một lượt OCR (Vision/local) hoặc một lời gọi LLM trích xuất của dịch vụ OCR.
+/// Ghi lúc gửi job (PENDING) rồi chốt số liệu lúc job xong (RECORDED) để BE hỏi lại nhiều lần không tính trùng.
+model OcrUsage {
+  id           String         @id @default(uuid()) @db.Uuid
+  /// Id job bên dịch vụ OCR; đổi sang id mới khi job bị thay thế (superseded_by).
+  extractionId String?        @db.VarChar(64)
+  draftId      String?        @db.Uuid
+  userId       String         @db.Uuid
+  kind         OcrUsageKind
+  status       OcrUsageStatus @default(PENDING)
+  /// vision | local | pdf_text | docx_text ... (lượt OCR).
+  engine       String?        @db.VarChar(30)
+  /// Model LLM thực tế; OpenRouter có thể định tuyến khác slug đã gửi.
+  model        String?        @db.VarChar(200)
+  images       Int            @default(0)
+  freeImages   Int            @default(0)
+  paidImages   Int            @default(0)
+  inputTokens  Int            @default(0)
+  outputTokens Int            @default(0)
+  /// USD; null = chưa biết giá (LLM không trả cost).
+  costUsd      Decimal?       @db.Decimal(18, 10)
+  /// Đơn giá Vision lúc chạy, USD / 1.000 ảnh.
+  unitPriceUsd Decimal?       @db.Decimal(18, 10)
+  /// Tháng tính quota miễn phí (YYYY-MM, giờ VN).
+  quotaMonth   String?        @db.VarChar(7)
+  createdAt    DateTime       @default(now()) @db.Timestamptz(3)
+  recordedAt   DateTime?      @db.Timestamptz(3)
+
+  @@unique([extractionId, kind])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([draftId])
+  @@map("ocr_usages")
+}
+
+/// Quỹ 1.000 ảnh Vision miễn phí mỗi tháng của cả hệ thống. `usedImages` tăng nguyên tử khi job OCR xong.
+model VisionQuotaMonth {
+  month      String   @id @db.VarChar(7)
+  freeLimit  Int      @default(1000)
+  usedImages Int      @default(0)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy  String?  @db.Uuid
+
+  @@map("vision_quota_months")
+}

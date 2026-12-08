@@ -28,6 +28,15 @@ export type OcrExtraction = {
   extraction_method: string | null;
   pages: { index: number; method: string }[] | null;
   result: OcrResult | null;
+  /** Model LLM của job trích field (null với job chỉ trích text). */
+  llm_model: string | null;
+  /** Số liệu lần gọi LLM; OpenRouter trả thêm `cost_usd`, provider khác có thể null. */
+  llm_usage: {
+    model: string | null;
+    prompt_tokens: number | null;
+    completion_tokens: number | null;
+    cost_usd: number | null;
+  } | null;
 };
 
 /**

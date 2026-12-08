@@ -152,12 +152,12 @@ function drugDrugWarnings(
     const second = productsOf([pair.drug2.registrationNumber], productsByNumber);
     const products = uniqueProducts([...first, ...second]);
     // Xét theo TỪNG cặp hàng nguồn trước khi gộp: hai hàng cùng một bên không phải là một cặp tương tác.
-    const active = activeProducts(
-      first.flatMap((a) => second.map((b): [ProductRef, ProductRef] => [a, b])),
-      buyers,
-    );
+    const sourcePairs = first.flatMap((a) => second.map((b): [ProductRef, ProductRef] => [a, b]));
+    const active = activeProducts(sourcePairs, buyers);
+    const productPairs = sourcePairs.map(([a, b]): [string, string] => [a.productId, b.productId]);
     const existing = byId.get(pair.id);
     if (existing) {
+      existing.productPairs = [...(existing.productPairs ?? []), ...productPairs];
       existing.products = uniqueProducts([...existing.products, ...products]);
       existing.activeProductIds = [...new Set([...existing.activeProductIds, ...active])];
       continue;
@@ -167,6 +167,7 @@ function drugDrugWarnings(
       kind: 'DRUG_DRUG',
       severity: pair.severity,
       products,
+      productPairs,
       ingredients: [pair.ingredient1, pair.ingredient2],
       description: pair.description,
       management: pair.management,

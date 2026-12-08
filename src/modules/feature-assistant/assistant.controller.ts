@@ -8,6 +8,8 @@ import { CurrentActor, type RequestActor } from 'src/common/decorators/current-a
 import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { AssistantAnswerCollector, type StreamEnd } from './assistant-answer-collector';
 import { AssistantChatContextService, type RagChatRequest } from './assistant-chat-context.service';
+import { AssistantCustomerAccessService } from './assistant-customer-access.service';
+import { redactChatText } from './assistant-customer-redaction';
 import { AssistantToolTicketService } from './tools/assistant-tool-ticket.service';
 import { AssistantHistoryService } from './assistant-history.service';
 import { AssistantChatRequest, AssistantFeedbackRequest } from './dtos/assistant.request';
@@ -30,6 +32,7 @@ export class AssistantController {
     private readonly history: AssistantHistoryService,
     private readonly chatContext: AssistantChatContextService,
     private readonly tickets: AssistantToolTicketService,
+    private readonly customerAccess: AssistantCustomerAccessService,
   ) {}
 
   @Get('info')
@@ -57,13 +60,20 @@ export class AssistantController {
   ): Promise<void> {
     // Các trường lịch sử chỉ BE dùng; `mentions` / `cart` được đổi thành ngữ cảnh lấy từ DB trước khi sang RAG.
     const { conversationId, answerMessageId, newConversation } = dto;
+    // Khách xem hồ sơ: kiểm quyền ở mỗi lượt. Tên khách không được sang AI: đổi thành mã khách (hoặc "khách").
+    const { access, denied } = await this.customerAccess.resolve(actor, dto.customer);
+    const redact = (text: string) => redactChatText(text, dto, access?.name, access?.code);
     const ragRequest: RagChatRequest = {
-      question: dto.question,
-      history: dto.history?.map(({ role, content }) => ({ role, content })),
+      // Mã khách dài hơn tên ngắn: cắt lại về giới hạn của RAG (question tối đa 2000 ký tự).
+      question: redact(dto.question).slice(0, 2000),
+      history: dto.history?.map(({ role, content }) => ({ role, content: redact(content) })),
       topK: dto.topK,
       command: dto.command,
-      context: await this.chatContext.build(dto),
-      toolTicket: await this.tickets.issue(actor.user),
+      context: await this.chatContext.build(dto, access, denied),
+      toolTicket: await this.tickets.issue(
+        actor.user,
+        access && { customerId: access.customerId, via: access.via },
+      ),
     };
 
     const abort = new AbortController();

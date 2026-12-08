@@ -7,6 +7,7 @@ import { buildUnknownDocuments } from './builders/ddinter-unknown-documents.buil
 import { loadVietnameseNames } from './builders/ddinter-vietnamese-names.query';
 import type { CorpusTx } from './builders/drug-corpus-rows.query';
 import { buildDrugOverviewDocuments, buildDrugSectionDocuments } from './builders/drug-documents.builder';
+import { buildDrugHdsdRawDocuments } from './builders/drug-hdsd-raw-documents.builder';
 import type { CorpusDocument } from './corpus-document.types';
 
 export const CORPUS_READ_BATCH = 1000;
@@ -16,6 +17,7 @@ export async function* streamCorpusDocuments(tx: CorpusTx): AsyncGenerator<Corpu
   const names = await loadVietnameseNames(tx);
   yield* buildDrugOverviewDocuments(tx, CORPUS_READ_BATCH);
   yield* buildDrugSectionDocuments(tx, CORPUS_READ_BATCH);
+  yield* buildDrugHdsdRawDocuments(tx, CORPUS_READ_BATCH);
   yield* buildPairDocuments(tx, names, CORPUS_READ_BATCH);
   yield* buildUnknownDocuments(tx, names, CORPUS_READ_BATCH);
   yield* buildDiseaseDocuments(tx, names, CORPUS_READ_BATCH);

@@ -78,6 +78,30 @@ export class UpdateOcrVisionRequest {
 
   @TimeoutSeconds()
   timeoutSeconds?: number;
+
+  @Omittable()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  @Max(1_000_000)
+  @ApiPropertyOptional({ example: 1.5, description: 'USD / 1.000 ảnh' })
+  pricePer1000Usd?: number;
+
+  @Omittable()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  @ApiPropertyOptional({ example: 1000, description: 'Số ảnh miễn phí mỗi tháng của cả hệ thống' })
+  freeImagesPerMonth?: number;
+}
+
+/** Chỉnh tay số ảnh Vision đã dùng trong tháng (nhập theo Google Cloud Console khi bật theo dõi giữa tháng). */
+export class UpdateVisionQuotaRequest {
+  @Omittable()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  @ApiPropertyOptional({ example: 1200 })
+  usedImages?: number;
 }
 
 export class UpdateOcrExtractionRequest {
@@ -199,6 +223,9 @@ export class UpdateOcrSettingsRequest {
 
   @NestedGroup(UpdateOcrVisionRequest)
   vision?: UpdateOcrVisionRequest;
+
+  @NestedGroup(UpdateVisionQuotaRequest)
+  visionQuota?: UpdateVisionQuotaRequest;
 
   @NestedGroup(UpdateOcrExtractionRequest)
   extraction?: UpdateOcrExtractionRequest;

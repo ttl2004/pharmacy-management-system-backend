@@ -117,7 +117,7 @@ export class LeafletReviewService {
       ]);
       return { versionId: version.id, reused };
     });
-    if (!reused) await this.fieldJobs.submit(id, versionId, dto.text);
+    if (!reused) await this.fieldJobs.submit(id, versionId, dto.text, userId);
     return this.draftService.detail(id);
   }
 
@@ -134,7 +134,7 @@ export class LeafletReviewService {
         message: 'Chỉ trích lại được khi lần trích field trước bị lỗi',
       });
     }
-    await this.fieldJobs.submit(id, latest.id, latest.approvedText);
+    await this.fieldJobs.submit(id, latest.id, latest.approvedText, actor.user.userId);
     return this.draftService.detail(id);
   }
 

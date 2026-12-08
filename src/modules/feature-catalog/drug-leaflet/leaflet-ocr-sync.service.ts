@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DrugLeafletDraft, DrugLeafletDraftStatus, LeafletExtractionMethod, Prisma } from '@prisma/client';
+import { SYSTEM_ACTOR_ID } from 'src/common/constants/app.constant';
 import { LeafletFieldJobService } from './leaflet-field-job.service';
 import { LeafletFileStore, toStoredFiles } from './leaflet-file-store';
 import { OcrExtraction, OcrServiceClient } from './ocr-service.client';
+import { OcrUsageService } from './ocr-usage.service';
 import { DrugLeafletDraftRepository } from './repositories/drug-leaflet-draft.repository';
 
 /** Số lần tối đa theo chuỗi `superseded_by` (OCR chạy lại nhiều lần). */
@@ -21,6 +23,7 @@ export class LeafletOcrSyncService {
     private readonly ocr: OcrServiceClient,
     private readonly files: LeafletFileStore,
     private readonly fieldJobs: LeafletFieldJobService,
+    private readonly usage: OcrUsageService,
   ) {}
 
   /** Như `refresh` nhưng lỗi OCR giữ nguyên bản nháp cũ. */
@@ -41,6 +44,13 @@ export class LeafletOcrSyncService {
     if (draft.status === 'APPROVED') return this.fieldJobs.refresh(draft, timeoutMs);
     if (draft.status !== 'PROCESSING' || !draft.extractionId) return draft;
     const extraction = await this.follow(draft.extractionId, timeoutMs);
+    // Chốt chi phí ngay khi job xong; hàm tự bỏ qua nếu còn queued/running hoặc đã ghi rồi.
+    await this.usage.recordOcr(
+      draft.id,
+      draft.extractionId,
+      extraction,
+      draft.updatedBy ?? draft.createdBy ?? SYSTEM_ACTOR_ID,
+    );
     const status = this.statusOf(extraction);
     const error = status === 'FAILED' ? (extraction.error ?? 'Đọc file thất bại') : null;
     if (status === draft.status && extraction.id === draft.extractionId && error === draft.error) return draft;

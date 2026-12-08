@@ -41,6 +41,9 @@ import { LeafletOcrSyncService } from './drug-leaflet/leaflet-ocr-sync.service';
 import { DrugLeafletVersionRepository } from './drug-leaflet/repositories/drug-leaflet-version.repository';
 import { ManualDrugWriter } from './drug-leaflet/manual-drug.writer';
 import { OcrServiceClient } from './drug-leaflet/ocr-service.client';
+import { OcrStatsController } from './drug-leaflet/ocr-stats.controller';
+import { OcrStatsService } from './drug-leaflet/ocr-stats.service';
+import { OcrUsageService } from './drug-leaflet/ocr-usage.service';
 import { RegistrationDuplicateChecker } from './drug-leaflet/registration-duplicate.checker';
 import { DrugLeafletDraftRepository } from './drug-leaflet/repositories/drug-leaflet-draft.repository';
 import { LocationController } from './location/location.controller';
@@ -90,6 +93,7 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     DrugLeafletController,
     LeafletReviewController,
     LeafletVersionController,
+    OcrStatsController,
   ],
   providers: [
     CatalogTransactions,
@@ -124,6 +128,8 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     NationalUnitService,
     DqgMappingService,
     OcrServiceClient,
+    OcrUsageService,
+    OcrStatsService,
     DrugLeafletDraftRepository,
     DrugLeafletVersionRepository,
     LeafletFileStore,

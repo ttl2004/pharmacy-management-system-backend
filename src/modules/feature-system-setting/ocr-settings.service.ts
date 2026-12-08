@@ -6,14 +6,17 @@ import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
-import type { OcrSettingsResponse, OcrUploadLimitsResponse } from './dtos/ocr-settings.response';
+import type { OcrSettingsResponse, OcrUploadLimitsResponse, OcrVisionQuotaResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
 import {
   OCR_SETTING_AUDIT_ENTITY_ID, OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX,
   OCR_UPLOAD_IMAGE_MB_MAX, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
   OCR_UPLOAD_DOCUMENT_MB_MAX, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_PDF_PAGES_MAX,
   OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY, OCR_UPLOAD_IMPORT_LEAFLETS_MAX, OCR_UPLOAD_IMPORT_MB_MAX,
+  OCR_VISION_DEFAULT_FREE_IMAGES_PER_MONTH, OCR_VISION_DEFAULT_PRICE_PER_1000_USD,
+  OCR_VISION_FREE_IMAGES_PER_MONTH_KEY, OCR_VISION_PRICE_PER_1000_KEY,
 } from './ocr-setting-fields';
+import { vietnamMonthKey, visionQuotaView } from './vision-quota';
 import {
   diffOcrUpdate,
   flattenOcrUpdate,
@@ -38,7 +41,19 @@ export class OcrSettingsService {
   ) {}
 
   async get(): Promise<OcrSettingsResponse> {
-    return toOcrSettingsResponse(await this.readRows(this.prisma));
+    const rows = await this.readRows(this.prisma);
+    return toOcrSettingsResponse(rows, await this.readVisionQuota(this.prisma, rows));
+  }
+
+  /** Đơn giá và hạn mức miễn phí Vision đang áp dụng; dùng khi ghi chi phí từng lượt OCR. */
+  async getVisionPricing(): Promise<{ pricePer1000Usd: number; freeImagesPerMonth: number }> {
+    return this.visionPricing(await this.readRows(this.prisma));
+  }
+
+  /** Quỹ Vision của tháng hiện tại cho màn thống kê. */
+  async getVisionQuota(): Promise<OcrVisionQuotaResponse> {
+    const rows = await this.readRows(this.prisma);
+    return this.readVisionQuota(this.prisma, rows);
   }
 
   async getUploadLimits(): Promise<OcrUploadLimitsResponse> {
@@ -79,17 +94,28 @@ export class OcrSettingsService {
 
   async update(dto: UpdateOcrSettingsRequest, actor: RequestActor): Promise<OcrSettingsResponse> {
     const updates = flattenOcrUpdate(dto);
+    const quotaUsed = dto.visionQuota?.usedImages;
     return this.prisma.$transaction(async (tx) => {
       const rows = await this.readRows(tx);
       this.assertBaseUrlChangeHasApiKey(rows, updates);
 
       const { changes, before, after } = diffOcrUpdate(rows, updates);
-      if (!changes.length) return toOcrSettingsResponse(rows);
+      const currentQuota = await this.readVisionQuota(tx, rows);
+      if (quotaUsed !== undefined) {
+        before['visionQuota.usedImages'] = currentQuota.usedImages;
+        after['visionQuota.usedImages'] = quotaUsed;
+      }
+      if (!changes.length && quotaUsed === undefined) return toOcrSettingsResponse(rows, currentQuota);
 
       for (const change of changes) {
         await this.write(tx, change);
         rows.set(change.key, change.value);
       }
+      if (quotaUsed !== undefined) {
+        await this.writeVisionQuota(tx, rows, quotaUsed, actor.user.userId);
+      }
+      // Đổi hạn mức miễn phí thì áp cho tháng hiện tại ngay, không đợi lượt OCR kế tiếp.
+      if (updates.has('vision.freeImagesPerMonth')) await this.syncVisionQuotaLimit(tx, rows);
       await this.audit.record(tx, auditActorOf(actor), [
         {
           event: 'SYSTEM_SETTING.UPDATED',
@@ -101,8 +127,58 @@ export class OcrSettingsService {
           after,
         },
       ]);
-      return toOcrSettingsResponse(rows);
+      return toOcrSettingsResponse(rows, await this.readVisionQuota(tx, rows));
     }, TX_OPTIONS);
+  }
+
+  private visionPricing(rows: OcrSettingRows): { pricePer1000Usd: number; freeImagesPerMonth: number } {
+    const price = rows.get(OCR_VISION_PRICE_PER_1000_KEY);
+    const free = rows.get(OCR_VISION_FREE_IMAGES_PER_MONTH_KEY);
+    return {
+      pricePer1000Usd:
+        typeof price === 'number' && Number.isFinite(price) && price >= 0
+          ? price
+          : OCR_VISION_DEFAULT_PRICE_PER_1000_USD,
+      freeImagesPerMonth:
+        typeof free === 'number' && Number.isInteger(free) && free >= 0
+          ? free
+          : OCR_VISION_DEFAULT_FREE_IMAGES_PER_MONTH,
+    };
+  }
+
+  private async readVisionQuota(
+    db: Prisma.TransactionClient,
+    rows: OcrSettingRows,
+  ): Promise<OcrVisionQuotaResponse> {
+    const month = vietnamMonthKey();
+    const row = await db.visionQuotaMonth.findUnique({ where: { month } });
+    const { freeImagesPerMonth } = this.visionPricing(rows);
+    return visionQuotaView(month, freeImagesPerMonth, row?.usedImages ?? 0);
+  }
+
+  private async writeVisionQuota(
+    tx: Prisma.TransactionClient,
+    rows: OcrSettingRows,
+    usedImages: number,
+    updatedBy: string,
+  ): Promise<void> {
+    const { freeImagesPerMonth } = this.visionPricing(rows);
+    const month = vietnamMonthKey();
+    await tx.visionQuotaMonth.upsert({
+      where: { month },
+      create: { month, freeLimit: freeImagesPerMonth, usedImages, updatedBy },
+      update: { freeLimit: freeImagesPerMonth, usedImages, updatedBy },
+    });
+  }
+
+  private async syncVisionQuotaLimit(tx: Prisma.TransactionClient, rows: OcrSettingRows): Promise<void> {
+    const { freeImagesPerMonth } = this.visionPricing(rows);
+    const month = vietnamMonthKey();
+    await tx.visionQuotaMonth.upsert({
+      where: { month },
+      create: { month, freeLimit: freeImagesPerMonth, usedImages: 0 },
+      update: { freeLimit: freeImagesPerMonth },
+    });
   }
 
   private async readRows(db: Prisma.TransactionClient): Promise<OcrSettingRows> {

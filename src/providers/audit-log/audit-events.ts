@@ -17,6 +17,8 @@ export const AUDIT_EVENTS = {
   'ORDER.ITEMS_REPLACED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'ORDER.DISCOUNT_APPLIED': { action: 'UPDATE', severity: 1, reasonRequired: false },
   'ORDER.INTERACTION_OVERRIDE': { action: 'UPDATE', severity: 1, reasonRequired: false },
+  /** PHA-101: nhân viên duyệt hướng dẫn dùng thuốc (QR hoá đơn). Chỉ ghi số mục đã sửa/ẩn, không ghi nội dung. */
+  'ORDER.GUIDANCE_REVIEWED': { action: 'UPDATE', severity: 0, reasonRequired: false },
   'ORDER.PAID': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },
   'ORDER.CANCELLED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },
   'ORDER.AUTO_EXPIRED': { action: 'STATUS_CHANGE', severity: 0, reasonRequired: false },

@@ -11,6 +11,7 @@ import { fileAt, LeafletFileStore, toStoredFiles } from './leaflet-file-store';
 import { LeafletOcrSyncService, withoutNul } from './leaflet-ocr-sync.service';
 import { normalizeLeafletText } from './leaflet-text-metrics';
 import { OcrInvalidStateError, OcrServiceClient } from './ocr-service.client';
+import { OcrUsageService } from './ocr-usage.service';
 import type { LeafletUpload } from './read-leaflet-upload-parts';
 import { DrugLeafletDraftRepository, OPEN_DRAFT_STATUSES } from './repositories/drug-leaflet-draft.repository';
 
@@ -26,6 +27,7 @@ export class DrugLeafletDraftService {
     private readonly files: LeafletFileStore,
     private readonly sync: LeafletOcrSyncService,
     private readonly reader: LeafletDraftDetailReader,
+    private readonly usage: OcrUsageService,
   ) {}
 
   /**
@@ -63,6 +65,14 @@ export class DrugLeafletDraftService {
       sourceName: sourceName ?? null,
       createdBy: actor.user.userId,
     });
+    if (extractionId) {
+      await this.usage.recordPending({
+        extractionId,
+        draftId: draft.id,
+        userId: actor.user.userId,
+        kind: 'OCR',
+      });
+    }
     return this.summaryOf(draft);
   }
 
@@ -132,6 +142,14 @@ export class DrugLeafletDraftService {
       pages: Prisma.DbNull,
       updatedBy: actor.user.userId,
     });
+    if (updated) {
+      await this.usage.recordPending({
+        extractionId,
+        draftId: id,
+        userId: actor.user.userId,
+        kind: 'OCR',
+      });
+    }
     return this.summaryOf(this.assertOpen(updated ?? (await this.findOrThrow(id))));
   }
 

@@ -10,16 +10,36 @@ export class OcrVisionSettingsResponse {
 
   @ApiProperty({ type: Number, nullable: true, example: 60 })
   timeoutSeconds: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 1.5, description: 'USD / 1.000 ảnh' })
+  pricePer1000Usd: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 1000, description: 'Số ảnh miễn phí mỗi tháng' })
+  freeImagesPerMonth: number | null;
+}
+
+export class OcrVisionQuotaResponse {
+  @ApiProperty({ example: '2026-12' })
+  month: string;
+
+  @ApiProperty({ example: 1000 })
+  freeLimit: number;
+
+  @ApiProperty({ example: 320 })
+  usedImages: number;
+
+  @ApiProperty({ example: 680 })
+  remainingFree: number;
 }
 
 export class OcrExtractionSettingsResponse {
-  @ApiProperty({ type: String, nullable: true, example: 'deepseek' })
+  @ApiProperty({ type: String, nullable: true, example: 'openrouter' })
   provider: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: 'deepseek-chat' })
+  @ApiProperty({ type: String, nullable: true, example: 'deepseek/deepseek-v4-flash' })
   model: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: 'https://api.deepseek.com' })
+  @ApiProperty({ type: String, nullable: true, example: 'https://openrouter.ai/api/v1' })
   baseUrl: string | null;
 
   @ApiProperty()
@@ -96,6 +116,9 @@ export class OcrSettingsResponse {
 
   @ApiProperty({ type: OcrVisionSettingsResponse })
   vision: OcrVisionSettingsResponse;
+
+  @ApiProperty({ type: OcrVisionQuotaResponse })
+  visionQuota: OcrVisionQuotaResponse;
 
   @ApiProperty({ type: OcrExtractionSettingsResponse })
   extraction: OcrExtractionSettingsResponse;

@@ -20,6 +20,8 @@ export interface SafetyWarning {
   management: string;
   /** Mô tả ngắn một dòng, lưu vào đơn khi được duyệt (giữ lại dù dữ liệu tương tác đổi về sau). */
   summary: string;
+  /** Chỉ có ở DRUG_DRUG: từng cặp hàng hoá [a, b] thật sự tạo ra tương tác (`products` là hợp của mọi bên đã gộp). */
+  productPairs?: [string, string][];
   /** Hàng hoá có ít nhất một cặp "cùng người" (hoặc chưa gán "Mua cho") trong cảnh báo này. */
   activeProductIds: string[];
   /** Mọi cặp đều mua cho người khác nhau: chỉ là nguy cơ, không chặn bán. */

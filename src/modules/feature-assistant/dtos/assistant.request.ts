@@ -25,14 +25,17 @@ export type AssistantCommand = (typeof ASSISTANT_COMMANDS)[number];
 const MAX_MENTIONS = 10;
 const MAX_CART_ITEMS = 50;
 
-/** Thuốc được nhắc bằng `@`. Chỉ có loại thuốc: thông tin khách hàng không được đi sang AI. */
+/**
+ * Thuốc hoặc khách được nhắc bằng `@`. Mục khách chỉ để BE thay tên khách trong câu hỏi bằng mã khách:
+ * tên, SĐT của khách không được đi sang AI.
+ */
 export class AssistantMentionInput {
-  @IsIn(['drug'])
-  @ApiProperty({ enum: ['drug'] })
-  type: 'drug';
+  @IsIn(['drug', 'customer'])
+  @ApiProperty({ enum: ['drug', 'customer'] })
+  type: 'drug' | 'customer';
 
   @IsUUID()
-  @ApiProperty({ description: 'Id hàng hoá.' })
+  @ApiProperty({ description: 'Id hàng hoá (type drug) hoặc id khách (type customer).' })
   id: string;
 
   @IsString()
@@ -41,10 +44,31 @@ export class AssistantMentionInput {
   label: string;
 }
 
+/** Một dòng giỏ POS. Cùng hàng ở hai dòng "Mua cho" khác nhau thì gửi hai mục. */
 export class AssistantCartItem {
   @IsUUID()
   @ApiProperty()
   productId: string;
+
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(50)
+  @ApiPropertyOptional({ description: 'Nhãn "Mua cho" của dòng (Bản thân, Mẹ...).' })
+  forWhom?: string;
+}
+
+/** Khách đang được xem hồ sơ trong chat; FE giữ qua các lượt cho tới khi đổi khách / hoá đơn / cuộc chat. */
+export class AssistantCustomerInput {
+  @IsUUID()
+  @ApiProperty({ description: 'Id khách.' })
+  id: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  @ApiPropertyOptional({ description: 'SĐT tra cứu tại quầy; chỉ gửi khi khách chưa liên kết chi nhánh.' })
+  lookupPhone?: string;
 }
 
 /** Giới hạn khớp với RAG service (base-rag/api.py) để lỗi bị chặn ở BE, không đi tới RAG mới báo. */
@@ -105,6 +129,15 @@ export class AssistantChatRequest {
   @Type(() => AssistantCartItem)
   @ApiPropertyOptional({ type: [AssistantCartItem], description: 'Hàng trong giỏ đang mở ở POS.' })
   cart?: AssistantCartItem[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AssistantCustomerInput)
+  @ApiPropertyOptional({
+    type: AssistantCustomerInput,
+    description: 'Khách đang xem hồ sơ (cho tool xem_ho_so_khach). BE kiểm quyền xem bệnh sử ở mỗi lượt.',
+  })
+  customer?: AssistantCustomerInput;
 
   @IsOptional()
   @IsIn(ASSISTANT_COMMANDS)

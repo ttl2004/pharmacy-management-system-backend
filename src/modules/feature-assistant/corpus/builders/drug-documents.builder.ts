@@ -19,7 +19,7 @@ export function resolveSectionBody(
 
 const sortedUnique = (values: string[]): string[] => [...new Set(values)].sort();
 
-function drugMetadata(row: DrugCorpusRow): CorpusMetadata {
+export function drugMetadata(row: DrugCorpusRow): CorpusMetadata {
   const matched = row.mappings.filter((m) => m.ddinterId);
   return {
     drug_id: row.id,

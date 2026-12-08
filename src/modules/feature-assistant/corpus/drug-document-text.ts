@@ -1,5 +1,5 @@
 import type { DrugCorpusRow, DrugIngredientMapping } from './builders/drug-corpus-rows.query';
-import type { ClinicalSectionDef } from './corpus-section-catalog';
+import { HDSD_GOC_LABEL, type ClinicalSectionDef } from './corpus-section-catalog';
 import { hasContent } from './corpus-text-presence';
 
 const SPECIAL_CONTROL_LABELS = ['Không', 'Gây nghiện', 'Hướng thần', 'Tiền chất', 'Độc', 'Cấm', 'Phóng xạ'];
@@ -97,6 +97,11 @@ export function buildDrugOverviewText(row: DrugCorpusRow, missingLabels: string[
   ]
     .filter((line): line is string => !!line)
     .join('\n');
+}
+
+/** Doc mục `hdsd_goc`: header chuẩn + text HDSD đã chọn/làm sạch. */
+export function buildDrugHdsdRawText(row: DrugCorpusRow, body: string): string {
+  return `${buildDrugHeader(row, HDSD_GOC_LABEL)}\n${body}`;
 }
 
 export function buildDrugSectionText(row: DrugCorpusRow, def: ClinicalSectionDef, body: string): string {

@@ -1561,6 +1561,15 @@ model Order {
   priceBookId          String?       @db.Uuid
   /// Bản chụp tên bảng giá lúc bán.
   priceBookName        String?       @db.VarChar(100)
+  /// PHA-101: token công khai (UUID) trong QR hoá đơn - sinh lúc nhân viên duyệt lần đầu, giữ nguyên các lần sau.
+  guidancePublicToken  String?       @unique @db.Uuid
+  /// PHA-101: bản hướng dẫn dùng thuốc nhân viên đã duyệt (cấu trúc GuidanceContent); trang khách đọc đúng bản này.
+  guidanceContent      Json?         @db.JsonB
+  /// PHA-101: true = QR đang bật, link công khai mở được; false = link trả 404.
+  guidanceQrEnabled    Boolean       @default(false)
+  guidanceReviewedAt   DateTime?     @db.Timestamptz(3)
+  /// Người duyệt gần nhất (cột trơn, không FK).
+  guidanceReviewedById String?       @db.Uuid
 
   priceBook     PriceBook?  @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
   branch        Branch      @relation(fields: [branchId], references: [id], onDelete: Restrict)

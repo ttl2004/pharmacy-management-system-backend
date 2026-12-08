@@ -15,7 +15,9 @@ import {
   ReplaceOrderItemsRequest,
   VoidPaidOrderRequest,
 } from './dtos/order.request';
+import { SaveOrderGuidanceRequest } from './dtos/order-guidance.request';
 import { AttachOrderCustomerRequest } from './dtos/order-health.request';
+import { OrderGuidanceService } from './guidance/order-guidance.service';
 import { OrderCustomerService } from './order-customer.service';
 import { OrderVoidAndPreviewService } from './order-void-and-preview.service';
 import { OrderService } from './order.service';
@@ -38,6 +40,7 @@ export class OrderController {
     private readonly posProductService: PosProductService,
     private readonly afterSale: OrderVoidAndPreviewService,
     private readonly orderCustomer: OrderCustomerService,
+    private readonly guidance: OrderGuidanceService,
   ) {}
 
   @RequirePermissions('order:read')
@@ -79,6 +82,32 @@ export class OrderController {
   })
   detail(@Param('id', new ParseUUIDPipe()) id: string, @CurrentActor() actor: RequestActor) {
     return this.orderService.getDetail(id, actor);
+  }
+
+  @RequirePermissions('order:read')
+  @Get(':id/guidance')
+  @ApiOperation({
+    description:
+      'PHA-101: hướng dẫn dùng thuốc in kèm QR trên hoá đơn. Trả bản nhân viên đã duyệt (`reviewed: true`) hoặc nháp dựng ' +
+      'mới từ dữ liệu thuốc (không lưu). Chỉ đơn đã thu tiền (COMPLETED), sai trạng thái -> 1701.',
+  })
+  guidanceOf(@Param('id', new ParseUUIDPipe()) id: string, @CurrentActor() actor: RequestActor) {
+    return this.guidance.getForOrder(id, actor);
+  }
+
+  @RequirePermissions('order:pay')
+  @Put(':id/guidance')
+  @ApiOperation({
+    description:
+      'PHA-101: lưu bản hướng dẫn đã duyệt và bật/tắt QR. Lần bật QR đầu tiên sinh `publicToken` (UUID), các lần sau giữ ' +
+      'nguyên token. Trả `{ publicToken, qrEnabled }`; `qrEnabled=false` thì link cũ trả lỗi không tồn tại.',
+  })
+  saveGuidance(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SaveOrderGuidanceRequest,
+    @CurrentActor() actor: RequestActor,
+  ) {
+    return this.guidance.save(id, dto, actor);
   }
 
   @RequirePermissions('order:create')

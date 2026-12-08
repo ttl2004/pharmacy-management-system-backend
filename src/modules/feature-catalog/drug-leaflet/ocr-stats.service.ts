@@ -31,7 +31,7 @@ export class OcrStatsService {
                  CASE x."engine"
                    WHEN 'vision' THEN 'Google Cloud Vision'
                    WHEN 'local' THEN 'OCR local'
-                   ELSE coalesce(x."engine", 'OCR')
+                   ELSE coalesce(x."engine", 'PDF/DOCX text')
                  END
                ELSE coalesce(x."model", 'LLM')
              END AS "label",

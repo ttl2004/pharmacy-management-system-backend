@@ -22,6 +22,15 @@ interface VisionQuotaRow {
 const DONE = new Set(['succeeded', 'failed']);
 
 /**
+ * Số request Vision của một extraction. PDF không lưu ảnh vào `images` — mỗi trang scan là một phần tử
+ * `pages` với method `ocr`; ảnh tải lên thì đếm `images`.
+ */
+export function visionRequestCount(extraction: Pick<OcrExtraction, 'pages' | 'images'>): number {
+  if (extraction.pages?.length) return extraction.pages.filter((page) => page.method === 'ocr').length;
+  return extraction.images?.length ?? 0;
+}
+
+/**
  * Ghi chi phí từng lượt OCR/LLM vào `ocr_usages`. BE gọi lúc gửi job (PENDING) và lúc job xong (RECORDED);
  * mọi thao tác đều idempotent vì danh sách/chi tiết bản nháp hỏi lại OCR nhiều lần.
  */
@@ -63,7 +72,7 @@ export class OcrUsageService {
       const row = await this.rowFor(requestedExtractionId, extraction.id, 'OCR', draftId, fallbackUserId);
       if (row.status !== 'RECORDED') {
         const engine = extraction.engine;
-        const images = extraction.images?.length ?? 0;
+        const images = visionRequestCount(extraction);
         if (engine === 'vision' && images > 0) {
           await this.recordVision(row.id, extraction.id, engine, images);
         } else {

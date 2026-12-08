@@ -6,6 +6,11 @@ import { CatalogModule } from '../../feature-catalog/catalog.module';
 import { ReportModule } from '../../feature-report/report.module';
 import { SafetyModule } from '../../feature-safety/safety.module';
 import { SalesCoreModule } from '../core/sales-core.module';
+import { OrderGuidanceDosageRepository } from './guidance/order-guidance-dosage.repository';
+import { OrderGuidanceDraftBuilder } from './guidance/order-guidance-draft.builder';
+import { OrderGuidancePublicController } from './guidance/order-guidance-public.controller';
+import { OrderGuidanceRepository } from './guidance/order-guidance.repository';
+import { OrderGuidanceService } from './guidance/order-guidance.service';
 import { OrderExpiryJob } from './order-expiry.job';
 import { OrderCustomerService } from './order-customer.service';
 import { OrderVoidAndPreviewService } from './order-void-and-preview.service';
@@ -25,8 +30,12 @@ import { PosProductRepository } from './repositories/pos-product.repository';
     ReportModule,
     SafetyModule,
   ],
-  controllers: [OrderController],
+  controllers: [OrderController, OrderGuidancePublicController],
   providers: [
+    OrderGuidanceService,
+    OrderGuidanceRepository,
+    OrderGuidanceDraftBuilder,
+    OrderGuidanceDosageRepository,
     OrderService,
     OrderRepository,
     PosProductService,

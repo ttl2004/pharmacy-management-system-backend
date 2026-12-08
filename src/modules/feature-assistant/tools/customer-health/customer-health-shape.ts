@@ -80,7 +80,7 @@ function dropOldest(people: ProfilePerson[], kind: 'purchases' | 'records'): obj
   return target[kind].pop() ?? null;
 }
 
-export function shapeCustomerHealthProfile(input: ShapeInput): CustomerHealthProfile {
+export function shapeCustomerHealthProfile(input: ShapeInput): HoSoKhachChoAi {
   const people = groupByPerson(input.records, input.purchases);
   const profile: CustomerHealthProfile = {
     customerCode: input.customerCode,
@@ -103,5 +103,69 @@ export function shapeCustomerHealthProfile(input: ShapeInput): CustomerHealthPro
   }
   if (trimmed) profile.notes.push('Đã cắt bớt dữ liệu cũ cho vừa giới hạn độ dài');
   profile.people = people.filter((person) => person.records.length || person.purchases.length);
-  return profile;
+  return toAiView(profile);
+}
+
+const SEVERITY_VI: Record<string, string> = {
+  major: 'nghiêm trọng',
+  moderate: 'trung bình',
+  minor: 'nhẹ',
+  unknown: 'chưa rõ mức độ',
+};
+const severityVi = (severity: string) => SEVERITY_VI[severity] ?? severity;
+
+/**
+ * Hồ sơ đúng dạng AI nhận: tên trường và giá trị bằng tiếng Việt. Tên trường tiếng Anh (drugDrug, samePerson...) từng bị
+ * AI chép nguyên vào câu trả lời cho dược sĩ; không có tên tiếng Anh thì không còn gì để chép.
+ */
+export interface HoSoKhachChoAi {
+  maKhach: string;
+  nguoi: {
+    muaCho: string;
+    benhSu: { noiDung: string; ngay: string }[];
+    thuocDaMua: { tenThuoc: string; soLuong: number; donVi: string; ngay: string }[];
+  }[];
+  gioHang: { tenThuoc: string; muaCho: string | null }[];
+  tuongTacVoiThuocDaMua: {
+    mucDo: string;
+    hoatChat: string[];
+    moTa: string;
+    xuTri: string;
+    thuocTrongGio: { ten: string; muaCho: string[] }[];
+    thuocDaMua: { ten: string; muaCho: string[]; muaLanCuoi: string }[];
+    cungNguoi: string;
+  }[];
+  luuYThuocBenh: { tenThuoc: string; benh: { ten: string; mucDo: string; moTa: string | null }[] }[];
+  ghiChu: string[];
+}
+
+function toAiView(p: CustomerHealthProfile): HoSoKhachChoAi {
+  return {
+    maKhach: p.customerCode,
+    nguoi: p.people.map((person) => ({
+      muaCho: person.forWhom,
+      benhSu: person.records.map((r) => ({ noiDung: r.content, ngay: r.date })),
+      thuocDaMua: person.purchases.map((x) => ({
+        tenThuoc: x.productName,
+        soLuong: x.quantity,
+        donVi: x.unitName,
+        ngay: x.date,
+      })),
+    })),
+    gioHang: p.cart.map((line) => ({ tenThuoc: line.name, muaCho: line.forWhom })),
+    tuongTacVoiThuocDaMua: p.drugDrug.map((d) => ({
+      mucDo: severityVi(d.severity),
+      hoatChat: d.ingredients,
+      moTa: d.description,
+      xuTri: d.management,
+      thuocTrongGio: d.cartProducts.map((x) => ({ ten: x.name, muaCho: x.forWhoms })),
+      thuocDaMua: d.pastProducts.map((x) => ({ ten: x.name, muaCho: x.forWhoms, muaLanCuoi: x.lastBoughtAt })),
+      cungNguoi: d.samePerson === 'match' ? 'cùng người' : 'chưa rõ có cùng người không',
+    })),
+    luuYThuocBenh: p.drugDisease.map((n) => ({
+      tenThuoc: n.productName,
+      benh: n.diseases.map((d) => ({ ten: d.name, mucDo: severityVi(d.severity), moTa: d.description })),
+    })),
+    ghiChu: p.notes,
+  };
 }

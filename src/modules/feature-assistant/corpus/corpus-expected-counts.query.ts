@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { CorpusDocCounts } from './corpus-document.types';
 import { SQL_NOT_BLANK_PATTERN } from './corpus-text-presence';
+import { SQL_HDSD_NOT_BLANK_PATTERN } from './hdsd-raw-text';
 
 /**
  * Số tài liệu phải có, đếm bằng câu SQL viết RIÊNG (không dùng chung code với builder) để bắt export bị thiếu.
@@ -30,9 +31,13 @@ export async function countExpectedDocuments(tx: Prisma.TransactionClient): Prom
       .join(' + '),
   );
 
+  // Mục `hdsd_goc` (PHA-86): có approvedText hoặc rawText chứa ký tự thật (cùng quy tắc `hasHdsdContent`).
+  const hdsdFilled = (expr: string) => `COALESCE(${expr}, '') ~ '${SQL_HDSD_NOT_BLANK_PATTERN}'`;
+  const hdsdGocFilled = Prisma.raw(`${hdsdFilled('l.approved')} OR ${hdsdFilled('l.raw')}`);
+
   const [row] = await tx.$queryRaw<Record<keyof CorpusDocCounts, bigint>[]>`
     WITH latest_leaflet AS (
-      SELECT DISTINCT ON ("drugId") "drugId", "finalFields" AS fields
+      SELECT DISTINCT ON ("drugId") "drugId", "finalFields" AS fields, "approvedText" AS approved, "rawText" AS raw
       FROM drug_leaflet_versions
       WHERE "drugId" IS NOT NULL AND "finalFields" IS NOT NULL
       ORDER BY "drugId", version DESC
@@ -41,7 +46,8 @@ export async function countExpectedDocuments(tx: Prisma.TransactionClient): Prom
     )
     SELECT
       (SELECT count(*) FROM scope) AS drug_overview,
-      (SELECT COALESCE(sum(${sectionSum}), 0) FROM scope d LEFT JOIN latest_leaflet l ON l."drugId" = d.id) AS drug_section,
+      (SELECT COALESCE(sum(${sectionSum}), 0) FROM scope d LEFT JOIN latest_leaflet l ON l."drugId" = d.id)
+        + (SELECT count(*) FROM scope d JOIN latest_leaflet l ON l."drugId" = d.id WHERE ${hdsdGocFilled}) AS drug_section,
       (SELECT count(*) FROM ddinter_interactions_final WHERE "Level" IN ('Major', 'Moderate', 'Minor')) AS ddinter_pair,
       (SELECT count(*) FROM (
         SELECT "DDInterID_A" AS id FROM ddinter_interactions_final WHERE "Level" = 'Unknown'

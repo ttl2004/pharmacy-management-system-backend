@@ -29,7 +29,13 @@ export interface DrugCorpusRow {
   clinical: Record<string, string | null>;
   mappings: DrugIngredientMapping[];
   productIds: string[];
-  leaflet: { version: number; finalFields: Record<string, string> } | null;
+  leaflet: {
+    version: number;
+    finalFields: Record<string, string>;
+    /** Text HDSD cho mục `hdsd_goc` (PHA-86). */
+    approvedText: string | null;
+    rawText: string | null;
+  } | null;
 }
 
 type RawRow = Omit<DrugCorpusRow, 'clinical' | 'mappings' | 'productIds'> &
@@ -55,7 +61,8 @@ export async function* readDrugCorpusRows(tx: CorpusTx, batchSize: number): Asyn
           WHERE m.registration_number = d."registrationNumber" AND m.ingredient_order <> 0) AS mappings,
         (SELECT array_agg(p.id::text ORDER BY p.id) FROM products p
           WHERE p."drugId" = d.id AND p."isDeleted" = false) AS "productIds",
-        (SELECT json_build_object('version', v.version, 'finalFields', v."finalFields")
+        (SELECT json_build_object('version', v.version, 'finalFields', v."finalFields",
+            'approvedText', v."approvedText", 'rawText', v."rawText")
           FROM drug_leaflet_versions v
           WHERE v."drugId" = d.id AND v."finalFields" IS NOT NULL
           ORDER BY v.version DESC LIMIT 1) AS leaflet

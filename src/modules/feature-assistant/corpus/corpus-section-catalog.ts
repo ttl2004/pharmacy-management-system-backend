@@ -40,6 +40,9 @@ export const LEVEL_LABELS: Record<string, string> = {
 export const levelLabel = (level: string): string => LEVEL_LABELS[level] ?? level;
 
 export const SECTION_OVERVIEW = 'tong_quan';
+/** Mục text HDSD gốc (PHA-86); KHÔNG nằm trong CLINICAL_SECTIONS nên overview không tính vào "Chưa có dữ liệu". */
+export const SECTION_HDSD_GOC = 'hdsd_goc';
+export const HDSD_GOC_LABEL = 'HDSD gốc';
 export const SECTION_PAIR = 'tuong_tac_thuoc';
 export const SECTION_UNKNOWN = 'tuong_tac_chua_ro';
 export const SECTION_DISEASE = 'tuong_tac_benh';

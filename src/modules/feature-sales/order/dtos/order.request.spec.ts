@@ -23,3 +23,30 @@ describe('DTO đơn POS không nhận giảm giá tự do', () => {
     await expect(pipe.transform({ items }, meta(CreatePosOrderRequest))).resolves.toBeDefined();
   });
 });
+
+describe('DTO không còn priceBookId', () => {
+  const uuid = '11111111-2222-4333-8444-555555555555';
+
+  // ValidationPipe toàn cục bật forbidNonWhitelisted: client cũ còn gửi priceBookId sẽ nhận 400.
+  it('dòng đơn gửi priceBookId → 400', async () => {
+    await expect(
+      pipe.transform({ items: [{ ...items[0], priceBookId: uuid }] }, meta(CreatePosOrderRequest)),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('cấp đơn gửi priceBookId → 400', async () => {
+    await expect(pipe.transform({ items, priceBookId: uuid }, meta(CreatePosOrderRequest))).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('sửa đơn: dòng gửi priceBookId → 400', async () => {
+    await expect(
+      pipe.transform({ items: [{ ...items[0], priceBookId: null }] }, meta(ReplaceOrderItemsRequest)),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('không gửi priceBookId → hợp lệ', async () => {
+    await expect(pipe.transform({ items }, meta(CreatePosOrderRequest))).resolves.toBeDefined();
+  });
+});

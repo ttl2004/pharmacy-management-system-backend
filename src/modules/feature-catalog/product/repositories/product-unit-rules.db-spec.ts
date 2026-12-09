@@ -112,15 +112,13 @@ describe('ProductService — quy cách đơn vị bán (db)', () => {
     ).resolves.toBeDefined();
   });
 
-  it('đơn vị nằm trong bảng giá: đổi quy cách bị chặn', async () => {
+  it('đơn vị nằm trong bảng giá: đổi quy cách không còn bị chặn', async () => {
     const book = await prisma.priceBook.create({
       data: { name: 'Giá sỉ', startAt: new Date('2026-01-01'), endAt: new Date('2036-01-01') },
     });
     await prisma.priceBookItem.create({ data: { priceBookId: book.id, productUnitId: hopRowId, price: 90000 } });
 
-    await expect(service.update(productId, units(20), ACTOR)).rejects.toMatchObject({
-      errorCode: ErrorCode.INVALID_DOCUMENT_STATE,
-    });
+    await expect(service.update(productId, units(20), ACTOR)).resolves.toBeDefined();
   });
 
   it('CHECK: conversionRate 0, giá âm, đơn vị cơ bản khác 1 đều bị DB từ chối', async () => {

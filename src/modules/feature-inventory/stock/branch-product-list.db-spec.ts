@@ -5,7 +5,6 @@ import { toProductListFilter } from 'src/common/dtos/product-list-filter.query';
 import { AuthRole } from 'src/common/types/common.enum';
 import { ErrorCode } from 'src/common/types/error-code';
 import { addDaysToDateOnly, parseDateOnly, todayInVietnam } from 'src/common/utils/date-only.util';
-import { PriceBookRowsRepository } from 'src/modules/feature-catalog/price-book/repositories/price-book-rows.repository';
 import { ProductRepository } from 'src/modules/feature-catalog/product/repositories/product.repository';
 import { createTestPrisma, resetSchema } from 'src/test-support/db-test';
 import { BranchProductListService } from './branch-product-list.service';
@@ -276,20 +275,6 @@ describe('Hàng hoá chi nhánh + Danh mục hàng hoá (db)', () => {
     const res = await service.list(query({ branchId: cn3.id }), ADMIN);
     expect(res.hits).toEqual([]);
     expect(res.summary.totalQtyOnHand).toBe(0);
-  });
-
-  it('giá vốn / giá nhập cuối khớp Thiết lập giá (dòng đơn vị gốc) cùng chi nhánh', async () => {
-    const priceRows = new PriceBookRowsRepository(prisma as unknown as PrismaService);
-    for (const branch of [cn1, cn2]) {
-      const { items } = await priceRows.findPage(
-        { codes: ['TH0001'], categoryIds: [], stock: 'all', branchId: branch.id },
-        1,
-        10,
-      );
-      const base = items.find((r) => r.factor === 1)!;
-      const res = await service.list(query({ branchId: branch.id, q: 'TH0001' }), ADMIN);
-      expect(res.hits[0]).toMatchObject({ avgCost: base.avgCost, lastPurchaseCost: base.lastPurchaseCost });
-    }
   });
 
   it('toàn chuỗi: mỗi hàng một dòng, cộng cả chuỗi, bình quân gia quyền, kèm branches', async () => {

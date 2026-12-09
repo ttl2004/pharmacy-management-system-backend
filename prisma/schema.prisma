@@ -1341,9 +1341,8 @@ model BranchProduct {
 //  - Viết tay trong migration: unique `lower(name)` và CHECK `price_book_items.price >= 0`.
 // ============================================================
 
-/// Hàng ngoài bảng khi bán: cho thêm / thêm kèm cảnh báo / chặn.
+/// Hàng ngoài bảng khi bán: bán giá chung kèm cảnh báo / chặn.
 enum PriceBookPolicy {
-  ALLOW
   WARN
   BLOCK
 }
@@ -1358,8 +1357,8 @@ model PriceBook {
   startAt         DateTime        @db.Timestamptz(3)
   endAt           DateTime        @db.Timestamptz(3)
   status          RecordStatus    @default(ACTIVE)
-  outOfBookPolicy PriceBookPolicy @default(ALLOW)
-  /// Giá gốc công thức: avgCost | lastPurchaseCost | general | <uuid bảng khác>. Không FK: bảng gốc bị xoá thì service gỡ công thức.
+  outOfBookPolicy PriceBookPolicy @default(WARN)
+  /// Giá gốc công thức: chỉ 'general' (giá chung). Công thức tính khi đọc; PriceBookItem chỉ là giá nhập tay đè lên.
   formulaBase     String?         @db.VarChar(50)
   /// '+' | '-'
   formulaOp       String?         @db.VarChar(1)
@@ -1371,6 +1370,7 @@ model PriceBook {
   users    PriceBookUser[]
   items    PriceBookItem[]
   orders   Order[]
+  orderItems OrderItem[]
 
   @@map("price_books")
 }
@@ -1401,11 +1401,12 @@ model PriceBookUser {
   @@map("price_book_users")
 }
 
-/// Giá riêng của một (hàng, đơn vị) trong bảng. Giá nguyên đồng, >= 0 (CHECK trong migration).
+/// Một (hàng, đơn vị) có trong bảng. price: số = nhập tay (nguyên đồng, >= 0, CHECK trong migration); NULL = theo công thức
+/// của bảng (Giá chung ± x, tính khi đọc). Không có dòng = không có trong bảng.
 model PriceBookItem {
   priceBookId   String @db.Uuid
   productUnitId String @db.Uuid
-  price         Int
+  price         Int?
 
   priceBook   PriceBook   @relation(fields: [priceBookId], references: [id], onDelete: Cascade)
   productUnit ProductUnit @relation(fields: [productUnitId], references: [id], onDelete: Restrict)
@@ -1615,8 +1616,12 @@ model OrderItem {
   totalPrice     BigInt
   /// Nhãn "Mua cho" - bản sao lúc bán: thuốc này mua cho ai (chữ tự do, tối đa 50 ký tự, có thể trống).
   forWhom        String?   @db.VarChar(50)
+  /// Bảng giá đã cho giá dòng này (null = bán giá chung, hoặc bảng đã bị xoá / đơn cũ). Tên chụp lại ở priceBookName.
+  priceBookId    String?   @db.Uuid
+  priceBookName  String?   @db.VarChar(100)
 
   order         Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  priceBook     PriceBook?       @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
   product       Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
   productUnit   ProductUnit      @relation(fields: [productUnitId], references: [id], onDelete: Restrict)
   createdByUser User?            @relation("OrderItemCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
@@ -1625,6 +1630,7 @@ model OrderItem {
 
   @@index([orderId])
   @@index([productId])
+  @@index([priceBookId])
   @@map("order_items")
 }
 

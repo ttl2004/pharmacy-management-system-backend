@@ -60,6 +60,8 @@ const ORDER_DETAIL_SELECT = {
       unitPrice: true,
       totalPrice: true,
       forWhom: true,
+      priceBookId: true,
+      priceBookName: true,
       batches: {
         orderBy: { id: 'asc' },
         select: {

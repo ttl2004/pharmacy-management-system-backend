@@ -38,6 +38,7 @@ describe('buildOrderLines', () => {
         baseQuantity: 30,
         unitPrice: 9000,
         totalPrice: 27000n,
+        forWhom: null,
         requiresPrescription: false,
         isControlled: false,
       },
@@ -118,5 +119,25 @@ describe('orderTotals', () => {
       discountAmount: 0n,
       totalAmount: 5_000_030_000n,
     });
+  });
+});
+
+describe('buildOrderLines — chỉ giá chung', () => {
+  it('mọi dòng bán đúng giá chung của đơn vị, dòng không mang thông tin bảng giá', () => {
+    const lines = buildOrderLines(
+      [
+        { productUnitId: 'u1', quantity: 2 },
+        { productUnitId: 'u2', quantity: 1 },
+      ],
+      [unit({ id: 'u1', salePrice: 1500 }), unit({ id: 'u2', salePrice: 800 })],
+    );
+    expect(lines.map((l) => [l.unitPrice, l.totalPrice])).toEqual([
+      [1500, 3000n],
+      [800, 800n],
+    ]);
+    for (const line of lines) {
+      expect(line).not.toHaveProperty('priceBookId');
+      expect(line).not.toHaveProperty('priceBookName');
+    }
   });
 });

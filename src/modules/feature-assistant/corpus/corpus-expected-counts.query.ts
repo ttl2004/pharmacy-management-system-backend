@@ -31,15 +31,21 @@ export async function countExpectedDocuments(tx: Prisma.TransactionClient): Prom
       .join(' + '),
   );
 
-  // Mục `hdsd_goc` (PHA-86): có approvedText hoặc rawText chứa ký tự thật (cùng quy tắc `hasHdsdContent`).
+  // Mục `hdsd_goc` (PHA-86): thuốc có tờ HDSD với approvedText hoặc rawText chứa ký tự thật (cùng quy tắc
+  // `hasHdsdContent`), không cần tờ đã có `finalFields`.
   const hdsdFilled = (expr: string) => `COALESCE(${expr}, '') ~ '${SQL_HDSD_NOT_BLANK_PATTERN}'`;
-  const hdsdGocFilled = Prisma.raw(`${hdsdFilled('l.approved')} OR ${hdsdFilled('l.raw')}`);
+  const hdsdGocFilled = Prisma.raw(`${hdsdFilled('"approvedText"')} OR ${hdsdFilled('"rawText"')}`);
 
   const [row] = await tx.$queryRaw<Record<keyof CorpusDocCounts, bigint>[]>`
     WITH latest_leaflet AS (
-      SELECT DISTINCT ON ("drugId") "drugId", "finalFields" AS fields, "approvedText" AS approved, "rawText" AS raw
+      SELECT DISTINCT ON ("drugId") "drugId", "finalFields" AS fields
       FROM drug_leaflet_versions
       WHERE "drugId" IS NOT NULL AND "finalFields" IS NOT NULL
+      ORDER BY "drugId", version DESC
+    ), latest_hdsd AS (
+      SELECT DISTINCT ON ("drugId") "drugId"
+      FROM drug_leaflet_versions
+      WHERE "drugId" IS NOT NULL AND (${hdsdGocFilled})
       ORDER BY "drugId", version DESC
     ), scope AS (
       SELECT * FROM drugs WHERE status = 'ACTIVE' AND "isDeleted" = false
@@ -47,7 +53,7 @@ export async function countExpectedDocuments(tx: Prisma.TransactionClient): Prom
     SELECT
       (SELECT count(*) FROM scope) AS drug_overview,
       (SELECT COALESCE(sum(${sectionSum}), 0) FROM scope d LEFT JOIN latest_leaflet l ON l."drugId" = d.id)
-        + (SELECT count(*) FROM scope d JOIN latest_leaflet l ON l."drugId" = d.id WHERE ${hdsdGocFilled}) AS drug_section,
+        + (SELECT count(*) FROM scope d JOIN latest_hdsd h ON h."drugId" = d.id) AS drug_section,
       (SELECT count(*) FROM ddinter_interactions_final WHERE "Level" IN ('Major', 'Moderate', 'Minor')) AS ddinter_pair,
       (SELECT count(*) FROM (
         SELECT "DDInterID_A" AS id FROM ddinter_interactions_final WHERE "Level" = 'Unknown'

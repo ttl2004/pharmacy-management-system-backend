@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { CLINICAL_SECTIONS } from '../corpus-section-catalog';
+import { SQL_HDSD_NOT_BLANK_PATTERN } from '../hdsd-raw-text';
 
 export type CorpusTx = Prisma.TransactionClient;
 
@@ -29,13 +30,13 @@ export interface DrugCorpusRow {
   clinical: Record<string, string | null>;
   mappings: DrugIngredientMapping[];
   productIds: string[];
-  leaflet: {
-    version: number;
-    finalFields: Record<string, string>;
-    /** Text HDSD cho mục `hdsd_goc` (PHA-86). */
-    approvedText: string | null;
-    rawText: string | null;
-  } | null;
+  /** Tờ HDSD mới nhất đã có `finalFields` (field đã tách và chốt) - nguồn cho các mục lâm sàng. */
+  leaflet: { version: number; finalFields: Record<string, string> } | null;
+  /**
+   * Tờ HDSD mới nhất có text thật (approvedText hoặc rawText), kể cả khi chưa có `finalFields` - nguồn cho mục
+   * `hdsd_goc` (PHA-86). Có thể là version khác với `leaflet`.
+   */
+  hdsd: { version: number; approvedText: string | null; rawText: string | null } | null;
 }
 
 type RawRow = Omit<DrugCorpusRow, 'clinical' | 'mappings' | 'productIds'> &
@@ -44,7 +45,10 @@ type RawRow = Omit<DrugCorpusRow, 'clinical' | 'mappings' | 'productIds'> &
 // Tên cột là hằng số trong code, không nhận dữ liệu ngoài.
 const CLINICAL_COLUMNS = Prisma.raw(CLINICAL_SECTIONS.map((s) => `d."${s.drugColumn}"`).join(', '));
 
-const FIRST_ID = '00000000-0000-0000-0000-000000000000';
+// Cùng quy tắc "có nội dung" với `hasHdsdContent` và câu đếm trong corpus-expected-counts.query.ts.
+const HDSD_TEXT_PATTERN = SQL_HDSD_NOT_BLANK_PATTERN;
+
+const FIRST_ID ='00000000-0000-0000-0000-000000000000';
 
 /** Đọc thuốc ACTIVE theo lô (keyset theo id), kèm ánh xạ DDInter, sản phẩm và tờ HDSD mới nhất đã gắn. */
 export async function* readDrugCorpusRows(tx: CorpusTx, batchSize: number): AsyncGenerator<DrugCorpusRow[]> {
@@ -61,11 +65,15 @@ export async function* readDrugCorpusRows(tx: CorpusTx, batchSize: number): Asyn
           WHERE m.registration_number = d."registrationNumber" AND m.ingredient_order <> 0) AS mappings,
         (SELECT array_agg(p.id::text ORDER BY p.id) FROM products p
           WHERE p."drugId" = d.id AND p."isDeleted" = false) AS "productIds",
-        (SELECT json_build_object('version', v.version, 'finalFields', v."finalFields",
-            'approvedText', v."approvedText", 'rawText', v."rawText")
+        (SELECT json_build_object('version', v.version, 'finalFields', v."finalFields")
           FROM drug_leaflet_versions v
           WHERE v."drugId" = d.id AND v."finalFields" IS NOT NULL
-          ORDER BY v.version DESC LIMIT 1) AS leaflet
+          ORDER BY v.version DESC LIMIT 1) AS leaflet,
+        (SELECT json_build_object('version', v.version, 'approvedText', v."approvedText", 'rawText', v."rawText")
+          FROM drug_leaflet_versions v
+          WHERE v."drugId" = d.id
+            AND (COALESCE(v."approvedText", '') ~ ${HDSD_TEXT_PATTERN} OR COALESCE(v."rawText", '') ~ ${HDSD_TEXT_PATTERN})
+          ORDER BY v.version DESC LIMIT 1) AS hdsd
       FROM drugs d
       WHERE d.status = 'ACTIVE' AND d."isDeleted" = false AND d.id > ${afterId}::uuid
       ORDER BY d.id

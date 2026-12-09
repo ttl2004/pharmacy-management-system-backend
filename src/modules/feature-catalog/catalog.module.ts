@@ -63,14 +63,11 @@ import { ProductImageService } from './product/product-image.service';
 import { ProductService } from './product/product.service';
 import { ProductRepository } from './product/repositories/product.repository';
 import { PriceBookController } from './price-book/price-book.controller';
-import { PriceBookItemsService } from './price-book/price-book-items.service';
 import { PriceBookRowsService } from './price-book/price-book-rows.service';
 import { DqgMappingController } from './dqg-mapping/dqg-mapping.controller';
 import { DqgMappingService } from './dqg-mapping/dqg-mapping.service';
 import { NationalUnitController } from './national-unit/national-unit.controller';
 import { NationalUnitService } from './national-unit/national-unit.service';
-import { PriceBookService } from './price-book/price-book.service';
-import { PriceBookRepository } from './price-book/repositories/price-book.repository';
 import { PriceBookRowsRepository } from './price-book/repositories/price-book-rows.repository';
 
 @Module({
@@ -111,10 +108,7 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     UnitRepository,
     ProductService,
     ProductRepository,
-    PriceBookService,
-    PriceBookItemsService,
     PriceBookRowsService,
-    PriceBookRepository,
     PriceBookRowsRepository,
     DrugService,
     DrugRepository,
@@ -153,7 +147,6 @@ import { PriceBookRowsRepository } from './price-book/repositories/price-book-ro
     ManufacturerService,
     UnitService,
     ProductService,
-    PriceBookService,
     CategoryRepository,
     ManufacturerRepository,
     ProductRepository,

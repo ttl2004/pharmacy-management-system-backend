@@ -504,31 +504,15 @@ export class ProductRepository extends PrismaBaseRepository<Product> {
     });
   }
 
-  /**
-   * Các dòng đơn vị (id ProductUnit) đang được bảng giá dùng hoặc đã có trên dòng đơn hàng — đổi quy cách của chúng làm
-   * sai giá đã đặt / lịch sử bán. Trả hai tập id để service báo đúng lý do.
-   */
-  async findUnitsInUse(
-    client: Prisma.TransactionClient,
-    productUnitIds: string[],
-  ): Promise<{ priceBook: Set<string>; sold: Set<string> }> {
-    if (!productUnitIds.length) return { priceBook: new Set(), sold: new Set() };
-    const [priced, sold] = await Promise.all([
-      client.priceBookItem.findMany({
-        where: { productUnitId: { in: productUnitIds } },
-        select: { productUnitId: true },
-        distinct: ['productUnitId'],
-      }),
-      client.orderItem.findMany({
-        where: { productUnitId: { in: productUnitIds } },
-        select: { productUnitId: true },
-        distinct: ['productUnitId'],
-      }),
-    ]);
-    return {
-      priceBook: new Set(priced.map((row) => row.productUnitId)),
-      sold: new Set(sold.map((row) => row.productUnitId)),
-    };
+  /** Các dòng đơn vị (id ProductUnit) đã có trên dòng đơn hàng — đổi quy cách của chúng làm sai lịch sử bán. */
+  async findUnitsSold(client: Prisma.TransactionClient, productUnitIds: string[]): Promise<Set<string>> {
+    if (!productUnitIds.length) return new Set();
+    const sold = await client.orderItem.findMany({
+      where: { productUnitId: { in: productUnitIds } },
+      select: { productUnitId: true },
+      distinct: ['productUnitId'],
+    });
+    return new Set(sold.map((row) => row.productUnitId));
   }
 
   /** Trả số dòng đã ghi; 0 nghĩa là sản phẩm không tồn tại hoặc vừa bị xoá mềm. */

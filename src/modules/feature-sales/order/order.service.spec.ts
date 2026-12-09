@@ -85,7 +85,6 @@ describe('OrderService', () => {
   };
   const codes = { next: jest.fn().mockResolvedValue('HD000001') };
   const audit = { record: jest.fn() };
-  const priceBooks = { getUsableBook: jest.fn() };
   const rollup = { applyOrder: jest.fn() };
   const permissions = { getGrantedCodes: jest.fn() };
   const approval = {
@@ -118,7 +117,6 @@ describe('OrderService', () => {
     stock as never,
     codes as never,
     audit as never,
-    priceBooks as never,
     rollup as never,
     permissions as never,
     safety as never,
@@ -148,6 +146,51 @@ describe('OrderService', () => {
       branchId: 'b1',
       actorId: 'u1',
       items: [{ orderItemId: rows[0].id, productId: 'p1', baseQuantity: 12 }],
+    });
+  });
+
+  describe('chỉ giá chung', () => {
+    const unit2 = { ...sellable, id: 'pu2', salePrice: 800, product: { ...sellable.product, id: 'p2' } };
+    const rowsOf = () => argOf<Record<string, unknown>[]>(orders.createItems, 1);
+
+    it('createPos: mọi dòng bán giá chung; đơn và dòng mới KHÔNG ghi priceBookId/priceBookName', async () => {
+      orders.findSellableUnits.mockResolvedValueOnce([sellable, unit2]);
+      await service.createPos(
+        {
+          items: [
+            { productUnitId: 'pu1', quantity: 1 },
+            { productUnitId: 'pu2', quantity: 2 },
+          ],
+        },
+        ss,
+      );
+      expect(rowsOf().map((r) => r.unitPrice)).toEqual([sellable.salePrice, 800]);
+      for (const row of rowsOf()) {
+        expect(row).not.toHaveProperty('priceBookId');
+        expect(row).not.toHaveProperty('priceBookName');
+      }
+      const header = argOf<Record<string, unknown>>(orders.createHeader, 1);
+      expect(header).not.toHaveProperty('priceBookId');
+      expect(header).not.toHaveProperty('priceBookName');
+    });
+
+    it('replacePosItems: đơn cũ có bảng giá vẫn sửa được, dòng mới bán giá chung', async () => {
+      orders.findHead.mockResolvedValue(head({ priceBookId: 'D', priceBookName: 'Bảng D' }));
+      orders.findSellableUnits.mockResolvedValueOnce([sellable, unit2]);
+      await service.replacePosItems(
+        'o1',
+        {
+          items: [
+            { productUnitId: 'pu1', quantity: 1 },
+            { productUnitId: 'pu2', quantity: 1 },
+          ],
+        },
+        ss,
+      );
+      expect(rowsOf().map((r) => r.unitPrice)).toEqual([sellable.salePrice, 800]);
+      for (const row of rowsOf()) expect(row).not.toHaveProperty('priceBookId');
+      // Giá đã tính theo giá chung → đầu đơn không còn ghi tên bảng giá cũ.
+      expect(argOf<Record<string, unknown>>(orders.claim, 3)).toMatchObject({ priceBookId: null, priceBookName: null });
     });
   });
 
@@ -233,7 +276,10 @@ describe('OrderService', () => {
 
   it('createPos có phiếu duyệt: đối chiếu đúng người bán/chi nhánh/giỏ, lưu bản duyệt, ghi ORDER.INTERACTION_OVERRIDE', async () => {
     safety.approvalForOrder.mockReturnValue(approval);
-    await service.createPos({ items: [{ productUnitId: 'pu1', quantity: 1 }], interactionApprovalTokens: ['token'] }, ss);
+    await service.createPos(
+      { items: [{ productUnitId: 'pu1', quantity: 1 }], interactionApprovalTokens: ['token'] },
+      ss,
+    );
     expect(safety.approvalForOrder).toHaveBeenCalledWith(['token'], {
       actorId: 'u1',
       branchId: 'b1',

@@ -92,7 +92,12 @@ export const PERMISSION_CATALOG = [
   // Dược sĩ duyệt tại quầy khi giỏ có cảnh báo tương tác nghiêm trọng — mặc định không cấp cho SALES_STAFF.
   { code: 'order:approve-interaction', name: 'Duyệt cảnh báo tương tác thuốc', module: 'order', sortOrder: 7 },
   // Sửa ghi chú trong danh mục tương tác thuốc (xem danh mục thì chỉ cần đăng nhập).
-  { code: 'interaction-note:update', name: 'Sửa ghi chú danh mục tương tác thuốc', module: 'interaction-note', sortOrder: 1 },
+  {
+    code: 'interaction-note:update',
+    name: 'Sửa ghi chú danh mục tương tác thuốc',
+    module: 'interaction-note',
+    sortOrder: 1,
+  },
   // Khai trước cho các màn giao diện đã có — endpoint sẽ gắn khi làm nghiệp vụ tương ứng (đợt tích hợp FE 0b).
   { code: 'customer:read', name: 'Xem khách hàng', module: 'customer', sortOrder: 1 },
   { code: 'customer:create', name: 'Tạo khách hàng', module: 'customer', sortOrder: 2 },
@@ -115,7 +120,7 @@ export const PERMISSION_CATALOG = [
     module: 'supplier-debt',
     sortOrder: 2,
   },
-  { code: 'price-book:update', name: 'Sửa giá bán, tạo / sửa / xoá bảng giá', module: 'price-book', sortOrder: 1 },
+  { code: 'price-book:update', name: 'Sửa giá bán chung', module: 'price-book', sortOrder: 1 },
   { code: 'report:read', name: 'Xem báo cáo', module: 'report', sortOrder: 1 },
   { code: 'report:reconcile', name: 'Xem nhật ký và chạy đối soát doanh thu', module: 'report', sortOrder: 2 },
   // Thống kê toàn chuỗi, gồm câu hỏi / câu trả lời bị đánh giá xấu của mọi người: mặc định chỉ ADMIN.

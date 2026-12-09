@@ -18,11 +18,10 @@ import { resolveBranchScope } from 'src/modules/feature-auth/permission/branch-s
 import { branchWhere, resolveWriteBranch } from 'src/modules/feature-inventory/core/inventory-scope';
 import { InventoryTransactions } from 'src/modules/feature-inventory/core/inventory-transactions';
 import { StockAllocationService } from 'src/modules/feature-inventory/core/stock-allocation.service';
-import { PriceBookService } from 'src/modules/feature-catalog/price-book/price-book.service';
 import { auditActorOf } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { AuditEntry } from 'src/providers/audit-log/audit-log.types';
-import { bookPriceOf, buildOrderLines, toBookPricing } from '../core/order-lines';
+import { buildOrderLines } from '../core/order-lines';
 import { OrderStockService } from '../core/order-stock.service';
 import { onBehalfOfMetadata } from '../core/order-ownership';
 import { SALES_AUDIT_ENTITY } from '../core/sales.constants';
@@ -48,7 +47,6 @@ export class OrderVoidAndPreviewService {
     private readonly stock: OrderStockService,
     private readonly allocator: StockAllocationService,
     private readonly audit: AuditLogService,
-    private readonly priceBooks: PriceBookService,
     private readonly rollup: SalesRollupRepository,
     private readonly dqgGuard: DqgDocumentGuard,
   ) {}
@@ -174,11 +172,7 @@ export class OrderVoidAndPreviewService {
         ctx.tx,
         dto.items.map((i) => i.productUnitId),
       );
-      // Bảng giá không dùng được -> 1802; hàng ngoài bảng BLOCK -> 1803 như lúc lập đơn.
-      const book = dto.priceBookId
-        ? toBookPricing(await this.priceBooks.getUsableBook(dto.priceBookId, branchId, actor.user.userId))
-        : undefined;
-      const lines = buildOrderLines(dto.items, units, book);
+      const lines = buildOrderLines(dto.items, units);
       const { allocations, shortages, batches } = await this.allocator.previewFefo(
         ctx,
         branchId,
@@ -189,27 +183,27 @@ export class OrderVoidAndPreviewService {
         batches
           .filter((b) => b.productId === productId)
           .reduce((sum, b) => sum + b.quantityOnHand - b.reservedQuantity, 0);
-      return lines.map((line, index) => ({
-        productUnitId: line.productUnitId,
-        productId: line.productId,
-        baseQuantity: line.baseQuantity,
-        unitPrice: line.unitPrice,
-        bookPrice: bookPriceOf(book, line.productUnitId),
-        outOfBook: !!book && bookPriceOf(book, line.productUnitId) === null,
-        allocations: allocations
-          .filter((a) => a.lineIndex === index)
-          .map((a) => {
-            const batch = batchById.get(a.batchId);
-            return {
-              batchId: a.batchId,
-              batchNumber: batch?.batchNumber ?? '',
-              expiryDate: batch ? toDateOnlyString(batch.expiryDate) : null,
-              quantity: a.quantity,
-            };
-          }),
-        availableQuantity: freeOf(line.productId),
-        shortfall: shortages[index] ?? 0,
-      }));
+      return lines.map((line, index) => {
+        return {
+          productUnitId: line.productUnitId,
+          productId: line.productId,
+          baseQuantity: line.baseQuantity,
+          unitPrice: line.unitPrice,
+          allocations: allocations
+            .filter((a) => a.lineIndex === index)
+            .map((a) => {
+              const batch = batchById.get(a.batchId);
+              return {
+                batchId: a.batchId,
+                batchNumber: batch?.batchNumber ?? '',
+                expiryDate: batch ? toDateOnlyString(batch.expiryDate) : null,
+                quantity: a.quantity,
+              };
+            }),
+          availableQuantity: freeOf(line.productId),
+          shortfall: shortages[index] ?? 0,
+        };
+      });
     });
   }
 }

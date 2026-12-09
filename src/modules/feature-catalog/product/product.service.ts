@@ -684,16 +684,12 @@ export class ProductService extends AbstractBaseService<Product> {
     if (!changed.length) return;
 
     const hasInventory = await this.productRepository.hasInventoryHistory(client, productId);
-    const inUse = await this.productRepository.findUnitsInUse(
+    const sold = await this.productRepository.findUnitsSold(
       client,
       changed.map(({ row }) => row.id),
     );
     for (const { row, rate } of changed) {
-      const reasons = [
-        hasInventory && 'tồn kho',
-        inUse.priceBook.has(row.id) && 'bảng giá',
-        inUse.sold.has(row.id) && 'đã bán',
-      ].filter(Boolean);
+      const reasons = [hasInventory && 'tồn kho', sold.has(row.id) && 'đã bán'].filter(Boolean);
       if (!reasons.length) continue;
       throw new ErrorException({
         code: hasInventory ? ErrorCode.PRODUCT_HAS_STOCK : ErrorCode.INVALID_DOCUMENT_STATE,

@@ -3,8 +3,8 @@ import type { JwtUser } from '../../feature-auth/authz/types/authz.types';
 import type { PermissionService } from '../../feature-auth/permission/permission.service';
 
 /**
- * Quyền thấy giá nhập / giá vốn / tiền phiếu nhập (K8): người lập phiếu nhập hoặc người sửa bảng giá. Cùng luật với
- * `price-book-rows.service`. `goods-receipt:read` / `stock:read` không dùng được vì nhân viên bán hàng cũng có.
+ * Quyền thấy giá nhập / giá vốn / tiền phiếu nhập (K8): người lập phiếu nhập hoặc người có quyền sửa giá bán chung
+ * (`price-book:update`, nay chỉ dùng để xem giá vốn ở màn kho). `goods-receipt:read` / `stock:read` không dùng được vì nhân viên bán hàng cũng có.
  */
 const COST_PERMISSIONS = ['goods-receipt:create', 'price-book:update'] as const;
 

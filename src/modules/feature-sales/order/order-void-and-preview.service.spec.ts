@@ -57,7 +57,6 @@ describe('OrderVoidAndPreviewService', () => {
     stock as never,
     {} as never,
     audit as never,
-    {} as never,
     rollup as never,
     { assertNotSent: () => Promise.resolve() } as never,
   );
@@ -244,5 +243,47 @@ describe('OrderVoidAndPreviewService', () => {
       errorCode: ErrorCode.INVALID_DOCUMENT_STATE,
     });
     expect(audit.record).not.toHaveBeenCalled();
+  });
+});
+
+describe('OrderVoidAndPreviewService.preview — bảng giá theo dòng', () => {
+  const ctx = { tx: {}, afterCommit: jest.fn() };
+  const unitOf = (id: string, productId: string, salePrice: number) => ({
+    id,
+    conversionRate: 1,
+    allowLooseSale: true,
+    salePrice,
+    status: 'ACTIVE',
+    unit: { name: 'Viên' },
+    product: { id: productId, name: productId, status: 'ACTIVE', requiresPrescription: false },
+  });
+  const orders = { findSellableUnits: jest.fn() };
+  const allocator = { previewFefo: jest.fn() };
+  const service = new OrderVoidAndPreviewService(
+    orders as unknown as OrderRepository,
+    { run: (work: (c: typeof ctx) => unknown) => work(ctx) } as never,
+    {} as never,
+    allocator as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
+  const items = (...lines: object[]) => ({ items: lines }) as never;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    orders.findSellableUnits.mockResolvedValue([unitOf('u1', 'p1', 1000), unitOf('u2', 'p2', 800)]);
+    allocator.previewFefo.mockResolvedValue({ allocations: [], shortages: [0, 0], batches: [] });
+  });
+
+  it('mọi dòng giá chung, không còn bookPrice/outOfBook/priceBookId/priceBookName', async () => {
+    const res = await service.preview(
+      items({ productUnitId: 'u1', quantity: 1 }, { productUnitId: 'u2', quantity: 2 }),
+      ss,
+    );
+    expect(res.map((r) => r.unitPrice)).toEqual([1000, 800]);
+    for (const row of res) {
+      for (const key of ['bookPrice', 'outOfBook', 'priceBookId', 'priceBookName']) expect(row).not.toHaveProperty(key);
+    }
   });
 });

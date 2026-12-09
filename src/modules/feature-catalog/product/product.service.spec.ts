@@ -47,7 +47,7 @@ function makeService(
     findLiveUnits: jest.fn().mockResolvedValue([{ unitId: 'unit-vien', conversionRate: 1, isBaseUnit: true }]),
     hasInventoryHistory: jest.fn().mockResolvedValue(false),
     hasOpenInventory: jest.fn().mockResolvedValue(false),
-    findUnitsInUse: jest.fn().mockResolvedValue({ priceBook: new Set(), sold: new Set() }),
+    findUnitsSold: jest.fn().mockResolvedValue(new Set()),
     findActiveDrug: jest.fn().mockResolvedValue({ id: 'drug-id', isPrescription: false }),
     findPacksByDrug: jest.fn().mockResolvedValue([]),
     replaceLocations: jest.fn().mockResolvedValue(undefined),
@@ -1559,9 +1559,7 @@ describe('ProductService — khôi phục', () => {
     const service = makeService(
       {
         findDeletedWith: jest.fn().mockResolvedValue({ ...deletedRow, drugId: 'drug-id', isControlled: false }),
-        findActiveDrug: jest
-          .fn()
-          .mockResolvedValue({ id: 'drug-id', isPrescription: false, specialControlType: 1 }),
+        findActiveDrug: jest.fn().mockResolvedValue({ id: 'drug-id', isPrescription: false, specialControlType: 1 }),
         findPacksByDrug: jest.fn().mockResolvedValue([]),
         findDetail: jest.fn().mockResolvedValue({ id: 'product-id' }),
         findLiveUnits: jest.fn().mockResolvedValue([{ unitId: 'unit-vien', conversionRate: 1, isBaseUnit: true }]),
@@ -1652,23 +1650,19 @@ describe('ProductService — đổi quy cách đơn vị đang dùng (D4)', () =
     expect(updateUnit).not.toHaveBeenCalled();
   });
 
-  it('dòng đã vào bảng giá hoặc đã bán: bị chặn dù chưa có kho', async () => {
-    for (const inUse of [
-      { priceBook: new Set(['row-hop']), sold: new Set<string>() },
-      { priceBook: new Set<string>(), sold: new Set(['row-hop']) },
-    ]) {
-      const service = makeService({
-        findDetailWith: jest.fn().mockResolvedValue(existingProduct),
-        findUnitsForReconcile: jest.fn().mockResolvedValue(rows),
-        findUnitsInUse: jest.fn().mockResolvedValue(inUse),
-      });
-      await expect(service.update('product-id', unitsDto(20), ACTOR)).rejects.toMatchObject({
-        errorCode: ErrorCode.INVALID_DOCUMENT_STATE,
-      });
-    }
+  it('dòng đã bán: bị chặn dù chưa có kho', async () => {
+    const service = makeService({
+      findDetailWith: jest.fn().mockResolvedValue(existingProduct),
+      findUnitsForReconcile: jest.fn().mockResolvedValue(rows),
+      findUnitsSold: jest.fn().mockResolvedValue(new Set(['row-hop'])),
+    });
+    await expect(service.update('product-id', unitsDto(20), ACTOR)).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_DOCUMENT_STATE,
+      message: expect.stringContaining('đã bán') as unknown,
+    });
   });
 
-  it('chưa kho / bảng giá / bán: đổi quy cách được; không đổi quy cách thì không kiểm gì dù có kho', async () => {
+  it('chưa kho / bán: đổi quy cách được; không đổi quy cách thì không kiểm gì dù có kho', async () => {
     const updateUnit = jest.fn().mockResolvedValue(undefined);
     const hasInventoryHistory = jest.fn().mockResolvedValue(false);
     const service = makeService({

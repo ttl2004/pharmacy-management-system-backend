@@ -447,22 +447,14 @@ describe('cập nhật tổng hợp trong thu tiền / huỷ hoá đơn (db)', (
       stock as never,
       {} as never,
       audit as never,
-      {} as never,
       rollup,
       { getGrantedCodes: () => Promise.resolve(new Set(['order:handle-others'])) } as never,
       safety as never,
       {} as never,
     );
-    voids = new OrderVoidAndPreviewService(
-      repo,
-      transactions,
-      stock as never,
-      {} as never,
-      audit as never,
-      {} as never,
-      rollup,
-      { assertNotSent: () => Promise.resolve() } as never,
-    );
+    voids = new OrderVoidAndPreviewService(repo, transactions, stock as never, {} as never, audit as never, rollup, {
+      assertNotSent: () => Promise.resolve(),
+    } as never);
   });
   afterAll(async () => {
     jest.useRealTimers();

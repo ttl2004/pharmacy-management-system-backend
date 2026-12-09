@@ -24,11 +24,10 @@ import { DocumentCodeService } from 'src/modules/feature-inventory/core/document
 import { branchWhere, resolveWriteBranch } from 'src/modules/feature-inventory/core/inventory-scope';
 import { InventoryTransactions, InventoryTxContext } from 'src/modules/feature-inventory/core/inventory-transactions';
 import { badRequest, inventoryError, invalidReference } from 'src/modules/feature-inventory/core/inventory.error';
-import { ApplicableBook, PriceBookService } from 'src/modules/feature-catalog/price-book/price-book.service';
 import { AuditActor, auditActorOf, jobActor, systemActor } from 'src/providers/audit-log/audit-actor';
 import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { AuditEntry, AuditJson } from 'src/providers/audit-log/audit-log.types';
-import { buildOrderLines, deletedPriceBookError, OrderLine, orderTotals, toBookPricing } from '../core/order-lines';
+import { buildOrderLines, OrderLine, orderTotals } from '../core/order-lines';
 import { OrderStockService } from '../core/order-stock.service';
 import {
   EXPIRY_BATCH_SIZE,
@@ -152,7 +151,6 @@ export class OrderService {
     private readonly stock: OrderStockService,
     private readonly codes: DocumentCodeService,
     private readonly audit: AuditLogService,
-    private readonly priceBooks: PriceBookService,
     private readonly rollup: SalesRollupRepository,
     private readonly permissions: PermissionService,
     private readonly safety: SaleSafetyGate,
@@ -182,10 +180,7 @@ export class OrderService {
     if (query.search?.trim()) {
       const keyword = escapeLike(normalizePhoneSearch(query.search.trim()));
       conditions.push({
-        OR: [
-          { code: { contains: keyword, mode: 'insensitive' } },
-          { customer: { phone: { contains: keyword } } },
-        ],
+        OR: [{ code: { contains: keyword, mode: 'insensitive' } }, { customer: { phone: { contains: keyword } } }],
       });
     }
     const page = await this.orders.findPage({ AND: conditions }, query.page, query.limit);
@@ -221,13 +216,7 @@ export class OrderService {
         : null;
       // Chi nhánh thấy khách kể từ lúc lập đơn (kể cả đơn sau này bị huỷ) - cùng transaction với đơn.
       if (customer) await linkCustomerToBranch(tx, customer.id, branchId);
-      // Bảng giá không dùng được (hết hạn, sai chi nhánh/người bán...) -> 1802, KHÔNG im lặng về giá chung.
-      const book = dto.priceBookId ? await this.priceBooks.getUsableBook(dto.priceBookId, branchId, actorId) : null;
-      const lines = buildOrderLines(
-        dto.items,
-        await this.orders.findSellableUnits(tx, this.unitIdsOf(dto)),
-        book ? toBookPricing(book) : undefined,
-      );
+      const lines = buildOrderLines(dto.items, await this.orders.findSellableUnits(tx, this.unitIdsOf(dto)));
       const totals = orderTotals(lines);
       // Thuốc kiểm soát đặc biệt: phải biết người mua (như mock — chặn khách lẻ).
       if (!customer && lines.some((line) => line.isControlled)) throw controlledNeedsCustomer();
@@ -245,8 +234,6 @@ export class OrderService {
         customerId: customer?.id ?? null,
         staffId: actorId,
         channel: OrderChannel.POS,
-        priceBookId: book?.id ?? null,
-        priceBookName: book?.name ?? null,
         subtotalAmount: totals.subtotalAmount,
         discountAmount: totals.discountAmount,
         totalAmount: totals.totalAmount,
@@ -279,7 +266,6 @@ export class OrderService {
             code,
             channel: OrderChannel.POS,
             customerId: customer?.id ?? null,
-            priceBookId: book?.id ?? null,
             lines: lines.length,
             subtotalAmount: totals.subtotalAmount.toString(),
             discountAmount: totals.discountAmount.toString(),
@@ -315,18 +301,7 @@ export class OrderService {
       const { tx } = ctx;
       const head = await this.loadEditablePos(tx, id, branchWhere(scope));
       await this.assertCanHandle(head, actor);
-      // D10: đơn đã gắn bảng thì kiểm lại bảng (theo người tạo + chi nhánh đơn); lỗi -> 1802, giữ nguyên bảng của đơn.
-      let book: ApplicableBook | null = null;
-      if (head.priceBookId) {
-        book = await this.priceBooks.getUsableBook(head.priceBookId, head.branchId, head.createdBy ?? actorId);
-      } else if (head.priceBookName) {
-        throw deletedPriceBookError(head.priceBookName);
-      }
-      const lines = buildOrderLines(
-        dto.items,
-        await this.orders.findSellableUnits(tx, this.unitIdsOf(dto)),
-        book ? toBookPricing(book) : undefined,
-      );
+      const lines = buildOrderLines(dto.items, await this.orders.findSellableUnits(tx, this.unitIdsOf(dto)));
       const totals = orderTotals(lines);
       // M1: sửa đơn khách lẻ thành đơn có thuốc kiểm soát cũng phải bị chặn như lúc lập đơn.
       if (!head.customerId && lines.some((line) => line.isControlled)) throw controlledNeedsCustomer();
@@ -346,6 +321,9 @@ export class OrderService {
           subtotalAmount: totals.subtotalAmount,
           discountAmount: totals.discountAmount,
           totalAmount: totals.totalAmount,
+          // Dòng mới luôn tính giá chung: đơn chờ cũ có bảng giá thì bỏ nhãn bảng giá cũ.
+          priceBookId: null,
+          priceBookName: null,
           ...prescriptionData(dto.prescription),
           interactionOverride: approval ?? Prisma.DbNull,
           updatedAt: now,

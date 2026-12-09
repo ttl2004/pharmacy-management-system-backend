@@ -34,7 +34,7 @@ describe('PosProductService', () => {
     findByBarcode: jest.fn(),
     sellableQuantities: jest.fn().mockResolvedValue(new Map([['p1', 25]])),
   };
-  const service = new PosProductService(products as unknown as PosProductRepository, {} as never);
+  const service = new PosProductService(products as unknown as PosProductRepository);
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -51,6 +51,17 @@ describe('PosProductService', () => {
         { id: 'vi', sellableQuantity: 2 },
       ],
     });
+  });
+
+  it('đơn vị chỉ có giá chung: không còn trường books/bookPrice/outOfBook', async () => {
+    products.findPage.mockResolvedValue({ rows: [product], total: 1 });
+    const result = await service.search({ page: 1, limit: 10 }, ss, '2026-10-17');
+    for (const unit of result.hits[0].units) {
+      expect(unit).not.toHaveProperty('books');
+      expect(unit).not.toHaveProperty('bookPrice');
+      expect(unit).not.toHaveProperty('outOfBook');
+    }
+    expect(result.hits[0].units[0]).toMatchObject({ id: 'vien', salePrice: 500 });
   });
 
   it('mã vạch không khớp → danh sách rỗng, không lỗi', async () => {

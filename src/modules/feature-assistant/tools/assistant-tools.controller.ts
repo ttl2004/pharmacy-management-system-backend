@@ -14,6 +14,7 @@ import {
   FindProductToolRequest,
   InteractionCheckToolRequest,
   StockLookupToolRequest,
+  SuggestDrugToolRequest,
 } from './dtos/assistant-tools.request';
 
 /**
@@ -35,6 +36,13 @@ export class AssistantToolsController {
   @RequirePermissions('stock:read', 'product:read')
   findProducts(@Body() body: FindProductToolRequest, @CurrentActor() actor: RequestActor) {
     return this.tools.findProducts(body.tuKhoa, actor);
+  }
+
+  @Post('de-xuat-thuoc')
+  @HttpCode(200)
+  @RequirePermissions('stock:read', 'product:read')
+  suggestDrugs(@Body() body: SuggestDrugToolRequest, @CurrentActor() actor: RequestActor) {
+    return this.tools.suggestDrugs(body.hoatChat, body.tranhHoatChat ?? [], actor);
   }
 
   @Post('xem-ton-kho')

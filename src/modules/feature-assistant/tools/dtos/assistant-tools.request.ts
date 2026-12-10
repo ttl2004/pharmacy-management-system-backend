@@ -30,7 +30,7 @@ export class SuggestDrugToolRequest {
   @Transform(trimEach)
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(3)
+  @ArrayMaxSize(5)
   @IsString({ each: true })
   @IsNotEmpty({ each: true })
   @MaxLength(100, { each: true })

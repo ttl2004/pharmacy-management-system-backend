@@ -5,6 +5,7 @@ import type { FastifyReply } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { AuthRole } from 'src/common/types/common.enum';
 import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { AssistantAnswerCollector, type StreamEnd } from './assistant-answer-collector';
 import { AssistantChatContextService, type RagChatRequest } from './assistant-chat-context.service';
@@ -50,7 +51,7 @@ export class AssistantController {
   @ApiOperation({
     description:
       'Hỏi đáp dạng SSE, chuyển tiếp nguyên luồng từ RAG service. Sự kiện: status, tool-start, tool-result, sources, ' +
-      'delta, done, error. ' +
+      'delta, done, error; thêm tool-debug khi người hỏi là super admin. ' +
       'Có conversationId thì lưu câu hỏi và câu trả lời vào lịch sử (RECORD_NOT_FOUND nếu cuộc đã xoá).',
   })
   async chat(
@@ -74,6 +75,7 @@ export class AssistantController {
         actor.user,
         access && { customerId: access.customerId, via: access.via },
       ),
+      debug: actor.user.role === AuthRole.SUPER_ADMIN,
     };
 
     const abort = new AbortController();

@@ -2542,6 +2542,8 @@ model AssistantMessage {
   sources        Json?
   /// Kết quả gốc của các công cụ AI đã gọi (sự kiện `tool-result`), để vẽ lại khung khi mở cuộc cũ.
   toolResults    Json?
+  /// Tham số và kết quả từng lời gọi công cụ (sự kiện `tool-debug`); chỉ có ở lượt super admin hỏi.
+  debugTrace     Json?
   rating         AssistantMessageRating?
   ratedAt        DateTime?               @db.Timestamptz(3)
   /// `answerId` do RAG trả (nếu có), để chuyển tiếp đánh giá.

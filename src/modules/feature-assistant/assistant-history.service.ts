@@ -66,6 +66,7 @@ export class AssistantHistoryService {
         error: result.error?.slice(0, ERROR_MAX_CHARS) ?? null,
         sources: result.sources ? (result.sources as Prisma.InputJsonValue) : Prisma.DbNull,
         toolResults: result.toolResults ? (result.toolResults as Prisma.InputJsonValue) : Prisma.DbNull,
+        debugTrace: result.debugTrace ? (result.debugTrace as Prisma.InputJsonValue) : Prisma.DbNull,
         ragAnswerId: result.ragAnswerId,
         corpusVersion: result.corpusVersion,
       },
@@ -101,13 +102,14 @@ export class AssistantHistoryService {
     return { conversations: rows };
   }
 
-  async get(userId: string, id: string) {
+  /** `includeDebug`: người xem hiện đang là super admin. */
+  async get(userId: string, id: string, includeDebug: boolean) {
     const row = await this.prisma.assistantConversation.findFirst({
       where: { id, userId, isDeleted: false },
       include: { messages: { orderBy: { seq: 'asc' } } },
     });
     if (!row) throw notFound();
-    return { id: row.id, title: row.title, updatedAt: row.updatedAt, messages: row.messages.map(toMessageView) };
+    return { id: row.id, title: row.title, updatedAt: row.updatedAt, messages: row.messages.map((m) => toMessageView(m, includeDebug)) };
   }
 
   async remove(userId: string, id: string): Promise<void> {
@@ -133,7 +135,7 @@ export class AssistantHistoryService {
   }
 }
 
-function toMessageView(m: AssistantMessage) {
+function toMessageView(m: AssistantMessage, includeDebug: boolean) {
   const interrupted = m.status === 'STREAMING' && Date.now() - m.createdAt.getTime() > CHAT_MAX_DURATION_MS;
   const status = interrupted ? 'ERROR' : m.status;
   return {
@@ -144,6 +146,7 @@ function toMessageView(m: AssistantMessage) {
     error: interrupted ? INTERRUPTED_MESSAGE : m.error,
     sources: Array.isArray(m.sources) ? m.sources : [],
     toolResults: Array.isArray(m.toolResults) ? m.toolResults : [],
+    debugTrace: includeDebug && Array.isArray(m.debugTrace) ? m.debugTrace : [],
     rating: m.rating?.toLowerCase() ?? null,
   };
 }

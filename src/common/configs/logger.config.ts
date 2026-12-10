@@ -32,6 +32,9 @@ export function pinoHttpOptions(nodeEnv: string | undefined): NonNullable<Params
     redact: [
       'req.headers.authorization',
       'req.headers.cookie',
+      // Khoá nội bộ và vé công cụ mà RAG gửi khi gọi /internal/assistant-tools.
+      'req.headers["x-internal-key"]',
+      'req.headers["x-tool-ticket"]',
       'res.headers["set-cookie"]',
       'req.body.password',
       'req.body.refreshToken',

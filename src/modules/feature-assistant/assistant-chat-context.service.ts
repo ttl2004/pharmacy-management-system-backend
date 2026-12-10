@@ -36,6 +36,8 @@ export interface RagChatRequest {
   context: RagChatContext;
   command?: AssistantCommand;
   toolTicket: string;
+  /** Chỉ super admin: RAG phát thêm sự kiện `tool-debug`. */
+  debug?: boolean;
 }
 
 /** Đổi id hàng hoá FE gửi (`@`, giỏ) thành tên và id thuốc lấy từ DB. */

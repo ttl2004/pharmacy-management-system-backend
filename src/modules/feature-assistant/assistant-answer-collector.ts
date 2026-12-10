@@ -8,6 +8,8 @@ export interface TurnResult {
   sources: unknown[] | null;
   /** Kết quả gốc của các công cụ AI đã gọi, theo thứ tự nhận. */
   toolResults: unknown[] | null;
+  /** Vết gọi công cụ (`tool-debug`), RAG chỉ gửi cho lượt của super admin. */
+  debugTrace: unknown[] | null;
   ragAnswerId: string | null;
   /** Phiên bản corpus RAG đã dùng để trả lời; null khi RAG bản cũ không gửi. */
   corpusVersion: string | null;
@@ -44,6 +46,7 @@ export class AssistantAnswerCollector {
   private content = '';
   private sources: unknown[] | null = null;
   private toolResults: unknown[] = [];
+  private debugTrace: unknown[] = [];
   private ragAnswerId: string | null = null;
   private corpusVersion: string | null = null;
   private usage: UsageEntry[] = [];
@@ -66,6 +69,7 @@ export class AssistantAnswerCollector {
       content: this.content,
       sources: this.sources,
       toolResults: this.toolResults.length ? this.toolResults : null,
+      debugTrace: this.debugTrace.length ? this.debugTrace : null,
       ragAnswerId: this.ragAnswerId,
       corpusVersion: this.corpusVersion,
       usage: this.usage,
@@ -99,6 +103,10 @@ export class AssistantAnswerCollector {
     if (event === 'delta' && typeof data.text === 'string') this.content += data.text;
     else if (event === 'sources' && Array.isArray(data.sources)) this.sources = data.sources;
     else if (event === 'tool-result') this.addToolResult(data, raw.length);
+    // RAG đã cắt độ dài từng chuỗi; ở đây chỉ chặn số mục.
+    else if (event === 'tool-debug') {
+      if (this.debugTrace.length < MAX_TOOL_RESULTS) this.debugTrace.push(data);
+    }
     else if (event === 'done') {
       this.done = true;
       if (typeof data.answerId === 'string') this.ragAnswerId = data.answerId.slice(0, 200);

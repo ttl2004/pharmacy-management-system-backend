@@ -2,6 +2,7 @@ import { Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, UseGuards } fr
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AUTH_JWT } from 'src/common/constants/app.constant';
 import { CurrentActor, type RequestActor } from 'src/common/decorators/current-actor.decorator';
+import { AuthRole } from 'src/common/types/common.enum';
 import { AuthzGuard } from '../feature-auth/authz/guards/auth.guard';
 import { AssistantHistoryService } from './assistant-history.service';
 
@@ -22,7 +23,7 @@ export class AssistantConversationController {
   @Get(':id')
   @ApiOperation({ description: 'Một cuộc trò chuyện và toàn bộ tin nhắn. Mã lỗi: RECORD_NOT_FOUND (1600).' })
   get(@Param('id', ParseUUIDPipe) id: string, @CurrentActor() actor: RequestActor) {
-    return this.history.get(actor.user.userId, id);
+    return this.history.get(actor.user.userId, id, actor.user.role === AuthRole.SUPER_ADMIN);
   }
 
   @Delete(':id')

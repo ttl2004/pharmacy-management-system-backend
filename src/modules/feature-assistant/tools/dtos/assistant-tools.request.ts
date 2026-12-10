@@ -23,6 +23,31 @@ export class FindProductToolRequest {
   tuKhoa: string;
 }
 
+const trimEach = ({ value }: { value: unknown }) =>
+  Array.isArray(value) ? value.map((item: unknown) => trim({ value: item })) : value;
+
+export class SuggestDrugToolRequest {
+  @Transform(trimEach)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(3)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(100, { each: true })
+  @ApiProperty({ type: [String], example: ['paracetamol'] })
+  hoatChat: string[];
+
+  @IsOptional()
+  @Transform(trimEach)
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(100, { each: true })
+  @ApiPropertyOptional({ type: [String], description: 'Hàng chứa một trong các hoạt chất này bị loại.' })
+  tranhHoatChat?: string[];
+}
+
 export class StockLookupToolRequest {
   @IsUUID()
   @ApiProperty()

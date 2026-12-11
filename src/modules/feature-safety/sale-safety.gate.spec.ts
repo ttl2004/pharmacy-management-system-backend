@@ -2,14 +2,23 @@ import { ErrorException } from 'src/common/exceptions/error.exception';
 import { ErrorCode } from 'src/common/types/error-code';
 import { PayPrecheck, SaleSafetyGate } from './sale-safety.gate';
 
-const available = (majorWarningIds: string[] = []): PayPrecheck => ({
+const lines = [{ productId: 'p1' }, { productId: 'p2' }];
+// Duyệt theo từng cặp: so khoá `approvalKey` (khoá cũng chứa tập hàng "cùng người"), không còn so `warningId`.
+const available = (majorKeys: string[] = []): PayPrecheck => ({
   available: true,
+  lines,
   productIds: ['p1', 'p2'],
-  majorWarningIds,
-  majorSummaries: majorWarningIds.map((id) => `Nghiêm trọng ${id}`),
+  majorKeys,
+  majorSummaries: majorKeys.map((key) => `Nghiêm trọng ${key}`),
 });
-const unavailable: PayPrecheck = { available: false, productIds: ['p1', 'p2'] };
-const approval = (warningIds: string[], manual = false) => ({ reason: 'r', warningIds, warningSummaries: [], manual });
+const unavailable: PayPrecheck = { available: false, lines, productIds: ['p1', 'p2'] };
+const approval = (approvalKeys: string[], manual = false) => ({
+  reason: 'r',
+  items: approvalKeys.map((approvalKey) => ({ approvalKey, productIds: ['p1', 'p2'], warningId: approvalKey })),
+  warningIds: approvalKeys,
+  warningSummaries: [],
+  manual,
+});
 
 describe('SaleSafetyGate', () => {
   const safety = { check: jest.fn() };
@@ -39,6 +48,6 @@ describe('SaleSafetyGate', () => {
     safety.check.mockRejectedValue(
       new ErrorException({ code: ErrorCode.INTERACTION_SERVICE_UNAVAILABLE, message: 'down' }),
     );
-    await expect(gate.precheck(['p1', 'p2'])).resolves.toEqual(unavailable);
+    await expect(gate.precheck(lines)).resolves.toEqual(unavailable);
   });
 });

@@ -20,6 +20,7 @@ const PASSWORD = 'DuocSi@123';
 const seller = {
   user: { userId: 'seller1', role: AuthRole.SALES_STAFF, branchId: 'b1', roleLevel: 40 },
 } as unknown as RequestActor;
+const lines = [{ productId: P1 }, { productId: P2 }];
 const context = { actorId: 'seller1', branchId: 'b1', productIds: [P1, P2] };
 const approvalRequest = {
   productIds: [P1, P2],
@@ -78,15 +79,15 @@ describe('Luồng an toàn khi bán (ghép thật)', () => {
   it('dữ liệu bình thường: cảnh báo nghiêm trọng chặn thu tiền cho tới khi dược sĩ duyệt đúng cảnh báo đó', async () => {
     repository.loadForCheck.mockResolvedValue(rows(true));
 
-    const precheck = await gate.precheck([P1, P2]);
-    expect(precheck).toMatchObject({ available: true, majorWarningIds: ['ddi:DD1:DD2'] });
+    const precheck = await gate.precheck(lines);
+    expect(precheck).toMatchObject({ available: true, majorKeys: [`ddi:DD1:DD2|${P1},${P2}|${P1},${P2}`] });
     expect(() => gate.assertPayAllowed(precheck, null)).toThrow(
       expect.objectContaining({ errorCode: ErrorCode.INTERACTION_APPROVAL_REQUIRED }) as Error,
     );
 
     const { approvalToken, manual } = await approvals.approve(approvalRequest, seller);
     expect(manual).toBe(false);
-    const stored = gate.approvalForOrder(approvalToken, context);
+    const stored = gate.approvalForOrder([approvalToken], context);
     expect(() => gate.assertPayAllowed(precheck, stored)).not.toThrow();
   });
 
@@ -96,15 +97,15 @@ describe('Luồng an toàn khi bán (ghép thật)', () => {
     await expect(safety.check([P1, P2])).rejects.toMatchObject({
       errorCode: ErrorCode.INTERACTION_SERVICE_UNAVAILABLE,
     });
-    const precheck = await gate.precheck([P1, P2]);
-    expect(precheck).toEqual({ available: false, productIds: [P1, P2] });
+    const precheck = await gate.precheck(lines);
+    expect(precheck).toEqual({ available: false, lines, productIds: [P1, P2] });
     expect(() => gate.assertPayAllowed(precheck, null)).toThrow(
       expect.objectContaining({ errorCode: ErrorCode.INTERACTION_APPROVAL_REQUIRED }) as Error,
     );
 
     const { approvalToken, manual, warningIds } = await approvals.approve(approvalRequest, seller);
     expect({ manual, warningIds }).toEqual({ manual: true, warningIds: [] });
-    const stored = gate.approvalForOrder(approvalToken, context);
+    const stored = gate.approvalForOrder([approvalToken], context);
     expect(() => gate.assertPayAllowed(precheck, stored)).not.toThrow();
   });
 });

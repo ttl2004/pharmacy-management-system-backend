@@ -47,6 +47,9 @@ export class OcrExtractionSettingsResponse {
 
   @ApiProperty({ type: Number, nullable: true, example: 180 })
   timeoutSeconds: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 16000, description: 'Số token tối đa khi trích trường' })
+  maxTokens: number | null;
 }
 
 export class OcrSectionSplitSettingsResponse {

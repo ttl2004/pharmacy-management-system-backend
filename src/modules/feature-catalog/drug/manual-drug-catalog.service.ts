@@ -34,7 +34,7 @@ export class ManualDrugCatalogService {
    * trùng (chỉ khi gửi `resolution` OVERWRITE_MANUAL) -> gắn tờ HDSD đã duyệt thành version, nháp SAVED. Trùng thuốc DQG
    * luôn bị từ chối (1616); muốn giữ tờ HDSD thì gắn qua `POST /drug-leaflet-draft/:id/attach`.
    */
-  async create(dto: CreateManualDrugRequest, actor: RequestActor): Promise<Drug> {
+  async create(dto: CreateManualDrugRequest, actor: RequestActor): ReturnType<DrugService['getDetail']> {
     const { leafletDraftId, resolution, ...input } = dto;
 
     const drugId = await this.transactions.write([], async (tx) => {
@@ -50,7 +50,12 @@ export class ManualDrugCatalogService {
           : await this.drugWriter.create(tx, input, actor);
 
       if (leafletDraftId) {
-        await this.leaflets.attachInTx(tx, { draftId: leafletDraftId, drugId: drug.id, final: toLeafletFields(input), actor });
+        await this.leaflets.attachInTx(tx, {
+          draftId: leafletDraftId,
+          drugId: drug.id,
+          final: toLeafletFields(input),
+          actor,
+        });
       }
       return drug.id;
     });
@@ -60,7 +65,7 @@ export class ManualDrugCatalogService {
   }
 
   /** Sửa thuốc MANUAL. Đổi số đăng ký trùng thuốc khác (DQG hay MANUAL) thì từ chối (1616/1617), không gộp. */
-  async update(id: string, dto: ManualDrugInput, actor: RequestActor): Promise<Drug> {
+  async update(id: string, dto: ManualDrugInput, actor: RequestActor): ReturnType<DrugService['getDetail']> {
     await this.transactions.write([], async (tx) => {
       // Kiểm nguồn trước kiểm trùng: sửa nhầm thuốc DQG phải nhận 1618, không phải lỗi trùng số đăng ký.
       await this.assertManualDrug(tx, id, 'Thuốc thuộc danh mục CSDL Dược, chỉ cập nhật bằng đồng bộ');

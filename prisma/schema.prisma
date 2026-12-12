@@ -545,6 +545,8 @@ model Drug {
   sourceHash            String?      @db.VarChar(64)
   /// Số đăng ký cũ (`old_registration_number`) - khớp thuốc MANUAL với thuốc DQG.
   oldRegistrationNumber String?      @db.VarChar(50)
+  /// Cấp độ HDSD lưu sẵn: 0 EXTRACTED (có version đã trích finalFields), 1 ATTACHED (có version nhưng chưa trích), 2 NONE. Do TRIGGER trên `drug_leaflet_versions` duy trì - KHÔNG ghi từ code.
+  leafletLevel          Int          @default(2) @db.SmallInt
 
   products      Product[]
   leafletDrafts DrugLeafletDraft[]

@@ -37,7 +37,9 @@ export class DrugController {
   @ApiOperation({
     description:
       'Danh sách thuốc (cả DQG và MANUAL, mỗi dòng có `source`), tìm theo mã định danh/tên/thành phần/số đăng ký, ' +
-      'lọc theo `source`. Mặc định sắp theo tên.',
+      'lọc theo `source`. Mặc định sắp theo tên. `leafletPriority=true` xếp thuốc đã có HDSD lên đầu (EXTRACTED, ATTACHED, ' +
+      'NONE) rồi theo `sort`; `leafletLevels` (nối dấu phẩy) chỉ giữ các cấp độ đó. Mỗi dòng có thêm `leafletLevel`, ' +
+      '`units` [{position, code, name, gtin}] và `leafletPackagingSpec` (quy cách từ HDSD, null nếu chưa có).',
   })
   list(@Query() query: DrugQuery) {
     return this.drugService.list(query);
@@ -45,7 +47,11 @@ export class DrugController {
 
   @RequirePermissions('drug:read')
   @Get(':id')
-  @ApiOperation({ description: 'Chi tiết thuốc.' })
+  @ApiOperation({
+    description:
+      'Chi tiết thuốc, kèm `units`, `leafletLevel` và `leaflet` (null nếu chưa có HDSD đã trích trường; ngược lại ' +
+      '{version, attachedAt, fields} lấy từ version cao nhất có finalFields, trường trống = null).',
+  })
   detail(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.drugService.getDetail(id);
   }

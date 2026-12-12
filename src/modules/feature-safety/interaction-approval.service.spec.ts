@@ -13,6 +13,7 @@ const seller = {
 const PASSWORD = 'DuocSi@123';
 const P1 = '11111111-1111-4111-8111-111111111111';
 const P2 = '22222222-2222-4222-8222-222222222222';
+const KEY_AB = `ddi:A:B|${P1},${P2}|${P1},${P2}`;
 
 describe('InteractionApprovalService', () => {
   const config = { getOrThrow: () => 'x'.repeat(48) };
@@ -57,8 +58,22 @@ describe('InteractionApprovalService', () => {
     safety.check.mockResolvedValue({
       hasMajor: true,
       warnings: [
-        { id: 'ddi:A:B', severity: 'major', summary: 'Nghiêm trọng: X + Y' },
-        { id: 'ddi:A:C', severity: 'moderate', summary: 'Trung bình: X + Z' },
+        {
+          id: 'ddi:A:B',
+          severity: 'major',
+          crossPerson: false,
+          approvalKey: KEY_AB,
+          summary: 'Nghiêm trọng: X + Y',
+          products: [{ productId: P1, name: 'X' }, { productId: P2, name: 'Y' }],
+        },
+        {
+          id: 'ddi:A:C',
+          severity: 'moderate',
+          crossPerson: false,
+          approvalKey: 'ddi:A:C|k',
+          summary: 'Trung bình: X + Z',
+          products: [{ productId: P1, name: 'X' }],
+        },
       ],
     });
   });
@@ -66,8 +81,13 @@ describe('InteractionApprovalService', () => {
   it('cấp phiếu chỉ gồm cảnh báo nghiêm trọng; đọc lại được với đúng người bán, chi nhánh, giỏ hàng', async () => {
     const result = await service.approve(request(), seller);
 
-    expect(result).toMatchObject({ warningIds: ['ddi:A:B'], manual: false, approver: { userId: 'ph1' } });
-    const stored = service.readToken(result.approvalToken, {
+    expect(result).toMatchObject({
+      warningIds: ['ddi:A:B'],
+      approvalKeys: [KEY_AB],
+      manual: false,
+      approver: { userId: 'ph1' },
+    });
+    const stored = service.readTokens([result.approvalToken], {
       actorId: 'seller1',
       branchId: 'b1',
       productIds: [P1, P2],
@@ -76,6 +96,7 @@ describe('InteractionApprovalService', () => {
       reason: request().reason,
       warningIds: ['ddi:A:B'],
       warningSummaries: ['Nghiêm trọng: X + Y'],
+      items: [{ approvalKey: KEY_AB, warningId: 'ddi:A:B', productIds: [P1, P2], byUserId: 'ph1' }],
       byUserId: 'ph1',
       requestedBy: 'seller1',
     });
@@ -117,20 +138,36 @@ describe('InteractionApprovalService', () => {
     const context = { actorId: 'seller1', branchId: 'b1', productIds: [P1, P2] };
     const [body, signature] = approvalToken.split('.');
     const tampered = `${Buffer.from(
-      JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), warningIds: ['x'] }),
+      JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), items: [] }),
     ).toString('base64url')}.${signature}`;
 
     const cases: [string, ApprovalContext][] = [
       [tampered, context],
       [approvalToken, { ...context, actorId: 'other' }],
       [approvalToken, { ...context, branchId: 'b2' }],
-      [approvalToken, { ...context, productIds: [P1] }],
     ];
     for (const [token, ctx] of cases) {
-      expect(() => service.readToken(token, ctx)).toThrow(
+      expect(() => service.readTokens([token], ctx)).toThrow(
         expect.objectContaining({ errorCode: ErrorCode.INTERACTION_APPROVAL_INVALID }) as Error,
       );
     }
+  });
+
+  it('phiếu theo cặp: giỏ đổi thì cặp có hàng đã bỏ không được ghi vào đơn; phiếu thủ công gắn đúng giỏ → 1805', async () => {
+    const context = { actorId: 'seller1', branchId: 'b1', productIds: [P1, P2] };
+    const pair = await service.approve(request(), seller);
+    expect(service.readTokens([pair.approvalToken], { ...context, productIds: [P1] })).toBeNull();
+    expect(service.readTokens([pair.approvalToken], { ...context, productIds: [P1, P2, 'p3'] })).toMatchObject({
+      warningIds: ['ddi:A:B'],
+    });
+
+    safety.check.mockRejectedValue(
+      new ErrorException({ code: ErrorCode.INTERACTION_SERVICE_UNAVAILABLE, message: 'down' }),
+    );
+    const manual = await service.approve(request(), seller);
+    expect(() => service.readTokens([manual.approvalToken], { ...context, productIds: [P1] })).toThrow(
+      expect.objectContaining({ errorCode: ErrorCode.INTERACTION_APPROVAL_INVALID }) as Error,
+    );
   });
 
   it('phiếu hết hạn → 1805', async () => {
@@ -138,7 +175,7 @@ describe('InteractionApprovalService', () => {
     jest.useFakeTimers({ now: Date.now() + 11 * 60 * 1000 });
     try {
       expect(() =>
-        service.readToken(approvalToken, { actorId: 'seller1', branchId: 'b1', productIds: [P1, P2] }),
+        service.readTokens([approvalToken], { actorId: 'seller1', branchId: 'b1', productIds: [P1, P2] }),
       ).toThrow('hết hạn');
     } finally {
       jest.useRealTimers();

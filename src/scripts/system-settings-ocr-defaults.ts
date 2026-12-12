@@ -1,4 +1,9 @@
 import type { Prisma } from '@prisma/client';
+import {
+  OCR_EXTRACTION_MAX_TOKENS_DEFAULT,
+  OCR_EXTRACTION_MAX_TOKENS_DESCRIPTION,
+  OCR_EXTRACTION_MAX_TOKENS_KEY,
+} from '../modules/feature-system-setting/ocr-setting-fields';
 
 /** Một hàng seed của bảng `system_settings`. `value: null` = bí mật chưa cấp (lưu JSON null). */
 export type SystemSettingSeed = {
@@ -108,6 +113,12 @@ export const OCR_SYSTEM_SETTING_DEFAULTS: SystemSettingSeed[] = [
     value: 180,
     type: 'number',
     metadata: { description: 'Timeout gọi provider trích xuất', unit: 's' },
+  },
+  {
+    key: OCR_EXTRACTION_MAX_TOKENS_KEY,
+    value: OCR_EXTRACTION_MAX_TOKENS_DEFAULT,
+    type: 'integer',
+    metadata: { description: OCR_EXTRACTION_MAX_TOKENS_DESCRIPTION, unit: 'token' },
   },
   {
     key: 'ocr.section_split.enabled',

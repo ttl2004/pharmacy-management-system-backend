@@ -23,6 +23,12 @@ export const OCR_MODEL_MAX_LENGTH = 100;
 /** Timeout là số giây nguyên. Ngắn hơn mức này thì job OCR nào cũng hết giờ. */
 export const OCR_MIN_TIMEOUT_SECONDS = 5;
 export const OCR_MAX_TIMEOUT_SECONDS = 3600;
+/** Trần token câu trả lời của mô hình khi trích trường; thiếu dòng trong DB thì dùng mặc định. */
+export const OCR_EXTRACTION_MAX_TOKENS_KEY = 'ocr.extraction.max_tokens';
+export const OCR_EXTRACTION_MAX_TOKENS_DEFAULT = 16000;
+export const OCR_EXTRACTION_MAX_TOKENS_MIN = 4000;
+export const OCR_EXTRACTION_MAX_TOKENS_MAX = 64000;
+export const OCR_EXTRACTION_MAX_TOKENS_DESCRIPTION = 'Số token tối đa của câu trả lời khi trích trường';
 /** Cạnh lớn nhất mà WebP mã hoá được. */
 export const OCR_MAX_IMAGE_SIDE = 16383;
 /** Starlette nhận tối đa 1000 file khi đọc form multipart của dịch vụ OCR. */
@@ -68,6 +74,7 @@ export const OCR_SETTING_FIELDS: readonly OcrSettingField[] = [
   { key: 'ocr.extraction.base_url', path: 'extraction.baseUrl', secret: false },
   { key: 'ocr.extraction.api_key', path: 'extraction.apiKey', secret: true },
   { key: 'ocr.extraction.timeout_seconds', path: 'extraction.timeoutSeconds', secret: false },
+  { key: OCR_EXTRACTION_MAX_TOKENS_KEY, path: 'extraction.maxTokens', secret: false },
   { key: 'ocr.section_split.enabled', path: 'sectionSplit.enabled', secret: false },
   { key: 'ocr.section_split.min_found', path: 'sectionSplit.minFound', secret: false },
   { key: 'ocr.image.max_side', path: 'image.maxSide', secret: false },

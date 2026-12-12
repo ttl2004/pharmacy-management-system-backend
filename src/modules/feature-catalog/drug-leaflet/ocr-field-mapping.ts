@@ -53,7 +53,7 @@ export type OcrResult = {
 };
 
 /** Khoá OCR <-> cột form, dùng cho cả hai chiều ánh xạ (trừ `hoat_chat_ham_luong` xử lý riêng). */
-const SIMPLE_FIELD_MAP: ReadonlyArray<readonly [OcrFieldKey, keyof LeafletDrugFields]> = [
+export const SIMPLE_FIELD_MAP: ReadonlyArray<readonly [OcrFieldKey, keyof LeafletDrugFields]> = [
   ['so_dang_ky', 'registrationNumber'],
   ['ten_thuoc', 'name'],
   ['dang_bao_che', 'dosageFormText'],

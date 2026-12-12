@@ -267,8 +267,9 @@ export class DqgPayloadBuilder {
   }
 
   /**
-   * Phiếu kiểm kho (STOCK_TAKE): ĐỦ mọi dòng đã kiểm, kể cả dòng khớp (quantity 0); `quantity` = |thực tế − hệ thống|
-   * (API yêu cầu quantity ≥ 0; CSDL lấy tồn theo actual_quantity). Dòng có movement ADJUST (đi trước, theo thứ tự movement): hệ thống =
+   * Phiếu kiểm kho (STOCK_TAKE): ĐỦ mọi dòng đã kiểm, kể cả dòng khớp (quantity 0); `quantity` = thực tế − hệ thống
+   * CÓ DẤU (thiếu thì âm). CSDL Dược từ chối số dương cho dòng thiếu ("chênh lệch không tương ứng với tồn hệ thống và
+   * tồn thực tế"). Dòng có movement ADJUST (đi trước, theo thứ tự movement): hệ thống =
    * balanceAfter − quantity của movement đầu, thực tế = balanceAfter của movement cuối, giá bình quân movement. Dòng
    * khớp (nối sau, theo thứ tự dòng phiếu): hệ thống = tồn lô lúc xác nhận (`bookQuantityAtConfirm`, phiếu cũ thì lấy
    * số lập nháp), giá = giá vốn đã chốt của dòng. Chưa xác nhận / ngoài chi nhánh / trước lúc kết nối → [].
@@ -294,7 +295,7 @@ export class DqgPayloadBuilder {
       const actual = rows[rows.length - 1].balanceAfter;
       lines.push({
         batchId,
-        quantity: Math.abs(actual - system),
+        quantity: actual - system,
         price: priceOf.get(batchId) ?? null,
         systemQuantity: system,
         actualQuantity: actual,
@@ -310,7 +311,7 @@ export class DqgPayloadBuilder {
       const actual = system + item.quantity;
       lines.push({
         batchId: item.batchId,
-        quantity: Math.abs(actual - system),
+        quantity: actual - system,
         price: item.unitCost,
         systemQuantity: system,
         actualQuantity: actual,

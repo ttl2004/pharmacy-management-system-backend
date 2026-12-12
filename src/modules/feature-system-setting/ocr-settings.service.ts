@@ -9,6 +9,7 @@ import { AuditLogService } from 'src/providers/audit-log/audit-log.service';
 import type { OcrSettingsResponse, OcrUploadLimitsResponse, OcrVisionQuotaResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
 import {
+  OCR_EXTRACTION_MAX_TOKENS_DESCRIPTION, OCR_EXTRACTION_MAX_TOKENS_KEY,
   OCR_SETTING_AUDIT_ENTITY_ID, OCR_SETTING_FIELDS, OCR_SETTING_GROUP, OCR_UPLOAD_FILE_COUNT_MAX,
   OCR_UPLOAD_IMAGE_MB_MAX, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
   OCR_UPLOAD_DOCUMENT_MB_MAX, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_PDF_PAGES_MAX,
@@ -30,7 +31,8 @@ import {
 const TX_OPTIONS = { timeout: 15_000, maxWait: 10_000 } as const;
 
 /**
- * Đọc và sửa cấu hình OCR trong `system_settings`. Chỉ cập nhật dòng đã seed, không tạo dòng mới.
+ * Đọc và sửa cấu hình OCR trong `system_settings`. Chỉ cập nhật dòng đã seed, không tạo dòng mới
+ * (trừ `ocr.extraction.max_tokens`: khoá tuỳ chọn, chưa có thì tạo khi lưu).
  * Dịch vụ OCR đọc lại bảng trước mỗi job nên không cần báo gì cho nó sau khi lưu.
  */
 @Injectable()
@@ -187,7 +189,7 @@ export class OcrSettingsService {
       select: { key: true, value: true },
     });
     const rows: OcrSettingRows = new Map(found.map((row) => [row.key, row.value]));
-    if (OCR_SETTING_FIELDS.some(({ key }) => !rows.has(key))) {
+    if (OCR_SETTING_FIELDS.some(({ key }) => key !== OCR_EXTRACTION_MAX_TOKENS_KEY && !rows.has(key))) {
       throw new ErrorException({
         code: ErrorCode.SYSTEM_SETTINGS_NOT_SEEDED,
         message: 'Chưa có cấu hình OCR, cần chạy seed:system-settings',
@@ -210,6 +212,20 @@ export class OcrSettingsService {
 
   private async write(tx: Prisma.TransactionClient, { key, value, secret }: OcrSettingChange): Promise<void> {
     try {
+      if (key === OCR_EXTRACTION_MAX_TOKENS_KEY) {
+        await tx.systemSetting.upsert({
+          where: { key },
+          create: {
+            key,
+            value,
+            type: 'integer',
+            group: OCR_SETTING_GROUP,
+            metadata: { description: OCR_EXTRACTION_MAX_TOKENS_DESCRIPTION, unit: 'token' },
+          },
+          update: { value },
+        });
+        return;
+      }
       await tx.systemSetting.update({ where: { key }, data: { value } });
     } catch (error) {
       if (!secret) throw error;

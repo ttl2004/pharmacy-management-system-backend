@@ -3,6 +3,7 @@ import type { AuditJson } from 'src/providers/audit-log/audit-log.types';
 import type { OcrSettingsResponse, OcrVisionQuotaResponse } from './dtos/ocr-settings.response';
 import type { UpdateOcrSettingsRequest } from './dtos/update-ocr-settings.request';
 import {
+  OCR_EXTRACTION_MAX_TOKENS_DEFAULT, OCR_EXTRACTION_MAX_TOKENS_KEY,
   OCR_SETTING_FIELDS, OCR_UPLOAD_MAX_DOCUMENT_MB_KEY, OCR_UPLOAD_MAX_IMAGES_KEY, OCR_UPLOAD_MAX_IMAGE_MB_KEY,
   OCR_UPLOAD_MAX_PDF_PAGES_KEY, OCR_UPLOAD_MAX_IMPORT_LEAFLETS_KEY, OCR_UPLOAD_MAX_IMPORT_MB_KEY,
   OCR_VISION_DEFAULT_FREE_IMAGES_PER_MONTH, OCR_VISION_DEFAULT_PRICE_PER_1000_USD,
@@ -56,6 +57,9 @@ export function toOcrSettingsResponse(
       baseUrl: read<string>('ocr.extraction.base_url'),
       apiKeyConfigured: configured('ocr.extraction.api_key'),
       timeoutSeconds: read<number>('ocr.extraction.timeout_seconds'),
+      maxTokens: rows.has(OCR_EXTRACTION_MAX_TOKENS_KEY)
+        ? read<number>(OCR_EXTRACTION_MAX_TOKENS_KEY)
+        : OCR_EXTRACTION_MAX_TOKENS_DEFAULT,
     },
     sectionSplit: {
       enabled: read<boolean>('ocr.section_split.enabled'),

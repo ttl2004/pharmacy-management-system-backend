@@ -89,7 +89,7 @@ describe('DqgPayloadBuilder.buildGroup() - phiếu kiểm kho', () => {
     );
     expect(builds).toHaveLength(1);
     expect(builds[0].payload?.items).toMatchObject([
-      { batch_no: 'LO-x', quantity: 3, system_quantity: 10, actual_quantity: 7, price: 1200 },
+      { batch_no: 'LO-x', quantity: -3, system_quantity: 10, actual_quantity: 7, price: 1200 },
       { batch_no: 'LO-y', quantity: 0, system_quantity: 5, actual_quantity: 5, price: 1000 },
     ]);
   });
@@ -130,12 +130,12 @@ describe('DqgPayloadBuilder.buildGroup() - phiếu kiểm kho', () => {
       ],
     );
     expect(builds[0].payload?.items).toMatchObject([
-      { batch_no: 'LO-x', quantity: 2, system_quantity: 7, actual_quantity: 5, price: 1200 },
+      { batch_no: 'LO-x', quantity: -2, system_quantity: 7, actual_quantity: 5, price: 1200 },
       { batch_no: 'LO-y', quantity: 0, system_quantity: 7, actual_quantity: 7, price: 800 },
     ]);
   });
 
-  it('kiểm thiếu (thực tế < hệ thống) → quantity dương = |chênh lệch|, system/actual giữ nguyên', async () => {
+  it('kiểm thiếu (thực tế < hệ thống) → quantity âm = thực tế − hệ thống, system/actual giữ nguyên', async () => {
     const builds = await build(
       take({
         items: [{ batchId: 'x', quantity: -4, systemQuantity: 10, actualQuantity: 6, bookQuantityAtConfirm: 10 }],
@@ -151,7 +151,26 @@ describe('DqgPayloadBuilder.buildGroup() - phiếu kiểm kho', () => {
         },
       ],
     );
-    expect(builds[0].payload?.items).toMatchObject([{ quantity: 4, system_quantity: 10, actual_quantity: 6 }]);
+    expect(builds[0].payload?.items).toMatchObject([{ quantity: -4, system_quantity: 10, actual_quantity: 6 }]);
+  });
+
+  it('kiểm thừa (thực tế > hệ thống) → quantity dương = thực tế − hệ thống', async () => {
+    const builds = await build(
+      take({
+        items: [{ batchId: 'x', quantity: 5, systemQuantity: 10, actualQuantity: 15, bookQuantityAtConfirm: 10 }],
+      }),
+      [
+        {
+          createdAt: new Date('2026-11-10T05:00:01Z'),
+          batchId: 'x',
+          type: 'ADJUST',
+          quantity: 5,
+          balanceAfter: 15,
+          unitCost: 1,
+        },
+      ],
+    );
+    expect(builds[0].payload?.items).toMatchObject([{ quantity: 5, system_quantity: 10, actual_quantity: 15 }]);
   });
 
   it('dòng khớp phiếu cũ (chưa có bookQuantityAtConfirm) → lấy số lập nháp', async () => {

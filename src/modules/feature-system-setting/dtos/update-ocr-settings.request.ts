@@ -20,6 +20,9 @@ import {
 import {
   OCR_API_KEY_MAX_LENGTH,
   OCR_ENGINES,
+  OCR_EXTRACTION_MAX_TOKENS_DEFAULT,
+  OCR_EXTRACTION_MAX_TOKENS_MAX,
+  OCR_EXTRACTION_MAX_TOKENS_MIN,
   OCR_EXTRACTION_PROVIDERS,
   OCR_MAX_IMAGE_SIDE,
   OCR_MAX_TIMEOUT_SECONDS,
@@ -130,6 +133,17 @@ export class UpdateOcrExtractionRequest {
 
   @TimeoutSeconds()
   timeoutSeconds?: number;
+
+  @Omittable()
+  @IsInt()
+  @Min(OCR_EXTRACTION_MAX_TOKENS_MIN)
+  @Max(OCR_EXTRACTION_MAX_TOKENS_MAX)
+  @ApiPropertyOptional({
+    minimum: OCR_EXTRACTION_MAX_TOKENS_MIN,
+    maximum: OCR_EXTRACTION_MAX_TOKENS_MAX,
+    example: OCR_EXTRACTION_MAX_TOKENS_DEFAULT,
+  })
+  maxTokens?: number;
 }
 
 export class UpdateOcrSectionSplitRequest {

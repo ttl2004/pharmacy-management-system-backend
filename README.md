@@ -1,6 +1,6 @@
 # Pharmacy Management System — Backend
 
-REST API cho hệ thống quản lý chuỗi nhà thuốc: hàng hoá và kho theo lô, bán hàng tại quầy (POS) và thanh toán, nhập hàng và công nợ nhà cung cấp, khách hàng và hồ sơ sức khoẻ, cảnh báo tương tác thuốc, liên thông CSDL Dược Quốc gia, báo cáo, cùng các trợ lý AI (hỏi đáp thuốc, nhập hồ sơ thuốc từ ảnh tờ hướng dẫn sử dụng).
+REST API cho hệ thống quản lý hiệu thuốc: hàng hoá và kho theo lô, bán hàng tại quầy (POS) và thanh toán, nhập hàng và công nợ nhà cung cấp, khách hàng và hồ sơ sức khoẻ, cảnh báo tương tác thuốc, liên thông CSDL Dược Quốc gia, báo cáo, cùng các trợ lý AI (hỏi đáp thuốc, nhập hồ sơ thuốc từ ảnh tờ hướng dẫn sử dụng).
 
 ## Công nghệ
 

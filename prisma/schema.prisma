@@ -2311,7 +2311,7 @@ model DqgSubmission {
   /// Chứng từ đổi sau khi đã gửi, cần dựng lại payload và gửi lại.
   dirty            Boolean             @default(false)
   createdAt        DateTime            @default(now()) @db.Timestamptz(3)
-  updatedAt        DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime            @default(now()) @updatedAt @db.Timestamptz(3)
 
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
 
